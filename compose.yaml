@@ -15,36 +15,28 @@ services:
     build: ./briefing
     environment:
       COLLECTOR_URL: http://ocean-data:8080
-      VOICEVOX_URL: http://voicevox:50021
+      BRIEFING_DATA: /data/briefings
       # AIのAPIキーは.envに書く（Gitに入れない）。未設定のAIは選択肢に出ない。
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       BRIEFING_WRITER: "${BRIEFING_WRITER:-}"
       BRIEFING_CHECKER: "${BRIEFING_CHECKER:-}"
-      BRIEFING_TTS: "${BRIEFING_TTS:-voicevox}"
-      CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-opus-5-5}"
-      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-5.5}"
-      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.8-flash}"
+      BRIEFING_TTS: "${BRIEFING_TTS:-}"
     volumes:
       - briefing-data:/data
-      - ./vendor/cesium:/srv/openweather/vendor/cesium:ro
-    shm_size: 512m
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    mem_limit: 768m
+    cpus: 0.75
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     depends_on:
       - ocean-data
-      - voicevox
-  voicevox:
-    image: voicevox/voicevox_engine:cpu-0.26.0
-    restart: unless-stopped
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
   web:
     image: caddy:2.8.4
     environment:

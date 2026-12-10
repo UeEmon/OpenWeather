@@ -1,8 +1,8 @@
 """Briefing video service: queue -> facts -> AI script -> fact check -> speech -> MP4.
 
-Runs one job at a time so a small VM is not overloaded. Generation costs AI
-API fees, so Caddy puts every public route of this service behind the admin
-login. /render/* is internal: only the headless browser in this container uses it.
+Runs one job at a time so a small shared VM is not overloaded: slides are SVG
+drawn by code and encoded by ffmpeg, with no browser or local speech engine.
+Generation costs AI API fees, so Caddy puts every route behind the admin login.
 """
 import datetime as dt
 import json
@@ -23,14 +23,14 @@ from pathlib import Path
 import facts
 import providers
 import scriptgen
+import slides
 import speech
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('BRIEFING_DATA', '/data/briefings'))
 API_BASE = os.environ.get('COLLECTOR_URL', 'http://ocean-data:8080')
-CESIUM_DIR = Path(os.environ.get('CESIUM_DIR', '/srv/openweather/vendor/cesium'))
 PORT = int(os.environ.get('PORT', '8090'))
-FPS = int(os.environ.get('BRIEFING_FPS', '10'))
+FPS = int(os.environ.get('BRIEFING_FPS', '5'))
 KEEP = int(os.environ.get('BRIEFING_KEEP', '30'))
 QUEUE_MAX = 3
 GSI_TILES = os.environ.get('BRIEFING_GSI_TILES', '1') == '1'
@@ -51,11 +51,12 @@ def ai_options():
     keys = providers.available()
     writer = os.environ.get('BRIEFING_WRITER') or ('claude' if 'claude' in keys else (keys[0] if keys else 'template'))
     others = [k for k in keys if k != writer]
+    speakers = [k for k in ('gemini', 'openai') if k in keys]
     checker = os.environ.get('BRIEFING_CHECKER') or (others[0] if others else (writer if writer in keys else 'none'))
     return {'writer': {'choices': keys + ['template'], 'default': writer},
             'checker': {'choices': keys + ['none'], 'default': checker},
-            'tts': {'choices': ['voicevox'] + keys + ['none'], 'default': os.environ.get('BRIEFING_TTS', 'voicevox')},
-            'labels': {**providers.LABELS, 'template': '定型文（AIなし）', 'none': 'なし', 'voicevox': 'VOICEVOX'},
+            'tts': {'choices': speakers + ['none'], 'default': os.environ.get('BRIEFING_TTS') or (speakers[0] if speakers else 'none')},
+            'labels': {**providers.LABELS, 'template': '定型文（AIなし）', 'none': 'なし'},
             'models': {k: providers.MODELS[k] for k in keys}}
 
 
@@ -149,13 +150,10 @@ def credits_for(ai, script_meta):
         names.append(f"事実確認: {providers.LABELS[check['provider']]} ({check['model']})")
     names.append(speech.credit(ai['tts']))
     names.append('気象: NOAA/NWS AWC（原報 気象庁等）・Open-Meteo')
-    if GSI_TILES:
-        names.append('地図: 国土地理院・Natural Earth')
     return names
 
 
 def run(job_id):
-    from render import render_video
     path = job_dir(job_id)
     status = read_status(job_id)
     req, ai = status['request'], status['ai']
@@ -170,8 +168,8 @@ def run(job_id):
     timeline = build_timeline(bundle, script, times, duration, credits_for(ai, meta), meta['writer']['provider'] != 'template')
     (path / 'timeline.json').write_text(json.dumps(timeline, ensure_ascii=False))
     write_status(job_id, step='rendering', duration=round(duration, 1), progress=0)
-    render_video(f'http://127.0.0.1:{PORT}', job_id, duration, path / 'narration.wav', path / 'video.part.mp4', FPS,
-                 log=lambda n, total: write_status(job_id, progress=round(n / total * 100)))
+    slides.render_video(timeline, path, path / 'narration.wav', path / 'video.part.mp4', FPS, GSI_TILES,
+                        log=lambda n, total: write_status(job_id, progress=round(n / total * 100)))
     (path / 'video.part.mp4').replace(path / 'video.mp4')
     write_status(job_id, step='done', progress=100)
 
@@ -201,13 +199,6 @@ def recover():
             write_status(item['id'], step='failed', error='サービス再起動で中断されました。再作成してください。')
 
 
-def static_file(root, rel):
-    target = (root / rel).resolve()
-    if root.resolve() not in target.parents or not target.is_file():
-        return None
-    return target
-
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -226,17 +217,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, status)
             video = job_dir(m.group(1)) / 'video.mp4'
             return self.file(video, 'video/mp4', download=f"briefing-{m.group(1)}.mp4") if video.exists() else self.json(404, {'error': 'not_ready'})
-        m = re.match(r'^/render/jobs/([^/]+)/timeline\.json$', path)
-        if m and job_dir(m.group(1)) and (job_dir(m.group(1)) / 'timeline.json').exists():
-            return self.file(job_dir(m.group(1)) / 'timeline.json', 'application/json')
-        if path.startswith('/render/'):
-            target = static_file(HERE / 'render', path[len('/render/'):])
-            if target:
-                return self.file(target)
-        if path.startswith('/vendor/cesium/'):
-            target = static_file(CESIUM_DIR, urllib.parse.unquote(path[len('/vendor/cesium/'):]))
-            if target:
-                return self.file(target)
         return self.json(404, {'error': 'not_found'})
 
     def do_POST(self):

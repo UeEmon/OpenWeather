@@ -2,7 +2,7 @@
 <style>.bf-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;background:#fffefa;border:1px solid #e1e6db;border-radius:14px;padding:20px}.bf-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#55685a}.bf-form input,.bf-form select,.bf-form textarea{font:inherit;border:1px solid #d8dfd2;border-radius:8px;padding:9px;background:#fff}.bf-form .wide{grid-column:1/-1}.bf-jobs{display:grid;gap:14px;margin-top:24px}.bf-job{background:#fffefa;border:1px solid #e1e6db;border-radius:14px;padding:16px 20px}.bf-job video{width:100%;max-width:960px;border-radius:8px;background:#000;margin-top:10px}.bf-job .err{color:#a33}.bf-job details{font-size:13px;margin-top:8px}.bf-job pre{white-space:pre-wrap;font-size:12px}.bf-job .meta{font-size:12px;color:#7e897e}</style></head>
 <body><header><a class="brand" href="/">☀ 海日和</a><span>AIブリーフィング動画（管理者）</span></header><main>
 <h1>AIブリーフィング動画</h1>
-<p class="muted">収集済みのMETAR・TAF・国際SIGMET・海域の海象をもとに、AIが原稿を書き、別のAIが事実確認し、音声とCesium地図でMP4動画を作成します。動画は参考情報・意思決定の補助です。運航判断は航空局・気象庁の正式な航空気象情報、NOTAM、航行警報で確認してください。NOTAMと航行警報は未接続です。生成にはAIの利用料がかかるため管理者認証の内側にあります。</p>
+<p class="muted">収集済みのMETAR・TAF・国際SIGMET・海域の海象をもとに、AIが原稿を書き、別のAIが事実確認し、音声と2D地図のスライドでMP4動画を作成します。動画は参考情報・意思決定の補助です。運航判断は航空局・気象庁の正式な航空気象情報、NOTAM、航行警報で確認してください。NOTAMと航行警報は未接続です。生成にはAIの利用料がかかるため管理者認証の内側にあります。</p>
 <form id="bf-form" class="bf-form">
 <label>出発地（ICAO）<input name="departure" list="stations" required maxlength="4" placeholder="RJTT"></label>
 <label>到着地（ICAO）<input name="arrival" list="stations" required maxlength="4" placeholder="RJFF"></label>

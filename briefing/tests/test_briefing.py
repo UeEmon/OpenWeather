@@ -9,7 +9,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import facts
 import providers
 import scriptgen
+import slides
 import speech
+import server
+import xml.etree.ElementTree as ET
 
 SIGMET_CROSS = {'firId': 'RJJJ', 'hazard': 'TURB', 'qualifier': 'SEV', 'base': 15000, 'top': 25000,
                 'rawSigmet': 'RJJJ SIGMET U01 VALID 100822/101222 RJTD- SEV TURB=', 'validFromIso': '2026-12-10T08:22:00Z',
@@ -174,6 +177,84 @@ class SpeechTests(unittest.TestCase):
 
     def test_silent_mode_estimates_reading_time(self):
         self.assertEqual(len(speech.synthesize('none', 'あ' * 70)), 10 * speech.RATE * 2)
+
+
+PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 20
+
+
+def timeline():
+    b = bundle(sea_area='tokyo', waypoints=[{'lat': 34.5, 'lon': 135.5, 'name': 'KEC'}], etd='2026-12-10T22:30')
+    script, meta = scriptgen.write(b, facts.focus_options(b), 'template', 'none')
+    times = [{'start': i * 5.0, 'end': i * 5.0 + 5} for i in range(len(script['scenes']))]
+    return server.build_timeline(b, script, times, 5.0 * len(times), ['原稿: 定型文'], False)
+
+
+class SlideTests(unittest.TestCase):
+    def test_every_scene_is_valid_svg_with_raw_text_and_no_external_links(self):
+        t, fetched = timeline(), []
+        def fetch(z, x, y):
+            fetched.append((z, x, y))
+            return PNG
+        for i, scene in enumerate(t['scenes']):
+            svg = slides.slide_svg(t, i, {}, True, fetch)
+            root = ET.fromstring(svg)
+            self.assertEqual(root.get('width'), '1280')
+            hrefs = [e.get('href') for e in root.iter() if e.get('href')]
+            self.assertTrue(all(h.startswith('data:image/png;base64,') for h in hrefs))
+            self.assertIn('NOTAM、航行警報で確認', svg)
+            for ref in scene['refs']:
+                raw = t['facts'][ref].get('raw') or t['facts'][ref].get('note')
+                self.assertIn(slides.escape(raw.split()[0] if t['facts'][ref].get('raw') else raw[:5]), svg)
+        self.assertTrue(fetched)
+        self.assertTrue(all(slides.MIN_Z <= z <= slides.MAX_Z for z, _, _ in fetched))
+        self.assertIn('国土地理院', slides.slide_svg(t, 0, {}, True, fetch))
+
+    def test_without_tiles_the_map_still_draws_route_and_airports(self):
+        t = timeline()
+        svg = slides.slide_svg(t, 0, {}, False)
+        self.assertNotIn('<image', svg)
+        self.assertNotIn('国土地理院', svg)
+        self.assertIn('>RJTT<', svg)
+        self.assertIn('<polyline', svg)
+        self.assertIn('ETD 12/10 22:30 JST', svg)
+
+    def test_view_keeps_focus_inside_map(self):
+        t = timeline()
+        for focus in facts.focus_options({'facts': [{'type': 'SIGMET', 'id': s['id'], 'coords': s['coords']} for s in t['sigmets']], 'sea': t['sea']}):
+            view = slides.View(slides.focus_bounds(t, focus))
+            if focus.startswith('airport:'):
+                a = t['airports'][focus.split(':')[1]]
+                x, y = view.xy(a['lat'], a['lon'])
+                self.assertTrue(slides.MAP[0] < x < slides.MAP[0] + slides.MAP[2] and slides.MAP[1] < y < slides.MAP[1] + slides.MAP[3])
+
+    def test_wrap_keeps_coded_groups_and_marks_truncation(self):
+        self.assertEqual(slides.wrap('TAF RJTT 34018KT FEW005 BKN012', 12, 5, mono=True), ['TAF RJTT 34018KT', 'FEW005 BKN012'])
+        self.assertEqual(slides.wrap('あいうえおかきくけこ', 4, 2), ['あいうえ', 'おかき…'])
+
+    def test_render_video_produces_mp4_with_audio(self):
+        t = timeline()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            times, total = speech.narrate('none', t['scenes'][:3], tmp / 'n.wav', synth=lambda e, x: b'\0\0' * speech.RATE)
+            t['scenes'] = [{**s, **x} for s, x in zip(t['scenes'][:3], times)]
+            t['duration'] = total
+            slides.render_video(t, tmp, tmp / 'n.wav', tmp / 'v.mp4', fps=2, use_tiles=False)
+            self.assertGreater((tmp / 'v.mp4').stat().st_size, 1000)
+            self.assertFalse(list(tmp.glob('slide*.png')) + list(tmp.glob('slide*.svg')))
+
+
+class OptionTests(unittest.TestCase):
+    def test_speech_defaults_to_gemini_then_openai_then_none(self):
+        with patch.dict('os.environ', {'OPENAI_API_KEY': 'x', 'GEMINI_API_KEY': 'y'}, clear=True):
+            o = server.ai_options()
+            self.assertEqual(o['tts'], {'choices': ['gemini', 'openai', 'none'], 'default': 'gemini'})
+            self.assertEqual(o['writer']['default'], 'openai')
+            self.assertEqual(o['checker']['default'], 'gemini')
+        with patch.dict('os.environ', {}, clear=True):
+            o = server.ai_options()
+            self.assertEqual((o['writer']['default'], o['checker']['default'], o['tts']['default']), ('template', 'none', 'none'))
+            with self.assertRaises(facts.RequestError):
+                server.validate_ai({'tts': 'voicevox'})
 
 
 if __name__ == '__main__':

@@ -1,41 +1,12 @@
-"""Narration audio: VOICEVOX (local engine), ChatGPT or Gemini speech, or silence."""
-import json
-import os
+"""Narration audio from the Gemini or ChatGPT (OpenAI) speech APIs, or silence (captions only)."""
 import subprocess
-import urllib.parse
-import urllib.request
 import wave
 
 import providers
 
 RATE = 24000
 GAP_SECONDS = 0.7
-VOICEVOX_URL = os.environ.get('VOICEVOX_URL', 'http://voicevox:50021')
-VOICEVOX_SPEAKER = int(os.environ.get('VOICEVOX_SPEAKER', '13'))
 SILENT_CHARS_PER_SECOND = 7.0
-
-
-def voicevox(text):
-    base = VOICEVOX_URL.rstrip('/')
-    q = urllib.parse.urlencode({'text': text, 'speaker': VOICEVOX_SPEAKER})
-    with urllib.request.urlopen(urllib.request.Request(f'{base}/audio_query?{q}', method='POST'), timeout=60) as r:
-        query = json.loads(r.read())
-    query['speedScale'] = 1.1
-    req = urllib.request.Request(f'{base}/synthesis?speaker={VOICEVOX_SPEAKER}', data=json.dumps(query).encode(),
-                                 headers={'Content-Type': 'application/json'}, method='POST')
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return r.read()
-
-
-def voicevox_credit():
-    try:
-        with urllib.request.urlopen(VOICEVOX_URL.rstrip('/') + '/speakers', timeout=10) as r:
-            for speaker in json.loads(r.read()):
-                if any(style['id'] == VOICEVOX_SPEAKER for style in speaker['styles']):
-                    return f"VOICEVOX:{speaker['name']}"
-    except (OSError, ValueError, KeyError):
-        pass
-    return 'VOICEVOX'
 
 
 def to_pcm(audio):
@@ -51,14 +22,10 @@ def synthesize(engine, text):
     if engine == 'none':
         seconds = max(3.0, len(text) / SILENT_CHARS_PER_SECOND)
         return b'\0\0' * int(seconds * RATE)
-    if engine == 'voicevox':
-        return to_pcm(voicevox(text))
     return to_pcm(providers.speak(engine, text))
 
 
 def credit(engine):
-    if engine == 'voicevox':
-        return voicevox_credit()
     if engine in providers.LABELS:
         return f'音声: {providers.LABELS[engine]}によるAI合成音声'
     return '音声なし（字幕のみ）'
