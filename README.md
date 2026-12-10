@@ -61,3 +61,7 @@ COLLECTOR_ADMIN_HASH='<Caddyで生成したbcryptハッシュ>'
 ハッシュは `docker run --rm -it caddy:2.8.4 caddy hash-password` で入力して生成できます。公開閲覧にも設定認証にもTLSを使う本番では、Oracle配信設定の既存認証を再利用します。
 
 海底地形：GEBCO 2026を共通コンテナから取得し、「海底地形」チェックで3D表示します。深度による色分け、垂直強調×1／×3／×5に対応。全球は2度・地点周辺は30秒角の表示用格子です。平均海面基準を表示上近似使用し、航海・海上安全には使用できません。
+
+## AIブリーフィング動画
+
+`/briefing/`（管理者認証）で、出発地・到着地・経由地点・飛行予定の海域を選ぶと、METAR・TAF・国際SIGMET・海象をもとにナレーション付きMP4を作ります。原稿はClaude・ChatGPT・Geminiから工程ごとに選び、別のAIが事実確認します。音声はVOICEVOX・ChatGPT・Geminiから選べます。APIキーは `.env` の `ANTHROPIC_API_KEY`・`OPENAI_API_KEY`・`GEMINI_API_KEY` に設定します。詳細は [briefing/README.md](briefing/README.md)。NOTAMと航行警報は未接続で、動画内でもその旨を伝えます。
