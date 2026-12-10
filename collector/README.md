@@ -2,7 +2,7 @@
 
 外部サービスの取得はこのコンテナが担当します。各システムは保存済みデータだけを読みます。HTTPリクエストを受けても外部サービスへ再取得しません。
 
-収集元はOpen-Meteo Weather / Marine（モデル予報）、気象庁の海上図・台風電文の索引、NOAA OISST v2.1 Final（日別確定解析）です。未確認のNOWPHAS等は無効のままです。[条件確認台帳](LEGAL_REVIEW.md)と[データ別取得時刻](SCHEDULES.md)を参照してください。
+収集元はOpen-Meteo Weather / Marine（モデル予報）、気象庁の海上図・台風電文の索引、NOAA OISST v2.1 Final（日別確定解析）、NOAA/NWS Aviation Weather CenterのMETAR・TAF・国際SIGMETです。未確認のNOWPHAS等は無効のままです。[条件確認台帳](LEGAL_REVIEW.md)と[データ別取得時刻](SCHEDULES.md)を参照してください。
 
 ## 動作
 
@@ -25,6 +25,9 @@
 | `/api/v1/sst-analysis?area=tokyo` | NOAAの約2週間遅れの日別確定海面水温解析 |
 | `/api/v1/jma-marine-bulletins` | 気象庁の海上図電文索引（警報の有効性は判定しない） |
 | `/api/v1/jma-typhoon-bulletins` | 気象庁の台風関連電文索引 |
+| `/api/v1/aviation-metar` | 日本の45空港のMETAR/SPECI（過去2時間、原文＋AWC解読値）。公式ブリーフィングではない |
+| `/api/v1/aviation-taf` | 同空港の有効期間内の最新TAF |
+| `/api/v1/aviation-isigmet` | 福岡FIR（RJJJ）と周辺FIRの有効な国際SIGMET（範囲座標つき） |
 | `/api/v1/weather?area=tokyo` | 気象の現在・時間別・日別 |
 | `/api/v1/marine?area=tokyo` | 海象の現在・時間別 |
 | `/api/v1/status` | 全データセットの収集状態（常に200、readyで判定） |
