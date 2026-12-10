@@ -1,0 +1,19 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AIブリーフィング動画 — 海日和</title><link rel="stylesheet" href="/style.css">
+<style>.bf-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;background:#fffefa;border:1px solid #e1e6db;border-radius:14px;padding:20px}.bf-form label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#55685a}.bf-form input,.bf-form select,.bf-form textarea{font:inherit;border:1px solid #d8dfd2;border-radius:8px;padding:9px;background:#fff}.bf-form .wide{grid-column:1/-1}.bf-jobs{display:grid;gap:14px;margin-top:24px}.bf-job{background:#fffefa;border:1px solid #e1e6db;border-radius:14px;padding:16px 20px}.bf-job video{width:100%;max-width:960px;border-radius:8px;background:#000;margin-top:10px}.bf-job .err{color:#a33}.bf-job details{font-size:13px;margin-top:8px}.bf-job pre{white-space:pre-wrap;font-size:12px}.bf-job .meta{font-size:12px;color:#7e897e}</style></head>
+<body><header><a class="brand" href="/">☀ 海日和</a><span>AIブリーフィング動画（管理者）</span></header><main>
+<h1>AIブリーフィング動画</h1>
+<p class="muted">収集済みのMETAR・TAF・国際SIGMET・海域の海象をもとに、AIが原稿を書き、別のAIが事実確認し、音声と2D地図のスライドでMP4動画を作成します。動画は参考情報・意思決定の補助です。運航判断は航空局・気象庁の正式な航空気象情報、NOTAM、航行警報で確認してください。NOTAMと航行警報は未接続です。生成にはAIの利用料がかかるため管理者認証の内側にあります。</p>
+<form id="bf-form" class="bf-form">
+<label>出発地（ICAO）<input name="departure" list="stations" required maxlength="4" placeholder="RJTT"></label>
+<label>到着地（ICAO）<input name="arrival" list="stations" required maxlength="4" placeholder="RJFF"></label>
+<label>出発予定（日本時間・任意）<input name="etd" type="datetime-local"></label>
+<label>飛行予定の海域（任意）<select name="sea_area"><option value="">なし</option></select></label>
+<label class="wide">経由地点（任意・1行に「名前,緯度,経度」最大20点）<textarea name="waypoints" rows="3" placeholder="KEC,34.5,135.5"></textarea></label>
+<label>原稿を書くAI<select name="writer"></select></label>
+<label>事実確認するAI<select name="checker"></select></label>
+<label>読み上げ音声<select name="tts"></select></label>
+<div class="wide"><button class="outline" type="submit">動画を作成</button> <span id="bf-message" role="status" aria-live="polite"></span></div>
+</form><datalist id="stations"></datalist>
+<p class="muted" id="bf-models"></p>
+<div id="bf-jobs" class="bf-jobs"></div>
+<p><a href="/">公開ページへ戻る</a></p></main><script type="module" src="/briefing.js"></script></body></html>

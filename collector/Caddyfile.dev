@@ -7,7 +7,7 @@
   -Server
  }
  root * /srv/openweather
- @admin path /collector /collector/ /collector-admin.html /collector-admin.js /api/v1/admin/*
+ @admin path /collector /collector/ /collector-admin.html /collector-admin.js /api/v1/admin/* /briefing /briefing/ /briefing.html /briefing.js /api/v1/briefings /api/v1/briefings/*
  handle @admin {
   basic_auth {
    {$COLLECTOR_ADMIN_USER:admin} {$COLLECTOR_ADMIN_HASH}
@@ -16,8 +16,14 @@
   handle @adminApi {
    reverse_proxy ocean-data:8080
   }
+  @briefingApi path /api/v1/briefings /api/v1/briefings/*
+  handle @briefingApi {
+   reverse_proxy briefing:8090
+  }
   @adminPage path /collector /collector/
   rewrite @adminPage /collector-admin.html
+  @briefingPage path /briefing /briefing/
+  rewrite @briefingPage /briefing.html
   file_server
  }
  @publicGet {

@@ -11,6 +11,32 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+  briefing:
+    build: ./briefing
+    environment:
+      COLLECTOR_URL: http://ocean-data:8080
+      BRIEFING_DATA: /data/briefings
+      # AIのAPIキーは.envに書く（Gitに入れない）。未設定のAIは選択肢に出ない。
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      BRIEFING_WRITER: "${BRIEFING_WRITER:-}"
+      BRIEFING_CHECKER: "${BRIEFING_CHECKER:-}"
+      BRIEFING_TTS: "${BRIEFING_TTS:-}"
+    volumes:
+      - briefing-data:/data
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    mem_limit: 768m
+    cpus: 0.75
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - ocean-data
   web:
     image: caddy:2.8.4
     environment:
@@ -25,5 +51,7 @@ services:
       - ./collector/Caddyfile.dev:/etc/caddy/Caddyfile:ro
     depends_on:
       - ocean-data
+      - briefing
 volumes:
   ocean-data:
+  briefing-data:
