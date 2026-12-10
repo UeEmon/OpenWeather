@@ -7,7 +7,6 @@ point the video at data that does not exist.
 """
 import datetime as dt
 import json
-import os
 import re
 
 import providers
