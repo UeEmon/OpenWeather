@@ -12,3 +12,10 @@ test('waypoints reject lines without numeric coordinates', () => {
   assert.throws(() => parseWaypoints('KEC,34.5'), /1行目/);
   assert.throws(() => parseWaypoints('A,1,2\nB,north,east'), /2行目/);
 });
+
+test('key state shows only where the key comes from and its last characters', async () => {
+  const {keyState} = await import('../briefing.js');
+  assert.equal(keyState({set: false, source: null, hint: null}), '未設定');
+  assert.equal(keyState({set: true, source: 'screen', hint: '…abcd'}), '設定済み（画面で設定・…abcd）');
+  assert.equal(keyState({set: true, source: 'env', hint: '…wxyz'}), '設定済み（サーバーの環境ファイル・…wxyz）');
+});

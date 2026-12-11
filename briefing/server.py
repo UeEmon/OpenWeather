@@ -208,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {'jobs': list_jobs()})
         if path == '/api/v1/briefings/options':
             return self.json(200, ai_options())
+        if path == '/api/v1/briefings/keys':
+            return self.json(200, providers.key_status())
         m = re.match(r'^/api/v1/briefings/([^/]+)(/video\.mp4)?$', path)
         if m:
             status = read_status(m.group(1))
@@ -220,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.json(404, {'error': 'not_found'})
 
     def do_POST(self):
-        if self.path != '/api/v1/briefings':
+        if self.path not in ('/api/v1/briefings', '/api/v1/briefings/keys'):
             return self.json(404, {'error': 'not_found'})
         origin = self.headers.get('Origin')
         if origin and urllib.parse.urlsplit(origin).netloc.lower() != self.headers.get('Host', '').lower():
@@ -231,7 +233,12 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= 8192:
                 raise facts.RequestError('リクエストが大きすぎます。')
-            return self.json(202, submit(json.loads(self.rfile.read(size))))
+            body = json.loads(self.rfile.read(size))
+            if self.path == '/api/v1/briefings/keys':
+                status = providers.save_keys(body)
+                logging.info('API keys changed on the screen: %s', ', '.join(sorted(body)))
+                return self.json(200, status)
+            return self.json(202, submit(body))
         except (facts.RequestError, ValueError) as exc:
             return self.json(400, {'error': str(exc)})
 

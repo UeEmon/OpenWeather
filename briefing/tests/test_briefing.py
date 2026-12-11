@@ -257,5 +257,37 @@ class OptionTests(unittest.TestCase):
                 server.validate_ai({'tts': 'voicevox'})
 
 
+class KeyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'settings' / 'keys.json'
+        self.env = patch.dict('os.environ', {'BRIEFING_KEYS_FILE': str(self.path), 'GEMINI_API_KEY': 'env-gemini-key-1234'}, clear=True)
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_screen_key_wins_over_environment_and_is_never_returned_whole(self):
+        status = providers.save_keys({'claude': 'sk-ant-screen-key-9876', 'gemini': 'screen-gemini-key-5555'})
+        self.assertEqual(status['claude'], {'label': 'Claude', 'set': True, 'source': 'screen', 'hint': '…9876'})
+        self.assertEqual(providers.api_key('gemini'), 'screen-gemini-key-5555')
+        self.assertNotIn('sk-ant-screen-key-9876', json.dumps(providers.key_status()))
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(server.ai_options()['writer']['default'], 'claude')
+
+    def test_clearing_falls_back_to_environment(self):
+        providers.save_keys({'gemini': 'screen-gemini-key-5555'})
+        status = providers.save_keys({'gemini': ''})
+        self.assertEqual((status['gemini']['source'], status['gemini']['hint']), ('env', '…1234'))
+        self.assertEqual(status['openai'], {'label': 'ChatGPT', 'set': False, 'source': None, 'hint': None})
+
+    def test_rejects_unknown_ai_and_malformed_keys(self):
+        for bad in ({'voicevox': 'abcdefghijkl'}, {'claude': 'has space in key'}, {'claude': 'short'}, {'claude': 12345678901}, {}, []):
+            with self.assertRaises(ValueError):
+                providers.save_keys(bad)
+        self.assertFalse(self.path.exists())
+
+
 if __name__ == '__main__':
     unittest.main()

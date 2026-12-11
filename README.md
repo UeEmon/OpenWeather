@@ -64,4 +64,4 @@ COLLECTOR_ADMIN_HASH='<Caddyで生成したbcryptハッシュ>'
 
 ## AIブリーフィング動画
 
-`/briefing/`（管理者認証）で、出発地・到着地・経由地点・飛行予定の海域を選ぶと、METAR・TAF・国際SIGMET・海象をもとにナレーション付きMP4を作ります。原稿はClaude・ChatGPT・Geminiから工程ごとに選び、別のAIが事実確認します。音声はGemini・ChatGPTの音声APIから選べます（地図はSVGの2Dスライド、ffmpegでMP4化。ブラウザ不要）。APIキーは `.env` の `ANTHROPIC_API_KEY`・`OPENAI_API_KEY`・`GEMINI_API_KEY` に設定します。詳細は [briefing/README.md](briefing/README.md)。NOTAMと航行警報は未接続で、動画内でもその旨を伝えます。
+`/briefing/`（管理者認証）で、出発地・到着地・経由地点・飛行予定の海域を選ぶと、METAR・TAF・国際SIGMET・海象をもとにナレーション付きMP4を作ります。原稿はClaude・ChatGPT・Geminiから工程ごとに選び、別のAIが事実確認します。音声はGemini・ChatGPTの音声APIから選べます（地図はSVGの2Dスライド、ffmpegでMP4化。ブラウザ不要）。APIキーは画面の「AIのAPIキー設定」で設定できます（`.env` の `ANTHROPIC_API_KEY`・`OPENAI_API_KEY`・`GEMINI_API_KEY` でも可。画面の値が優先）。詳細は [briefing/README.md](briefing/README.md)。NOTAMと航行警報は未接続で、動画内でもその旨を伝えます。
