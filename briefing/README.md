@@ -20,6 +20,8 @@
 | 事実確認 | 原稿と別のAI（キーがあるもの） | Claude / ChatGPT / Gemini / なし |
 | 音声 | Gemini（キーがあれば）→ ChatGPT → なし | Gemini / ChatGPT / なし |
 
+APIキーは `/briefing/` の「AIのAPIキー設定」で入力・置き換え・削除できます。保存したキーは `/data/settings/keys.json`（`BRIEFING_KEYS_FILE`、権限600、動画と同じボリューム。日次バックアップの対象外）に置き、環境変数より優先します。画面とAPI（`GET /api/v1/briefings/keys`）は、設定の有無・どこで設定されたか・末尾4文字だけを返し、キーそのものは返しません。画面で消すと環境変数のキー（あれば）に戻ります。
+
 APIキーが設定されたAIだけが画面の選択肢に出ます。キーが1つもない場合は定型文と音声なし（字幕のみ）で動きます。Geminiの無料枠のキーでも原稿・事実確認・音声に使えます（無料枠の回数制限に注意）。工程ごとの既定は `BRIEFING_WRITER`・`BRIEFING_CHECKER`・`BRIEFING_TTS` で変えられます。
 
 ## 設定（`.env`、Gitには入れない）
@@ -46,6 +48,7 @@ Claudeは拒否時に別モデルへ自動で切り替えるサーバー側フ�
 
 - `GET /api/v1/briefings/options`：使えるAIと既定値
 - `POST /api/v1/briefings`：`{"departure":"RJTT","arrival":"RJFF","waypoints":[{"name":"KEC","lat":34.5,"lon":135.5}],"sea_area":"tokyo","etd":"2026-12-10T22:00+09:00","ai":{"writer":"claude","checker":"gemini","tts":"gemini"}}`
+- `GET /api/v1/briefings/keys`：AIごとのキーの有無・設定元（`screen`／`env`）・末尾4文字。`POST /api/v1/briefings/keys`：`{"claude":"sk-ant-..."}` で保存、`{"claude":""}` で画面のキーを削除（同一オリジンのみ）
 - `GET /api/v1/briefings`：一覧、`GET /api/v1/briefings/{id}`：状態・原稿・事実確認結果、`GET /api/v1/briefings/{id}/video.mp4`：動画（Range対応）
 
 ## 表記と権利
@@ -63,4 +66,4 @@ Claudeは拒否時に別モデルへ自動で切り替えるサーバー側フ�
 - CHUCKの宇宙天気ブリーフィングと同じ作り（SVGスライド＋ffmpeg＋クラウド音声）で、既存の chuck-1（1 OCPU・6GB）に相乗りします。配信設定は oracle-cloud-deploy で管理します。
 - コンテナは `python:3.12-slim` ＋ ffmpeg ＋ Noto CJKフォント。ルートは読み取り専用で、書き込みは `/data/briefings`（ボリューム）と `/tmp`（tmpfs）だけです。Compose上の上限はメモリ768MB・0.75 CPUです。
 - VMから外向きHTTPSで、使うAIのAPI（`api.anthropic.com`・`api.openai.com`・`generativelanguage.googleapis.com`）と `cyberjapandata.gsi.go.jp`（地図タイル）に接続します。
-- APIキーはVM上の環境ファイルにだけ置き、リポジトリには入れません。
+- APIキーは画面で保存したもの（ボリューム内のファイル）かVM上の環境ファイルにだけ置き、リポジトリには入れません。
