@@ -1,6 +1,6 @@
 import {readSettings,writeSettings} from './browser-settings.mjs';
 import {setupAreas,prepareArea,refreshBathymetry} from './areas.js';
-import {cities,describe,forecastURL,validate,marineURL,hourlyIndices} from './weather.mjs';
+import {cities,describe,forecastURL,validate,marineURL,hourlyIndices,groupSources,sourceState} from './weather.mjs';
 const $=id=>document.getElementById(id);
 const num=x=>Number.isFinite(x)?Math.round(x):'—';
 const weekday=s=>new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(new Date(`${s}T12:00:00+09:00`));
@@ -33,12 +33,30 @@ async function loadSupplemental(areaId,own){
  try{const r=await fetch(`/api/v1/sst-analysis?area=${encodeURIComponent(areaId)}`,{signal:own.signal});if(!r.ok)throw Error();const d=await r.json();if(controller!==own)return;$('sst-analysis').textContent=`NOAA/NCEI OISST v2.1 Final：${d.sea_surface_temperature.toFixed(2)}°C（対象 ${d.data_time}）。約2週間遅れの解析で、現在の水温ではありません。CoastWatch ERDDAP経由・海日和が抽出。${collectionNote(d)}`;}catch{if(controller===own)$('sst-analysis').textContent='NOAA確定海面水温解析は未取得または利用できません。';}
 }
 async function showCollectionStatus(){
- try{const [a,b]=await Promise.all([fetch('/api/v1/status?area='+encodeURIComponent(cities[$('city').value]?.apiArea||$('city').value)),fetch('/api/v1/sources')]);if(!a.ok||!b.ok)return;const status=await a.json(),sources=await b.json();const table=document.createElement('table');table.innerHTML='<thead><tr><th>データ</th><th>取得間隔</th><th>最終取得（日本時間）</th><th>次回取得予定（日本時間）</th><th>状態</th></tr></thead>';const body=document.createElement('tbody');const fmt=t=>t?new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'—';for(const [kind,areas] of Object.entries(status.datasets)){const meta=areas[cities[$('city').value]?.apiArea||$('city').value]||areas._global;if(!meta)continue;const row=document.createElement('tr');const cells=[sources[kind]?.name||kind,meta.collection_interval_seconds>=86400?`${Math.round(meta.collection_interval_seconds/86400)}日`:`${Math.round(meta.collection_interval_seconds/60)}分`,fmt(meta.fetched_at),fmt(meta.next_attempt_at),meta.available===false?'未取得':meta.stale?'古いデータ':meta.last_collection_failed?'更新失敗・前回値':'取得済み'];for(const v of cells){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);}table.append(body);$('collection-status').replaceChildren(table);}catch{}
+ const areaId=cities[$('city').value]?.apiArea||$('city').value;
+ try{const [a,b]=await Promise.all([fetch('/api/v1/status?area='+encodeURIComponent(areaId)),fetch('/api/v1/sources')]);if(!a.ok||!b.ok)return;const status=await a.json(),sources=await b.json();
+ const metas=Object.fromEntries(Object.entries(status.datasets).map(([kind,areas])=>[kind,areas[areaId]||areas._global]).filter(([,meta])=>meta));
+ const table=document.createElement('table');table.innerHTML='<thead><tr><th scope="col">データ</th><th scope="col">取得間隔</th><th scope="col">最終取得（日本時間）</th><th scope="col">次回取得予定（日本時間）</th><th scope="col">状態</th></tr></thead>';
+ const fmt=t=>t?new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'—';
+ for(const group of groupSources(Object.keys(metas))){
+  const body=document.createElement('tbody'),heading=document.createElement('tr'),title=document.createElement('th'),count=document.createElement('small');
+  const attention=group.kinds.filter(kind=>sourceState(metas[kind])!=='取得済み').length;
+  heading.className='source-group';title.colSpan=5;title.scope='rowgroup';title.textContent=group.label;count.textContent=`${group.kinds.length}件${attention?` · 要確認 ${attention}件`:''}`;title.append(count);heading.append(title);body.append(heading);
+  for(const kind of group.kinds){const meta=metas[kind],row=document.createElement('tr');const cells=[sources[kind]?.name||kind,meta.collection_interval_seconds>=86400?`${Math.round(meta.collection_interval_seconds/86400)}日`:`${Math.round(meta.collection_interval_seconds/60)}分`,fmt(meta.fetched_at),fmt(meta.next_attempt_at),sourceState(meta)];for(const v of cells){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);}
+  table.append(body);
+ }
+ $('collection-status').replaceChildren(table);}catch{}
 }
 async function showBulletins(){
- const list=$('bulletins');list.replaceChildren();
- for(const kind of ['jma-marine-bulletins','jma-typhoon-bulletins']){try{const r=await fetch('/api/v1/'+kind);if(!r.ok)continue;const d=await r.json();for(const item of d.items.slice(0,3)){const li=document.createElement('li'),link=document.createElement('a');link.textContent=item.title+' · '+item.issued_at;link.href=item.source_url;link.target='_blank';link.rel='noopener noreferrer';li.append(link);list.append(li);}}catch{}}
- if(!list.childElementCount){const li=document.createElement('li');li.textContent='索引は未取得または利用できません。';list.append(li);}
+ const root=$('bulletins');root.replaceChildren();
+ for(const [kind,label] of [['jma-marine-bulletins','海上図・海上の電文'],['jma-typhoon-bulletins','台風の電文']]){
+  const heading=document.createElement('h3'),list=document.createElement('ul');heading.textContent=label;root.append(heading,list);
+  const note=text=>{const li=document.createElement('li');li.textContent=text;list.append(li);};
+  try{const r=await fetch('/api/v1/'+kind);if(!r.ok)throw Error();const d=await r.json();
+   for(const item of d.items.slice(0,3)){const li=document.createElement('li'),link=document.createElement('a');link.textContent=item.title+' · '+item.issued_at;link.href=item.source_url;link.target='_blank';link.rel='noopener noreferrer';li.append(link);list.append(li);}
+   if(!d.items.length)note('取得した索引に該当する電文はありません。');
+  }catch{list.replaceChildren();note('索引は未取得または利用できません。');}
+ }
 }
 async function load(){controller?.abort();const own=new AbortController();controller=own;clear();$('status').textContent='';$('refresh').disabled=true;$('refresh').textContent='取得中…';const city=cities[$('city').value];$('place').textContent=city.name;const timeout=setTimeout(()=>own.abort(),15000);let marineTask=Promise.resolve(),extraTask=Promise.resolve();
  try{await prepareArea(city);if(controller!==own)return;refreshBathymetry(city,city.apiArea||$('city').value);marineTask=loadMarine(city,own);extraTask=loadSupplemental(city.apiArea||$('city').value,own);showCollectionStatus();const res=await fetch(forecastURL(city),{signal:own.signal});if(!res.ok)throw Error(`HTTP ${res.status}`);const d=validate(await res.json());if(controller!==own)return;render(d);}catch(e){if(controller!==own)return;$('condition').textContent='天気を取得できませんでした';$('status').textContent='予報に接続できませんでした。インターネット接続を確認して、もう一度お試しください。';const b=document.createElement('button');b.textContent='再試行';b.className='outline';b.onclick=load;$('status').append(b);}finally{await Promise.all([marineTask,extraTask]);clearTimeout(timeout);if(controller===own){$('refresh').disabled=false;$('refresh').textContent='↻ 更新';}}}

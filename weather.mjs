@@ -21,3 +21,18 @@ export function hourlyIndices(times,mode,now=Date.now()){
  if(!history&&!['24','36'].includes(mode))throw Error('Unknown time window');
  return times.flatMap((t,i)=>{const when=Date.parse(t+'+09:00');return (history?when>=start&&when<=end:when>start&&when<=end)?[i]:[];});
 }
+
+// 収集データの一覧を、運航前に確認する順（実況→予報→悪天→参考）で分ける。
+export const sourceGroups=[
+ {id:'observation',label:'実況',kinds:['aviation-metar']},
+ {id:'forecast',label:'予報',kinds:['aviation-taf','weather','marine']},
+ {id:'hazard',label:'悪天・海上・台風の情報',kinds:['aviation-isigmet','jma-marine-bulletins','jma-typhoon-bulletins']},
+ {id:'reference',label:'解析・海底地形',kinds:['sst-analysis','bathymetry','bathymetry-base']}
+];
+export function groupSources(kinds){
+ const known=new Set(sourceGroups.flatMap(g=>g.kinds)),present=new Set(kinds);
+ const groups=sourceGroups.map(g=>({...g,kinds:g.kinds.filter(k=>present.has(k))}));
+ groups.push({id:'other',label:'その他',kinds:[...present].filter(k=>!known.has(k)).sort()});
+ return groups.filter(g=>g.kinds.length);
+}
+export function sourceState(meta){return meta.available===false?'未取得':meta.stale?'古いデータ':meta.last_collection_failed?'更新失敗・前回値':'取得済み';}
