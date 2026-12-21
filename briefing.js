@@ -20,7 +20,7 @@ async function setup(){
 }
 function renderJob(j,full){
  const box=el('div',null,'bf-job');const r=j.request||{};
- box.append(el('strong',`${r.departure} → ${r.arrival}`+(r.etd?`  ETD ${r.etd}`:'')));
+ box.append(el('strong',`${r.departure} → ${r.arrival}`+(r.etd?`  ETD ${r.etd}`:'')+(r.eta?`  ETA ${r.eta}`:'')));
  box.append(el('div',`${j.created_at?.replace('T',' ').slice(0,16)} ・ ${j.step_label}`+(j.step==='rendering'&&full?.progress!=null?` ${full.progress}%`:'')+(j.duration?` ・ ${j.duration}秒`:''),'meta'));
  const ai=j.ai||{};box.append(el('div',`原稿 ${ai.writer} ・ 事実確認 ${ai.checker} ・ 音声 ${ai.tts}`,'meta'));
  if(j.error)box.append(el('p',j.error,'err'));
@@ -70,7 +70,7 @@ form?.addEventListener('submit',async e=>{
  e.preventDefault();const f=form.elements;$('bf-message').textContent='';
  try{const body={departure:f.departure.value.trim().toUpperCase(),arrival:f.arrival.value.trim().toUpperCase(),waypoints:parseWaypoints(f.waypoints.value),
    ai:{writer:f.writer.value,checker:f.checker.value,tts:f.tts.value}};
-  if(f.sea_area.value)body.sea_area=f.sea_area.value;if(f.etd.value)body.etd=f.etd.value+'+09:00';
+  if(f.sea_area.value)body.sea_area=f.sea_area.value;for(const k of ['etd','eta'])if(f[k].value)body[k]=f[k].value+'+09:00';
   const r=await fetch('/api/v1/briefings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();
   if(!r.ok)throw Error(d.error||'作成できませんでした。');$('bf-message').textContent='受け付けました。完了まで数分かかります。';refresh();
  }catch(err){$('bf-message').textContent=err.message;}

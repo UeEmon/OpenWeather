@@ -11,6 +11,8 @@ import re
 import urllib.error
 import urllib.request
 
+import taf_judge
+
 ICAO = re.compile(r'^[A-Z]{4}$')
 MAX_WAYPOINTS = 20
 NEAR_KM = 150
@@ -28,7 +30,7 @@ class RequestError(ValueError):
 def validate_request(data):
     if not isinstance(data, dict):
         raise RequestError('JSONオブジェクトで指定してください。')
-    unknown = set(data) - {'departure', 'arrival', 'waypoints', 'sea_area', 'etd'}
+    unknown = set(data) - {'departure', 'arrival', 'waypoints', 'sea_area', 'etd', 'eta'}
     if unknown:
         raise RequestError('不明な項目: ' + ', '.join(sorted(unknown)))
     req = {}
@@ -55,15 +57,22 @@ def validate_request(data):
         if not isinstance(sea, str) or not re.match(r'^[a-z0-9_-]{1,40}$', sea):
             raise RequestError('sea_areaが不正です。')
         req['sea_area'] = sea
-    etd = data.get('etd')
-    if etd not in (None, ''):
+    times = {}
+    for key in ('etd', 'eta'):
+        value = data.get(key)
+        if value in (None, ''):
+            continue
         try:
-            parsed = dt.datetime.fromisoformat(str(etd))
+            parsed = dt.datetime.fromisoformat(str(value))
         except ValueError:
-            raise RequestError('etdはISO 8601形式（例 2026-12-10T21:00+09:00）で指定してください。') from None
+            raise RequestError(f'{key}はISO 8601形式（例 2026-12-10T21:00+09:00）で指定してください。') from None
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=dt.timezone(dt.timedelta(hours=9)))
-        req['etd'] = parsed.isoformat(timespec='minutes')
+            parsed = parsed.replace(tzinfo=taf_judge.JST)
+        parsed = parsed.astimezone(taf_judge.JST)  # slides and narration print this clock time as JST
+        times[key] = parsed
+        req[key] = parsed.isoformat(timespec='minutes')
+    if len(times) == 2 and times['eta'] <= times['etd']:
+        raise RequestError('到着予定は出発予定より後の時刻にしてください。')
     return req
 
 
@@ -157,6 +166,18 @@ def taf_fact(code, taf):
             'time': item.get('issueTime'), 'valid': f"{jst(item.get('validFromIso'))}〜{jst(item.get('validToIso'))}"}
 
 
+def taf_judgement(role, code, when, taf):
+    """TAF at the planned time. The time is never estimated: without it there is no judgement."""
+    fact = {'id': f'tafjudge:{role}', 'type': 'TAF判定', 'station': code, 'role': role, 'raw': None}
+    item = (taf or {}).get('forecasts', {}).get(code)
+    if not when:
+        name = '出発' if role == 'departure' else '到着'
+        return {**fact, 'available': False, 'note': f'{name}予定時刻の入力がないため、TAFの時刻判定はしていません。'}
+    if not item:
+        return {**fact, 'available': False, 'note': 'TAFを取得できていないため、時刻判定はしていません。'}
+    return {**fact, **taf_judge.judge(item, when)}
+
+
 def gather(api_base, req, fetch=get_json):
     metar = fetch(api_base, '/api/v1/aviation-metar')
     taf = fetch(api_base, '/api/v1/aviation-taf')
@@ -173,7 +194,8 @@ def gather(api_base, req, fetch=get_json):
     route = densify(corners)
     facts = []
     for role in ('departure', 'arrival'):
-        facts += [metar_fact(req[role], metar), taf_fact(req[role], taf)]
+        when = req.get('etd' if role == 'departure' else 'eta')
+        facts += [metar_fact(req[role], metar), taf_fact(req[role], taf), taf_judgement(role, req[role], when, taf)]
     sigmets = []
     if isigmet is None:
         facts.append({'id': 'sigmet:none', 'type': 'SIGMET', 'available': False, 'raw': None, 'note': '国際SIGMETを取得できません。'})

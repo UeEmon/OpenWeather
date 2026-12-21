@@ -8,7 +8,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY --chmod=644 facts.py providers.py scriptgen.py speech.py slides.py server.py ./
+COPY --chmod=644 facts.py taf_judge.py providers.py scriptgen.py speech.py slides.py server.py ./
 RUN mkdir -p /data/briefings && chown -R 10001:10001 /data
 USER 10001:10001
 EXPOSE 8090

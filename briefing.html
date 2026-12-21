@@ -7,6 +7,8 @@
 <label>出発地（ICAO）<input name="departure" list="stations" required maxlength="4" placeholder="RJTT"></label>
 <label>到着地（ICAO）<input name="arrival" list="stations" required maxlength="4" placeholder="RJFF"></label>
 <label>出発予定（日本時間・任意）<input name="etd" type="datetime-local"></label>
+<label>到着予定（日本時間・任意）<input name="eta" type="datetime-local"></label>
+<p class="wide muted">出発予定・到着予定を入れると、TAFをその時刻で判定します。BECMGとFMはTAF内の全てを反映し、TEMPOとPROBは予定時刻の前後1時間にかかるものだけを対象にします。</p>
 <label>飛行予定の海域（任意）<select name="sea_area"><option value="">なし</option></select></label>
 <label class="wide">経由地点（任意・1行に「名前,緯度,経度」最大20点）<textarea name="waypoints" rows="3" placeholder="KEC,34.5,135.5"></textarea></label>
 <label>原稿を書くAI<select name="writer"></select></label>
