@@ -1,6 +1,6 @@
 import {readSettings,writeSettings} from './browser-settings.mjs';
 import {setupAreas,prepareArea,refreshBathymetry} from './areas.js';
-import {cities,describe,forecastURL,validate,marineURL,hourlyIndices,groupSources,sourceState} from './weather.mjs';
+import {cities,describe,forecastURL,validate,marineURL,hourlyIndices,groupSources,sourceState,analysisGroups,analysisState} from './weather.mjs';
 const $=id=>document.getElementById(id);
 const num=x=>Number.isFinite(x)?Math.round(x):'—';
 const weekday=s=>new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(new Date(`${s}T12:00:00+09:00`));
@@ -32,10 +32,21 @@ async function loadSupplemental(areaId,own){
  $('sst-analysis').textContent='確定海面水温解析を確認しています。';
  try{const r=await fetch(`/api/v1/sst-analysis?area=${encodeURIComponent(areaId)}`,{signal:own.signal});if(!r.ok)throw Error();const d=await r.json();if(controller!==own)return;$('sst-analysis').textContent=`NOAA/NCEI OISST v2.1 Final：${d.sea_surface_temperature.toFixed(2)}°C（対象 ${d.data_time}）。約2週間遅れの解析で、現在の水温ではありません。CoastWatch ERDDAP経由・海日和が抽出。${collectionNote(d)}`;}catch{if(controller===own)$('sst-analysis').textContent='NOAA確定海面水温解析は未取得または利用できません。';}
 }
+function renderAnalysisInfo(metas){
+ const table=document.createElement('table');table.innerHTML='<thead><tr><th scope="col">情報</th><th scope="col">分かること</th><th scope="col">更新</th><th scope="col">CAVOKでの扱い</th></tr></thead>';
+ for(const group of analysisGroups){
+  const body=document.createElement('tbody'),heading=document.createElement('tr'),title=document.createElement('th'),count=document.createElement('small');
+  heading.className='source-group';title.colSpan=4;title.scope='rowgroup';title.textContent=group.label;count.textContent=`${group.items.length}件`;title.append(count);heading.append(title);body.append(heading);
+  for(const item of group.items){const row=document.createElement('tr'),name=document.createElement('td'),link=document.createElement('a'),provider=document.createElement('small');link.textContent=item.name+' ↗';link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';provider.textContent=item.provider;name.append(link,provider);row.append(name);for(const v of [item.use,item.update,analysisState(item,metas)]){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);}
+  table.append(body);
+ }
+ $('analysis-info').replaceChildren(table);
+}
 async function showCollectionStatus(){
  const areaId=cities[$('city').value]?.apiArea||$('city').value;
  try{const [a,b]=await Promise.all([fetch('/api/v1/status?area='+encodeURIComponent(areaId)),fetch('/api/v1/sources')]);if(!a.ok||!b.ok)return;const status=await a.json(),sources=await b.json();
  const metas=Object.fromEntries(Object.entries(status.datasets).map(([kind,areas])=>[kind,areas[areaId]||areas._global]).filter(([,meta])=>meta));
+ renderAnalysisInfo(metas);
  const table=document.createElement('table');table.innerHTML='<thead><tr><th scope="col">データ</th><th scope="col">取得間隔</th><th scope="col">最終取得（日本時間）</th><th scope="col">次回取得予定（日本時間）</th><th scope="col">状態</th></tr></thead>';
  const fmt=t=>t?new Date(t).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'—';
  for(const group of groupSources(Object.keys(metas))){
@@ -63,5 +74,6 @@ async function load(){controller?.abort();const own=new AbortController();contro
 try{const saved=localStorage.getItem('umibiyori-area');if(cities[saved])$('city').value=saved;}catch{}
 $('date').textContent=new Intl.DateTimeFormat('ja-JP',{dateStyle:'full',timeZone:'Asia/Tokyo'}).format(new Date())+' · 日本時間';
 $('timeline').addEventListener('change',()=>{timelineMode=$('timeline').value;try{writeSettings(localStorage,{window:timelineMode});}catch{}const history=timelineMode==='history';$('hourly-title').textContent=history?'洋上気象・過去12時間のモデル値':`洋上気象・${timelineMode}時間予報`;$('marine-timeline-title').textContent=history?'海象・過去12時間のモデル値':`海象・${timelineMode}時間予報`;if(latestWeather)renderWeatherHours(latestWeather);if(latestMarine)renderMarineHours(latestMarine);});
+renderAnalysisInfo();
 $('timeline').value=timelineMode;$('timeline').dispatchEvent(new Event('change'));
 $('city').addEventListener('change',()=>{try{localStorage.setItem('umibiyori-area',$('city').value);}catch{}load();});$('refresh').addEventListener('click',load);setupAreas(cities).finally(()=>{load();showBulletins();});

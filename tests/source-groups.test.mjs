@@ -1,10 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {groupSources,sourceState} from '../weather.mjs';
+import {groupSources,sourceState,analysisGroups,analysisState} from '../weather.mjs';
 const sources=JSON.parse(readFileSync(new URL('../collector/sources.json',import.meta.url)));
 const enabled=Object.keys(sources).filter(k=>sources[k].enabled);
 test('有効なデータはすべて「その他」以外の1グループに入る',()=>{const groups=groupSources(enabled);assert.deepEqual(groups.map(g=>g.id),['observation','forecast','hazard','reference']);assert.deepEqual(groups.flatMap(g=>g.kinds).sort(),[...enabled].sort());});
 test('受け取った順序に関係なく並びが一定',()=>{assert.deepEqual(groupSources([...enabled].reverse()),groupSources(enabled));});
 test('未分類のデータも隠さず、空のグループは出さない',()=>{assert.deepEqual(groupSources(['weather','new-kind']).map(g=>[g.id,g.kinds]),[['forecast',['weather']],['other',['new-kind']]]);assert.deepEqual(groupSources([]),[]);});
 test('収集状態の表示',()=>{assert.equal(sourceState({available:false}),'未取得');assert.equal(sourceState({stale:true,last_collection_failed:true}),'古いデータ');assert.equal(sourceState({last_collection_failed:true}),'更新失敗・前回値');assert.equal(sourceState({stale:false}),'取得済み');});
+test('解析に使う情報は全項目に説明とHTTPSリンクがあり、名前が重複しない',()=>{const items=analysisGroups.flatMap(g=>g.items);for(const i of items){assert.ok(i.name&&i.use&&i.update&&i.provider);assert.equal(new URL(i.url).protocol,'https:');}assert.equal(new Set(items.map(i=>i.name)).size,items.length);});
+test('収集済みの航空気象はすべて解析の一覧に載る',()=>{assert.deepEqual(analysisGroups.flatMap(g=>g.items).flatMap(i=>i.kind||[]).sort(),enabled.filter(k=>k.startsWith('aviation-')).sort());});
+test('未収集の資料と状態不明のデータを取得済みと表示しない',()=>{assert.equal(analysisState({},{}),'提供元で確認');assert.equal(analysisState({kind:'aviation-taf'},undefined),'自動収集：状態不明');assert.equal(analysisState({kind:'aviation-taf'},{'aviation-taf':{available:false}}),'自動収集：未取得');assert.equal(analysisState({kind:'aviation-taf'},{'aviation-taf':{stale:false}}),'自動収集：取得済み');});
