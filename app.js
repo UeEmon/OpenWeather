@@ -1,6 +1,6 @@
 import {readSettings,writeSettings} from './browser-settings.mjs';
 import {setupAreas,prepareArea,refreshBathymetry} from './areas.js';
-import {cities,describe,forecastURL,validate,marineURL,hourlyIndices,groupSources,sourceState,analysisGroups,analysisState} from './weather.mjs';
+import {cities,describe,forecastURL,validate,marineURL,hourlyIndices,groupSources,sourceState,analysisGroups,analysisLevels,analysisState} from './weather.mjs';
 const $=id=>document.getElementById(id);
 const num=x=>Number.isFinite(x)?Math.round(x):'—';
 const weekday=s=>new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(new Date(`${s}T12:00:00+09:00`));
@@ -32,12 +32,15 @@ async function loadSupplemental(areaId,own){
  $('sst-analysis').textContent='確定海面水温解析を確認しています。';
  try{const r=await fetch(`/api/v1/sst-analysis?area=${encodeURIComponent(areaId)}`,{signal:own.signal});if(!r.ok)throw Error();const d=await r.json();if(controller!==own)return;$('sst-analysis').textContent=`NOAA/NCEI OISST v2.1 Final：${d.sea_surface_temperature.toFixed(2)}°C（対象 ${d.data_time}）。約2週間遅れの解析で、現在の水温ではありません。CoastWatch ERDDAP経由・海日和が抽出。${collectionNote(d)}`;}catch{if(controller===own)$('sst-analysis').textContent='NOAA確定海面水温解析は未取得または利用できません。';}
 }
+function levelBadge(level){const badge=document.createElement('span');badge.className='level level-'+level;badge.textContent=analysisLevels[level].label;return badge;}
 function renderAnalysisInfo(metas){
- const table=document.createElement('table');table.innerHTML='<thead><tr><th scope="col">情報</th><th scope="col">分かること</th><th scope="col">更新</th><th scope="col">CAVOKでの扱い</th></tr></thead>';
+ const total=level=>analysisGroups.flatMap(g=>g.items).filter(i=>i.level===level).length;
+ $('analysis-levels').replaceChildren(...Object.entries(analysisLevels).map(([level,{description}])=>{const p=document.createElement('p');p.append(levelBadge(level),`${description}（${total(level)}件）`);return p;}));
+ const table=document.createElement('table');table.innerHTML='<thead><tr><th scope="col">情報</th><th scope="col">分かることと使い方</th><th scope="col">更新</th><th scope="col">CAVOKでの扱い</th></tr></thead>';
  for(const group of analysisGroups){
   const body=document.createElement('tbody'),heading=document.createElement('tr'),title=document.createElement('th'),count=document.createElement('small');
-  heading.className='source-group';title.colSpan=4;title.scope='rowgroup';title.textContent=group.label;count.textContent=`${group.items.length}件`;title.append(count);heading.append(title);body.append(heading);
-  for(const item of group.items){const row=document.createElement('tr'),name=document.createElement('td'),link=document.createElement('a'),provider=document.createElement('small');link.textContent=item.name+' ↗';link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';provider.textContent=item.provider;name.append(link,provider);row.append(name);for(const v of [item.use,item.update,analysisState(item,metas)]){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);}
+  heading.className='source-group';title.colSpan=4;title.scope='rowgroup';title.textContent=group.label;const n=level=>group.items.filter(i=>i.level===level).length;count.textContent=Object.keys(analysisLevels).filter(n).map(level=>`${analysisLevels[level].label} ${n(level)}件`).join(' · ');title.append(count);heading.append(title);body.append(heading);
+  for(const item of group.items){const row=document.createElement('tr'),name=document.createElement('td'),link=document.createElement('a'),provider=document.createElement('small');link.textContent=item.name+' ↗';link.href=item.url;link.target='_blank';link.rel='noopener noreferrer';provider.textContent=item.provider;name.append(levelBadge(item.level),link,provider);const about=document.createElement('td'),use=document.createElement('strong'),how=document.createElement('p');use.textContent=item.use;how.textContent=item.how;about.append(use,how);row.append(name,about);for(const v of [item.update,analysisState(item,metas)]){const cell=document.createElement('td');cell.textContent=v;row.append(cell);}body.append(row);}
   table.append(body);
  }
  $('analysis-info').replaceChildren(table);

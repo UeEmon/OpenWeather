@@ -37,31 +37,37 @@ export function groupSources(kinds){
 }
 export function sourceState(meta){return meta.available===false?'未取得':meta.stale?'古いデータ':meta.last_collection_failed?'更新失敗・前回値':'取得済み';}
 
+// 標準＝飛行のたびに確認する情報、詳細＝標準で気になる点があるときに掘り下げる情報。
+// 区分はFAA Aviation Weather Handbook 3.3.1.1のStandard Briefingの項目を参考にCAVOKが決めたもので、日本の法令上の区分ではない。
+export const analysisLevels={
+ standard:{label:'標準',description:'飛行のたびに確認する情報。実況、悪天、経路と空港の予報を一通りつかむ。'},
+ detail:{label:'詳細',description:'標準の情報で気になる点があるときや、悪天の原因、高度、時間帯を絞り込むときに使う情報。'}
+};
 // 航空気象の解析に使う情報。解析の手順の順に並べる。kindがあるものは収集済みデータ、ないものは提供元で見る資料。
 const AIRINFO='https://www.data.jma.go.jp/airinfo/';
 export const analysisGroups=[
  {id:'observe',label:'1. 実況をつかむ',items:[
-  {name:'METAR/SPECI',use:'空港の風、視程、雲底、天気、気温と露点',update:'随時',kind:'aviation-metar',url:'https://aviationweather.gov/data/metar/',provider:'米国AWC'},
-  {name:'地上天気図',use:'高・低気圧と前線の位置と動き',update:'図により異なる',url:'https://www.jma.go.jp/bosai/weather_map/',provider:'気象庁'},
-  {name:'気象衛星ひまわり',use:'雲の広がりと移り変わり',update:'随時',url:'https://www.jma.go.jp/bosai/map.html#contents=himawari',provider:'気象庁'},
-  {name:'レーダー・降水ナウキャスト',use:'降水の強さと動き、雷',update:'随時',url:'https://www.jma.go.jp/bosai/nowc/',provider:'気象庁'}]},
+  {name:'METAR/SPECI',level:'standard',how:'出発・到着・代替空港の今の状態を最初に確かめる。SPECIは急な変化があったときの臨時の報告。',use:'空港の風、視程、雲底、天気、気温と露点',update:'随時',kind:'aviation-metar',url:'https://aviationweather.gov/data/metar/',provider:'米国AWC'},
+  {name:'地上天気図',level:'standard',how:'どの高・低気圧や前線が飛行に影響するかをつかみ、他の資料を読む前提にする。',use:'高・低気圧と前線の位置と動き',update:'図により異なる',url:'https://www.jma.go.jp/bosai/weather_map/',provider:'気象庁'},
+  {name:'気象衛星ひまわり',level:'standard',how:'天気図の前線や低気圧と雲域を重ね、発達や移動の速さを見る。空港の間の空白も補える。',use:'雲の広がりと移り変わり',update:'随時',url:'https://www.jma.go.jp/bosai/map.html#contents=himawari',provider:'気象庁'},
+  {name:'レーダー・降水ナウキャスト',level:'standard',how:'経路と空港の周りの強い降水や雷を、避ける範囲として確かめる。',use:'降水の強さと動き、雷',update:'随時',url:'https://www.jma.go.jp/bosai/nowc/',provider:'気象庁'}]},
  {id:'upper',label:'2. 上空の構造を読む',items:[
-  {name:'高層天気図',use:'200〜850hPaの実況。ジェット気流、気圧の谷、寒気、湿り',update:'図により異なる',url:'https://www.jma.go.jp/bosai/numericmap/#type=upper',provider:'気象庁'},
-  {name:'数値予報天気図',use:'上空と地上の予想（最大72時間先）',update:'図により異なる',url:'https://www.jma.go.jp/bosai/numericmap/#type=nwp',provider:'気象庁'}]},
+  {name:'高層天気図',level:'detail',how:'悪天の原因を調べるときに使う。300hPaでジェット気流、500hPaで谷と寒気、700hPaと850hPaで湿りと前線を見る。',use:'200〜850hPaの実況。ジェット気流、気圧の谷、寒気、湿り',update:'図により異なる',url:'https://www.jma.go.jp/bosai/numericmap/#type=upper',provider:'気象庁'},
+  {name:'数値予報天気図',level:'detail',how:'高層天気図で見つけた谷や前線が、飛行時刻にどこまで動くかを追う。出発がまだ先のときにも使う。',use:'上空と地上の予想（最大72時間先）',update:'図により異なる',url:'https://www.jma.go.jp/bosai/numericmap/#type=nwp',provider:'気象庁'}]},
  {id:'hazard',label:'3. 悪天域を高度つきで特定する',items:[
-  {name:'国内悪天予想図 FBJP',use:'並以上の乱気流・着氷、雷電、山岳波、霧、ジェット軸',update:'1日4回',url:AIRINFO+'data/awfo_fbjp.html',provider:'気象庁'},
-  {name:'国内悪天12時間予想図 FBJP112〜412',use:'ジェット軸、鉛直シアー、積乱雲、着氷域、0℃線、雲量',update:'3時間ごと（自動作成）',url:AIRINFO+'awfo_fbjp112/awfo_fbjp112.html',provider:'気象庁'},
-  {name:'国内航空路予想断面図 FXJP106・112',use:'石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',update:'3時間ごと（自動作成）',url:AIRINFO+'awfo_fxjp106/awfo_fxjp106.html',provider:'気象庁'},
-  {name:'下層悪天予想図',use:'地上〜約15,000ftの視程、雲底・雲頂、乱気流、発雷、0℃線',update:'3時間ごと',url:AIRINFO+'data/awfo_low-level_sigwx.html',provider:'気象庁'},
-  {name:'下層悪天予想図（詳細版）',use:'下層の悪天を9時間先まで1時間間隔で確認',update:'3時間ごと',url:AIRINFO+'data/awfo_low-level_detailed-sigwx.html',provider:'気象庁'}]},
+  {name:'国内悪天予想図 FBJP',level:'standard',how:'経路上の悪天の場所、高度、要因を1枚でつかむ。対象時刻が飛行時刻に合う図を選ぶ。',use:'並以上の乱気流・着氷、雷電、山岳波、霧、ジェット軸',update:'1日4回',url:AIRINFO+'data/awfo_fbjp.html',provider:'気象庁'},
+  {name:'国内航空路予想断面図 FXJP106・112',level:'standard',how:'巡航高度の風と気温を確かめる。詳しく見るときは、鉛直シアーや湿りから揺れや着氷の高度を絞る。',use:'石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',update:'3時間ごと（自動作成）',url:AIRINFO+'awfo_fxjp106/awfo_fxjp106.html',provider:'気象庁'},
+  {name:'下層悪天予想図',level:'standard',how:'低い高度を飛ぶとき、地域全体の雲底、視程、悪天の移り変わりを大まかにつかむ。',use:'地上〜約15,000ftの視程、雲底・雲頂、乱気流、発雷、0℃線',update:'3時間ごと（自動作成）',url:AIRINFO+'data/awfo_low-level_sigwx.html',provider:'気象庁'},
+  {name:'国内悪天12時間予想図 FBJP112〜412',level:'detail',how:'国内悪天予想図で気になった区域について、鉛直シアーの強さや着氷域を地域別の図で確かめる。',use:'ジェット軸、鉛直シアー、積乱雲、着氷域、0℃線、雲量',update:'3時間ごと（自動作成）',url:AIRINFO+'awfo_fbjp112/awfo_fbjp112.html',provider:'気象庁'},
+  {name:'下層悪天予想図（詳細版）',level:'detail',how:'下層悪天予想図で気になった時間と場所を、より狭い範囲と1時間間隔で絞り込む。',use:'下層の悪天を9時間先まで1時間間隔で確認',update:'3時間ごと（自動作成）',url:AIRINFO+'data/awfo_low-level_detailed-sigwx.html',provider:'気象庁'}]},
  {id:'aerodrome',label:'4. 空港の予報を時刻に当てはめる',items:[
-  {name:'TAF',use:'出発・到着時刻前後の雲底、視程、風、天気',update:'随時',kind:'aviation-taf',url:'https://aviationweather.gov/data/taf/',provider:'米国AWC'}]},
+  {name:'TAF',level:'standard',how:'出発・到着予定時刻に合わせて読む。BECMG・FM・TEMPOによる変化が時刻の前後にかからないかも見る。',use:'出発・到着時刻前後の雲底、視程、風、天気',update:'随時',kind:'aviation-taf',url:'https://aviationweather.gov/data/taf/',provider:'米国AWC'}]},
  {id:'verify',label:'5. 実況で答え合わせをする',items:[
-  {name:'国際SIGMET',use:'発表中の激しい乱気流・着氷、雷雲、火山灰、台風',update:'随時',kind:'aviation-isigmet',url:AIRINFO+'data/awfo_sigmet.html',provider:'気象庁（自動収集は米国AWCから）'},
-  {name:'航空機からの報告 PIREP・AIREP',use:'実際に遭遇した乱気流、着氷、風。日本付近の報告は少ない',update:'随時',url:'https://aviationweather.gov/data/pirep/',provider:'米国AWC'}]},
+  {name:'国際SIGMET',level:'standard',how:'飛行に重大な影響のある悪天。経路、高度、有効時間が重なるかを優先して確かめる。',use:'発表中の激しい乱気流・着氷、雷雲、火山灰、台風',update:'随時',kind:'aviation-isigmet',url:AIRINFO+'data/awfo_sigmet.html',provider:'気象庁（自動収集は米国AWCから）'},
+  {name:'航空機からの報告 PIREP・AIREP',level:'standard',how:'予想された悪天が実際に起きているかを確かめる。報告がなくても安全とは限らない。',use:'実際に遭遇した乱気流、着氷、風。日本付近の報告は少ない',update:'随時',url:'https://aviationweather.gov/data/pirep/',provider:'米国AWC'}]},
  {id:'criteria',label:'判断の目安',items:[
-  {name:'FAA Aviation Weather Handbook',use:'現象ごとの仕組みと数値の目安',update:'28B版',url:'https://www.faa.gov/sites/faa.gov/files/FAA-H-8083-28B.pdf',provider:'FAA'},
-  {name:'ICAO PANS-MET（Doc 10157）',use:'低層ウインドシアーの警報と乱気流（EDR）の基準',update:'2025年 初版',url:'https://amc.namem.gov.mn/wp-content/uploads/ICAO1/PANS-MET%20(Doc10157)-2025.pdf',provider:'モンゴル気象機関の掲載版'}]}
+  {name:'FAA Aviation Weather Handbook',level:'detail',how:'乱気流、着氷、霧などの起こりやすさを、気温や風の数値から考えるときに参照する。米国の資料。',use:'現象ごとの仕組みと数値の目安',update:'28B版',url:'https://www.faa.gov/sites/faa.gov/files/FAA-H-8083-28B.pdf',provider:'FAA'},
+  {name:'ICAO PANS-MET（Doc 10157）',level:'detail',how:'ウインドシアーや乱気流の報告値が、どの強さに当たるかを確かめるときに参照する。',use:'低層ウインドシアーの警報と乱気流（EDR）の基準',update:'2025年 初版',url:'https://amc.namem.gov.mn/wp-content/uploads/ICAO1/PANS-MET%20(Doc10157)-2025.pdf',provider:'モンゴル気象機関の掲載版'}]}
 ];
 export function analysisState(item,metas){
  if(!item.kind)return '提供元で確認';
