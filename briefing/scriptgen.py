@@ -200,7 +200,7 @@ def judgement_lines(j, role):
              f"{plan}変化の途中で、{name(now[0]['category'])}から{name(now[-1]['category'])}、{spoken_condition(now[-1])}へ変わります。",
              f"最も悪い場合、予定時刻は{name(j['worst_at_time']['category'])}、前後の変化も含めると{name(j['worst_overall']['category'])}です。"]
     lines += j['limits']
-    lines += [f"{t['from']}から{t['to']}は、一時的に{spoken_condition(t['given'])}の予報です。" 
+    lines += [f"{t['from']}から{t['to']}は、一時的に{spoken_condition(t['given'])}の予報です。"
               for t in j['temporary_changes']]
     lines += [f"{c['from']}" + (f"から{c['to']}にかけて" if c['to'] != c['from'] else 'に')
               + f"{name(c['condition']['category'])}、{spoken_condition(c['condition'])}へ変わる予報です。"
