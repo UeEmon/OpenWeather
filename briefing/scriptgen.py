@@ -21,6 +21,12 @@ SYSTEM = """あなたは航空機乗員・運航支援者向けの気象ブリ�
 - factsにない数値・現象・予報を作らない。推測や一般論で補わない。
 - 欠測・未取得・未接続（available=false）の項目は、その旨をそのまま述べる。「問題なし」と言い換えない。
 - SIGMETが0件でも「発表がない」とは断定しない。
+- 出発・到着時刻のTAFは、type「TAF判定」のfactの値を使って述べる。自分でTAF原文から計算し直さない。
+  at_time（予定時刻。2つあるときは変化の途中でどちらもあり得る）、worst_at_time（予定時刻にかかるTEMPO・PROBも含む最悪）、
+  worst_overall（全てのBECMG・FMと、対象のTEMPO・PROBを含む最悪）、temporary_changes（TEMPO・PROB。positionは
+  at_time=予定時刻にかかる、before=直前のもの、after=直後のもの）、permanent_changes（TAF内の全てのBECMG・FM）を区別する。
+- TEMPO・PROBは「一時的に」と述べ、続く状態のように言わない。カテゴリーnullは「区分不明」と述べる。
+- VFR・MVFR・IFR・LIFRは米国の表示区分であり、日本のVMCや最低気象条件を満たすという意味で使わない。
 - 運航可否・出発可否の判断はしない。注意点の指摘にとどめる。
 - 時刻は日本時間で読む。ICAOコードは空港名と併記してよい。
 - 各場面のnarrationは読み上げ用の自然な文で、1場面あたり{max}文字以内。略語は読み上げやすく（例: SIGMET→シグメット）。
@@ -58,9 +64,10 @@ def schema(bundle, focus):
 
 
 def prompt_payload(bundle):
-    facts = [{k: v for k, v in f.items() if k != 'coords'} for f in bundle['facts']]
+    # 'lines' only repeats the judgement as coded text for the slide panel.
+    facts = [{k: v for k, v in f.items() if k not in ('coords', 'lines')} for f in bundle['facts']]
     return json.dumps({'flight': {'departure': bundle['airports']['departure'], 'arrival': bundle['airports']['arrival'],
-                                  'waypoints': bundle['request']['waypoints'], 'etd': bundle['request'].get('etd'),
+                                  'waypoints': bundle['request']['waypoints'], 'etd': bundle['request'].get('etd'), 'eta': bundle['request'].get('eta'),
                                   'route_distance_nm': bundle['distance_nm']},
                        'facts': facts}, ensure_ascii=False)
 
@@ -100,6 +107,7 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング原稿の事実�
 facts（収集データ）とscript（読み上げ原稿）を照合し、次の問題だけを指摘してください。
 - factsにない数値・現象・時刻・空港・予報を述べている
 - factsの値と食い違う（単位・時刻・方角の誤りを含む）
+- TAF判定の予定時刻・最悪の値・一時的な変化・BECMGによる変化を取り違えている
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
 - 運航可否・出発可否を断定している
 表現の好みや文体は指摘しない。問題がなければok=trueでissuesは空にする。"""
@@ -162,6 +170,48 @@ def wind(d):
     return f"{direction}の風{d['wspd']}ノット{gust}"
 
 
+def spoken_condition(state):
+    parts = []
+    if 'visibility' in state:
+        v = state['visibility']
+        parts.append(f"視程{v['miles']:g}マイル以上" if v['or_more'] else f"視程{v['metres']}メートル")
+    if 'ceiling' in state:
+        parts.append('シーリングなし' if state['ceiling']['ft'] is None else f"シーリング{state['ceiling']['ft']}フィート")
+    if state.get('weather'):
+        parts.append(weather_words(state['weather']))
+    if state.get('cb'):
+        parts.append('積乱雲')
+    if 'wind' in state:
+        w = state['wind']
+        parts.append(wind({'wdir': w['dir'], 'wspd': w['speed_kt'], 'wgst': w['gust_kt']}))
+    if 'wind_shear' in state:
+        parts.append('ウインドシアの予報')
+    return '、'.join(parts)
+
+
+def judgement_lines(j, role):
+    """Sentences in order of importance; the caller drops the last ones when the scene gets too long."""
+    if not j['available']:
+        return [j['note']]
+    name = lambda c: f'{c}区分' if c else '区分不明'
+    plan = f"{'出発' if role == 'departure' else '到着'}予定{j['time_jst']}の予報は"
+    now = j['at_time']
+    lines = [f"{plan}、{name(now[0]['category'])}、{spoken_condition(now[0])}です。" if len(now) == 1 else
+             f"{plan}変化の途中で、{name(now[0]['category'])}から{name(now[-1]['category'])}、{spoken_condition(now[-1])}へ変わります。",
+             f"最も悪い場合、予定時刻は{name(j['worst_at_time']['category'])}、前後の変化も含めると{name(j['worst_overall']['category'])}です。"]
+    lines += j['limits']
+    lines += [f"{t['from']}から{t['to']}は、一時的に{spoken_condition(t['given'])}の予報です。"
+              for t in j['temporary_changes']]
+    lines += [f"{c['from']}" + (f"から{c['to']}にかけて" if c['to'] != c['from'] else 'に')
+              + f"{name(c['condition']['category'])}、{spoken_condition(c['condition'])}へ変わる予報です。"
+              for c in j['permanent_changes'] if c['phase'] == 'after']
+    return lines
+
+
+def spoken_times(text):
+    return re.sub(r'(\d{2})/(\d{2}) (\d{2}):(\d{2}) JST', lambda m: f"{int(m[2])}日{int(m[3])}時{m[4]}分", text).replace('〜', 'から')
+
+
 def airport_lines(bundle, role):
     code = bundle['airports'][role]['icao']
     facts = {f['id']: f for f in bundle['facts']}
@@ -175,17 +225,27 @@ def airport_lines(bundle, role):
         lines.append(f"{m['time_jst']}の実況は、" + '、'.join(parts) + '。' if parts else f"{m['time_jst']}の実況があります。原文を確認してください。")
     else:
         lines.append(f"実況は{m['note']}です。")
-    lines.append(f"飛行場予報の有効期間は{t['valid']}です。変化群は原文で確認してください。" if t['available'] else f"飛行場予報は{t['note']}です。")
-    return code, ''.join(lines), [m['id'], t['id']]
+    j = facts[f'tafjudge:{role}']
+    if t['available']:
+        lines += judgement_lines(j, role)
+    else:
+        lines.append(f"飛行場予報は{t['note']}です。")
+    lines, more = [spoken_times(line) for line in lines], '以降の変化は画面と原文で確認してください。'
+    text = ''.join(lines)
+    while len(text) > NARRATION_MAX and len(lines) > 1:
+        lines.pop()
+        text = ''.join(lines) + more
+    return code, text, [m['id'], t['id'], j['id']]
 
 
 def template(bundle, focus):
     """Deterministic script used when no API key is configured (or for tests)."""
     dep, arr = bundle['airports']['departure'], bundle['airports']['arrival']
-    etd = bundle['request'].get('etd')
+    etd, eta = bundle['request'].get('etd'), bundle['request'].get('eta')
     scenes = [{'kind': 'overview', 'title': f"{dep['icao']} → {arr['icao']}", 'focus': 'route', 'refs': [],
                'narration': f"{dep['icao']}から{arr['icao']}まで、経路距離およそ{bundle['distance_nm']}海里の気象ブリーフィングです。"
-                            + (f"出発予定は{spoken_time(etd)}です。" if etd else '') + 'データは自動収集した参考情報です。'}]
+                            + (f"出発予定は{spoken_time(etd)}です。" if etd else '')
+                            + (f"到着予定は{spoken_time(eta)}です。" if eta else '') + 'データは自動収集した参考情報です。'}]
     for role, kind in (('departure', 'departure'), ('arrival', 'arrival')):
         code, text, refs = airport_lines(bundle, role)
         scenes.append({'kind': kind, 'title': f"{'出発' if role == 'departure' else '到着'} {code}", 'focus': f'airport:{role}',
@@ -213,8 +273,7 @@ def template(bundle, focus):
     scenes.append({'kind': 'summary', 'title': 'まとめ', 'focus': 'route', 'refs': [],
                    'narration': '以上が自動収集データによる参考ブリーフィングです。出発前に航空局と気象庁の正式な航空気象情報、ノータム、航行警報を確認してください。'})
     for scene in scenes:
-        scene['narration'] = re.sub(r'(\d{2})/(\d{2}) (\d{2}):(\d{2}) JST',
-                                    lambda m: f"{int(m[2])}日{int(m[3])}時{m[4]}分", scene['narration']).replace('〜', 'から')
+        scene['narration'] = spoken_times(scene['narration'])
     return validate({'title': f"{dep['icao']}→{arr['icao']} 気象ブリーフィング", 'scenes': scenes}, bundle, focus), {'provider': 'template'}
 
 

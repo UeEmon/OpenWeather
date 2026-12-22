@@ -147,7 +147,7 @@ def width(ch, mono=False):
     return 0.62 if mono else 0.58
 
 
-def wrap(text, max_em, max_lines, mono=False):
+def wrap(text, max_em, max_lines, mono=False, words=False):
     lines, line, used = [], '', 0.0
     for ch in str(text):
         if ch == '\n':
@@ -155,7 +155,7 @@ def wrap(text, max_em, max_lines, mono=False):
             line, used = '', 0.0
             continue
         if used + width(ch, mono) > max_em:
-            cut = line.rfind(' ') if mono else -1
+            cut = line.rfind(' ') if mono or words else -1
             if cut > 0:  # keep coded groups such as FEW005 whole
                 lines.append(line[:cut])
                 line = line[cut + 1:]
@@ -220,7 +220,7 @@ def map_svg(timeline, scene, cache, use_tiles, fetch=None):
 def panel_svg(timeline, scene):
     x, y, w, h = PANEL
     out = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="6" fill="#06161f" fill-opacity=".92" stroke="#2b5566"/>']
-    cy, bottom = y + 28, y + h - 12
+    cy, bottom = y + 28, y + h - 24  # a four-line caption covers the panel's lower edge
     refs = scene['refs'] or []
     if not refs:
         out.append(text_block(['この場面で表示する原文はありません。'], x + 16, cy, 15, 22, 'note'))
@@ -232,6 +232,16 @@ def panel_svg(timeline, scene):
         head_lines = wrap(head, (w - 32) / 15, 2)
         out.append(text_block(head_lines, x + 16, cy, 15, 20, 'head'))
         cy += 20 * len(head_lines) + 4
+        for item in f.get('lines') or []:
+            if cy > bottom - 34:  # keep one line to say that the list is cut
+                out.append(text_block(['…以降は原文で確認してください。区分は米国FAAの表示区分です。'], x + 16, cy, 13, 17, 'note'))
+                cy = bottom
+                break
+            lines = wrap('・' + item, (w - 32) / 13, max(1, int((bottom - cy) // 17) - 1), words=True)  # never split a value
+            out.append(text_block(lines, x + 16, cy, 13, 17))
+            cy += 17 * len(lines) + 2
+        if f.get('lines') and cy > bottom - 16:
+            continue
         body = f.get('raw') or f.get('note') or 'データなし'
         lines = wrap(body, (w - 32) / 13.5, max(1, int((bottom - cy) // 18)), mono=bool(f.get('raw')))
         out.append(text_block(lines, x + 16, cy, 13.5, 18, 'raw' if f.get('raw') else 'note'))
@@ -248,12 +258,18 @@ def slide_svg(timeline, index, cache, use_tiles=True, fetch=None):
     scene = timeline['scenes'][index]
     map_part, used = map_svg(timeline, scene, cache, use_tiles, fetch)
     dep, arr = timeline['airports']['departure']['icao'], timeline['airports']['arrival']['icao']
-    etd = timeline.get('etd')
-    flight = f'{dep} → {arr}' + (f"   ETD {etd[5:7]}/{etd[8:10]} {etd[11:16]} JST" if etd else '')
+    flight = f'{dep} → {arr}'
+    for key in ('etd', 'eta'):
+        t = timeline.get(key)
+        flight += f"   {key.upper()} {t[5:7]}/{t[8:10]} {t[11:16]} JST" if t else ''
     credits = list(timeline['credits']) + (['地図: 国土地理院 淡色地図'] if used else [])
     ai_note = '原稿はAI生成です。' if timeline['ai_written'] else '原稿は定型文から自動作成しています。'
-    caption = wrap(scene['narration'], (W - 120) / 22, 3)
-    cap_h = 22 + 30 * len(caption)
+    size, leading = 22, 30
+    caption = wrap(scene['narration'], (W - 120) / size, 4)
+    if len(caption) > 3:  # a long narration gets smaller letters rather than a cut sentence
+        size, leading = 18, 25
+        caption = wrap(scene['narration'], (W - 120) / size, 4)
+    cap_h = 22 + leading * len(caption)
     progress = (index + 1) / len(timeline['scenes'])
     title_w = sum(width(c) for c in scene['title']) * 21 + 28
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="{FONT}">
@@ -268,7 +284,7 @@ def slide_svg(timeline, index, cache, use_tiles=True, fetch=None):
 <text x="46" y="104" font-size="21" font-weight="bold">{escape(scene['title'])}</text>
 {panel_svg(timeline, scene)}
 <rect x="40" y="{668 - cap_h}" width="{W - 80}" height="{cap_h}" rx="6" fill="#000" fill-opacity=".78"/>
-{text_block(caption, W // 2, 668 - cap_h + 32, 22, 30, anchor='middle')}
+{text_block(caption, W // 2, 668 - cap_h + 10 + size, size, leading, anchor='middle')}
 <rect x="0" y="676" width="{W * progress:.0f}" height="4" fill="#4eafbd"/>
 <rect x="0" y="680" width="{W}" height="40" fill="#06161f"/>
 <text x="22" y="696" font-size="12" class="note" font-weight="bold">参考情報・意思決定の補助です。運航判断は航空局・気象庁の正式な航空気象情報、NOTAM、航行警報で確認してください。{ai_note}</text>

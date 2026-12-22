@@ -136,7 +136,8 @@ def jst_label(iso):
 def build_timeline(bundle, script, times, duration, credits, ai_written):
     scenes = [{**s, **t} for s, t in zip(script['scenes'], times)]
     return {'title': script['title'], 'airports': bundle['airports'], 'route': bundle['route'], 'corners': bundle['corners'],
-            'waypoints': bundle['request']['waypoints'], 'etd': bundle['request'].get('etd'), 'sea': bundle['sea'],
+            'waypoints': bundle['request']['waypoints'], 'etd': bundle['request'].get('etd'),
+            'eta': bundle['request'].get('eta'), 'sea': bundle['sea'],
             'sigmets': [{'id': f['id'], 'coords': f['coords']} for f in bundle['facts'] if f['type'] == 'SIGMET' and f.get('coords')],
             'facts': {f['id']: {k: v for k, v in f.items() if k != 'coords'} for f in bundle['facts']},
             'scenes': scenes, 'duration': duration, 'ai_written': ai_written, 'gsi_tiles': GSI_TILES, 'credits': credits,
