@@ -1,0 +1,209 @@
+"""Briefing documents: queue, collection, charts, analysis, and the video made from a finished document.
+
+One job at a time, so a small shared VM is not overloaded. Everything about a
+document lives in its own folder; the oldest ones are removed.
+"""
+import datetime as dt
+import json
+import logging
+import os
+import queue
+import re
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from . import analysis, charts, flight, mapsvg, providers, video
+from .flight import RequestError
+from .taf import JST
+
+KEEP = int(os.environ.get('CAVOK_KEEP', '30'))
+QUEUE_MAX = 3
+DOCUMENT_ID = re.compile(r'^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$')
+FILE_NAME = re.compile(r'^[A-Za-z0-9-]+\.png$')
+STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'analysing': '図と電文を解析',
+         'checking': '別のAIが事実確認', 'revising': '指摘を直す', 'done': '完成', 'failed': '失敗'}
+VIDEO_STEPS = {'queued': '順番待ち', 'speaking': '音声を作成', 'rendering': '動画を作成', 'done': '完成', 'failed': '失敗'}
+
+
+def now_jst():
+    return dt.datetime.now(JST).isoformat(timespec='seconds')
+
+
+def options():
+    """Which AI can do each step with the keys that are set."""
+    keys = providers.available()
+    writer = os.environ.get('CAVOK_WRITER') or ('claude' if 'claude' in keys else keys[0] if keys else 'none')
+    checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
+    speakers = [k for k in ('gemini', 'openai') if k in keys]
+    pick = lambda value, choices: value if value in choices else choices[0]
+    return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
+            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none'])},
+            'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none'])},
+            'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
+
+
+def choose(data, roles):
+    known = options()
+    if data is not None and (not isinstance(data, dict) or set(data) - set(roles)):
+        raise RequestError('AIの指定が不正です。')
+    chosen = {}
+    for role in roles:
+        value = (data or {}).get(role) or known[role]['default']
+        if value not in known[role]['choices']:
+            raise RequestError(f"{known['labels'].get(value, value)}は使えません。設定画面でAPIキーを入れてください。")
+        chosen[role] = value
+    return chosen
+
+
+def write_json(path, data):
+    part = path.with_suffix('.part')
+    part.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    part.replace(path)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+class Documents:
+    def __init__(self, root, store, library):
+        self.root, self.store, self.library = Path(root), store, library
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.jobs, self.lock = queue.Queue(maxsize=QUEUE_MAX), threading.Lock()
+        for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
+            if item['step'] not in ('done', 'failed'):
+                self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
+            if (item.get('video') or {}).get('step') not in (None, 'done', 'failed'):
+                self.status(item['id'], video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': 'サーバーの再起動で中断しました。'})
+
+    def folder(self, did):
+        path = self.root / did if DOCUMENT_ID.match(did or '') else None
+        return path if path and path.is_dir() else None
+
+    def status(self, did, **changes):
+        with self.lock:
+            path = self.root / did / 'status.json'
+            status = read_json(path) or {}
+            if changes:
+                status.update(changes)
+                if 'step' in changes:
+                    status['label'] = STEPS[changes['step']]
+                write_json(path, status)
+            return status
+
+    def list(self):
+        found = (read_json(p / 'status.json') for p in sorted(self.root.iterdir(), reverse=True) if DOCUMENT_ID.match(p.name))
+        return [s for s in found if s]
+
+    def read(self, did):
+        folder = self.folder(did)
+        if not folder:
+            return None
+        return {**self.status(did), 'document': read_json(folder / 'document.json'), 'chat': read_json(folder / 'chat.json') or []}
+
+    def file(self, did, name):
+        folder = self.folder(did)
+        path = folder / name if folder and (name == 'video.mp4' or FILE_NAME.match(name)) else None
+        return path if path and path.is_file() else None
+
+    def enqueue(self, job):
+        try:
+            self.jobs.put_nowait(job)
+        except queue.Full:
+            raise RequestError('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
+
+    def submit(self, body):
+        body = dict(body) if isinstance(body, dict) else body
+        ai = choose(body.pop('ai', None) if isinstance(body, dict) else None, ('writer', 'checker'))
+        req = flight.validate(body)
+        did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
+        (self.root / did).mkdir()
+        status = self.status(did, id=did, step='queued', created_at=now_jst(), request=req, ai=ai)
+        try:
+            self.enqueue(('document', did, None))
+        except RequestError:
+            shutil.rmtree(self.root / did)
+            raise
+        return status
+
+    def submit_video(self, did, body):
+        status = self.status(did)
+        if status['step'] != 'done':
+            raise RequestError('資料が完成してから、動画を作れます。')
+        if (status.get('video') or {}).get('step') in ('queued', 'speaking', 'rendering'):
+            raise RequestError('この資料の動画は、いま作成しています。')
+        voice = choose(body, ('voice',))['voice']
+        self.enqueue(('video', did, voice))
+        return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], 'voice': voice})
+
+    def remove(self, did):
+        status = self.status(did)
+        if status['step'] not in ('done', 'failed') or (status.get('video') or {}).get('step') in ('queued', 'speaking', 'rendering'):
+            raise RequestError('作成中の資料は消せません。')
+        shutil.rmtree(self.root / did)
+
+    def build(self, did):
+        folder, status = self.root / did, self.status(did)
+        self.status(did, step='collecting')
+        bundle = flight.gather(self.store.read, status['request'])
+        self.status(did, step='charts', progress=[0, 0])
+        planned = charts.plan(bundle, time.time())
+        found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
+        svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10))
+        mapsvg.to_png(svg, folder / 'route.png')
+        self.status(did, step='grounding', progress=None)
+        self.library.climate([a['icao'] for a in bundle['airports'].values()])
+        bundle['facts'] += analysis.climatology(self.library, bundle)
+        passages = analysis.ground(self.library, bundle, found)
+        writer, checker, notices = status['ai']['writer'], status['ai']['checker'], []
+        result, checks = None, []
+        if writer != 'none':
+            try:
+                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step))
+            except Exception as exc:  # the collected data is still worth showing without the AI's text
+                logging.exception('analysis failed %s', did)
+                reason = str(exc) if isinstance(exc, (analysis.AnalysisError, providers.ProviderError)) else type(exc).__name__
+                notices.append(f'AIによる解説を作れませんでした（{reason[:200]}）。収集したデータ、図、規則による注意点だけの資料です。')
+        else:
+            notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
+        write_json(folder / 'document.json', {
+            **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
+            'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
+            'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
+        self.status(did, step='done', finished_at=now_jst())
+
+    def film(self, did, voice):
+        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'voice': voice, **more})
+        folder = self.root / did
+        update('speaking')
+        seconds = video.make(read_json(folder / 'document.json'), folder, voice,
+                             lambda step, n, total: update(step, progress=[n, total]))
+        update('done', seconds=round(seconds), created_at=now_jst())
+
+    def prune(self):
+        for path in sorted((p for p in self.root.iterdir() if DOCUMENT_ID.match(p.name)), reverse=True)[KEEP:]:
+            shutil.rmtree(path, ignore_errors=True)
+
+    def work(self, stop):
+        while not stop.is_set():
+            try:
+                kind, did, voice = self.jobs.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                self.build(did) if kind == 'document' else self.film(did, voice)
+            except Exception as exc:  # keep the worker alive and tell the operator
+                logging.exception('job failed %s %s', kind, did)
+                reason = str(exc)[:300] if isinstance(exc, (RequestError, providers.ProviderError)) else f'処理中にエラーが起きました（{type(exc).__name__}）。'
+                if kind == 'document':
+                    self.status(did, step='failed', error=reason)
+                else:
+                    self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': reason})
+            finally:
+                self.prune()

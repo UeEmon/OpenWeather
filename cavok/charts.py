@@ -1,0 +1,276 @@
+"""Choose the weather charts a flight needs, fetch them and say which time each one shows.
+
+The Japan Meteorological Agency (JMA) website publishes these charts under the
+Public Data License 1.0: the source has to be named, and edited pictures have to
+say so. A chart file is overwritten in place, so its times come from the
+schedule and are checked against Last-Modified; a file that does not belong to
+the expected issue is skipped.
+"""
+import datetime as dt
+import email.utils
+import json
+import logging
+import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+from . import mapsvg, taf
+from .collector import STATIONS, USER_AGENT
+from .flight import epoch
+
+AIRINFO = 'https://www.data.jma.go.jp/airinfo/'
+BOSAI = 'https://www.jma.go.jp/bosai/'
+H = 3600
+LOW_LEVEL_FT = 15000
+CACHE_SECONDS = 600
+WORKERS = 4
+LIMIT = 8 * 1024 * 1024
+GROUPS = {'observe': '実況をつかむ', 'upper': '上空の構造を読む', 'hazard': '悪天域を高度つきで特定する', 'aerodrome': '空港の予報を時刻に当てはめる'}
+LEVELS = {'standard': '標準', 'plan': '計画による', 'detail': '詳細'}
+_cache, _lock = {}, threading.Lock()
+
+
+def http_get(url):
+    """(bytes, Last-Modified epoch or None); a short cache keeps repeated briefings off JMA's servers."""
+    with _lock:
+        for key in [k for k, v in _cache.items() if time.time() - v[0] > CACHE_SECONDS]:
+            del _cache[key]
+        if url in _cache:
+            return _cache[url][1:]
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    with urllib.request.urlopen(request, timeout=25) as response:
+        raw = response.read(LIMIT + 1)
+        stamp = response.headers.get('Last-Modified')
+    if len(raw) > LIMIT:
+        raise ValueError('chart too large')
+    modified = email.utils.parsedate_to_datetime(stamp).timestamp() if stamp else None
+    with _lock:
+        if sum(len(v[1]) for v in _cache.values()) > 24 * 1024 * 1024:
+            _cache.clear()
+        _cache[url] = (time.time(), raw, modified)
+    return raw, modified
+
+
+def floor(t, hours):
+    return int(t // (hours * H) * hours * H)
+
+
+def hour(t):
+    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime('%H')
+
+
+def issues(url, now, every, lag, offsets, target, keep=24):
+    """Candidates (url, base, valid), best first: the nearest valid time to the target, then the newest issue.
+
+    url(base, offset) gives the address. Files are overwritten after `keep` hours.
+    """
+    newest = floor(now - lag, every)
+    bases = range(newest, int(now - keep * H), -every * H)
+    found = [(url(b, o), b, b + o * H) for b in bases for o in offsets]
+    return sorted(found, key=lambda c: (abs(c[2] - target), -c[1]))
+
+
+def region(code):
+    if code == 'RJKA':
+        return 'fbkg', '奄美'
+    if code.startswith('RO'):
+        return 'fbok', '沖縄'
+    if code[:3] in ('RJC', 'RJE'):
+        return 'fbsp', '北海道'
+    if code[:3] == 'RJS' and code != 'RJSN':
+        return 'fbsn', '東北'
+    return ('fbtk', '東日本') if code[:3] in ('RJA', 'RJT', 'RJN', 'RJG', 'RJS') else ('fbos', '西日本')
+
+
+def surface_map(now, target, get):
+    """The analysis or 24/48-hour forecast map nearest to the target; file names carry both times (UTC)."""
+    listing = json.loads(get(BOSAI + 'weather_map/data/list.json')[0])['near']
+    found = []
+    stamp = lambda s: dt.datetime.strptime(s, '%Y%m%d%H%M%S').replace(tzinfo=dt.timezone.utc).timestamp()
+    for key, ahead in (('now', 0), ('ft24', 24), ('ft48', 48)):
+        for name in listing.get(key, [])[-1:]:
+            m = re.match(r'^\d{14}_0_Z__C_010000_(\d{14})_[A-Za-z0-9_]+\.png$', name)
+            if m:
+                found.append((BOSAI + 'weather_map/data/png/' + name, stamp(m[1]), stamp(m[1]) + ahead * H))
+    return found
+
+
+def plan(bundle, now, get=http_get, everything=False, extra=()):
+    """The list of charts for this flight: each with its candidates and the reason it was chosen.
+
+    everything: the whole catalogue, for a question about the briefing. extra: more airports to cover.
+    """
+    req = {**bundle['request'], **({'detail': True, 'altitude_ft': None} if everything else {})}
+    etd, eta, altitude = epoch(req['etd']), epoch(req['eta']), req.get('altitude_ft')
+    middle = (etd + eta) / 2
+    nwp = AIRINFO + 'data/pict/nwp/'
+    upper = lambda name: lambda b, o: f'{BOSAI}numericmap/data/nwpmap/{name}_{hour(b)}.pdf'
+    observed = lambda name: issues(upper(name), now, 12, 3.6 * H, [0], now)
+    out = []
+
+    def chart(cid, name, group, level, page, what, how, candidates, why, target=middle, verify=24):
+        out.append({'id': 'chart:' + cid, 'name': name, 'group': group, 'level': level, 'page': page, 'what': what, 'how': how,
+                    'why': why, 'target': target, 'candidates': candidates, 'verify': verify})
+
+    try:
+        surface = surface_map(now, middle, get)
+    except (OSError, ValueError, KeyError):
+        surface = []
+    chart('surface-now', '地上天気図（実況）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、今の位置',
+          'どの高・低気圧や前線が飛行に影響するかをつかみ、他の図を読む前提にします。', surface[:1], '今の気圧配置をつかむため', now, None)
+    later = sorted(surface[1:], key=lambda c: abs(c[2] - middle))
+    if later and abs(later[0][2] - middle) < abs(surface[0][2] - middle):
+        chart('surface-forecast', '地上天気図（予想）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、予想位置',
+              '実況の図と見比べ、前線や低気圧がどちらへどれだけ動くかを見ます。', later[:1], '飛行時刻には、実況より予想図のほうが近いため', middle, None)
+    chart('discussion', '短期予報解説資料', 'observe', 'standard', 'https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', '気象庁の予報官による、実況の着目点と予想の根拠',
+          '低気圧・前線・上空の寒気の動きと、注意する時間帯を文章でつかみます。一般の天気予報向けの資料です。',
+          [('https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', None, None)], '図の読み方を、予報官の説明と合わせるため', now, 'text')
+    out.append({'id': 'chart:satellite', 'name': '気象衛星ひまわり 赤外画像', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'map.html#contents=himawari',
+                'what': '雲の広がり。白いほど雲頂が高く冷たい', 'how': '経路にかかる雲域を探し、天気図の前線や低気圧と重ねます。低い雲や霧は写りにくい画像です。',
+                'why': '経路にかかる雲域を見るため', 'target': now, 'tiles': 'satellite'})
+    out.append({'id': 'chart:radar', 'name': 'レーダー 降水の強さ', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'nowc/',
+                'what': '今の降水の強さと場所', 'how': '経路と空港の周りの強い降水を、避ける範囲として確かめます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
+
+    detail = req.get('detail') or any(p['level'] in ('warning', 'caution') for p in bundle['attention'])
+    if detail:
+        reason = '「詳細な図も入れる」を選んだため' if req.get('detail') else '注意点があり、原因と時間帯を絞り込むため'
+        if altitude is None or altitude >= 14000:
+            chart('upper-300', '高層天気図 500・300hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約30,000ft）、下段は500hPa（約18,000ft）の実況',
+                  '300hPaでジェット気流の位置、500hPaで気圧の谷と寒気を見ます。', observed('aupq35'), reason, now)
+        if altitude is None or altitude < 25000:
+            chart('upper-850', '高層天気図 850・700hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は700hPa（約10,000ft）、下段は850hPa（約5,000ft）の実況',
+                  '湿った空気の広がりと、気温の差が大きい前線帯を見ます。', observed('aupq78'), reason, now)
+        near = [('fxfe5782', [12, 24]), ('fxfe5784', [36, 48])]
+        found = [c for name, offsets in near for c in issues(upper(name), now, 12, 4 * H, offsets, middle)]
+        chart('forecast-500', '数値予報天気図 500・700・850hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=nwp', '500hPaの気温、700hPaの湿りと上昇流、850hPaの気温と風の予想',
+              '高層天気図で見つけた谷や前線が、飛行時刻にどこまで動くかを追います。', sorted(found, key=lambda c: (abs(c[2] - middle), -c[1])), reason)
+
+    # FBJP is issued about six hours before 00/06/12/18 UTC and overwrites the previous one.
+    chart('sigwx', '国内悪天予想図 FBJP', 'hazard', 'standard', AIRINFO + 'data/awfo_fbjp.html', '並以上の乱気流・着氷、雷電、山岳波、ジェット軸、0℃線',
+          '経路上に悪天域があるか、その高度が計画高度に重なるかを見ます。図は1枚だけ公開されるので、対象時刻を必ず確かめます。',
+          [(AIRINFO + 'data/pict/fbjp/fbjp.png', None, None)], '経路上の悪天を1枚でつかむため', middle, 'fbjp')
+    if altitude is None or altitude > LOW_LEVEL_FT:
+        chart('section', '国内航空路予想断面図 FXJP106・112', 'hazard', 'plan', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',
+              '計画高度の風と気温を読み、太い破線（鉛直シアー）と波形の線（湿り）を避けられる高度を探します。上段が6時間後、下段が12時間後です。',
+              issues(lambda b, o: f'{nwp}fxjp106_{hour(b)}.png', now, 3, 2.4 * H, [6, 12], middle),
+              '巡航高度が指定されていないため' if altitude is None else f'巡航高度が{LOW_LEVEL_FT:,}ftより高いため')
+    if altitude is None or altitude <= LOW_LEVEL_FT:
+        areas = {}
+        for role, when in (('departure', etd), ('arrival', eta)):
+            areas.setdefault(region(req[role]), (role, when))
+        for (area, label), (role, when) in areas.items():
+            chart(f'low-{area}', f'下層悪天予想図 {label}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
+                  '計画高度と雲底・雲頂、0℃線を比べます。数字は上段が雲頂、下段が雲底（100ft単位）です。',
+                  issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.4 * H, [3, 6, 9], when, 4),
+                  '巡航高度が指定されていないため' if altitude is None else f'巡航高度が{LOW_LEVEL_FT:,}ft以下のため', when, 4)
+    if detail:
+        chart('elements', '国内悪天12時間予想図 FBJP112〜412', 'hazard', 'detail', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '左上からジェット軸と鉛直シアー、前線と湿り、着氷域と0℃線、雲量',
+              '悪天予想図で気になった区域の、シアーの強さと着氷域を確かめます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], middle), reason)
+    for role, name in (('departure', '出発'), ('arrival', '到着'), ('alternate', '代替'), *((c, '質問の') for c in extra if c not in req.values())):
+        if role in req or role in extra:
+            code = req.get(role, role)
+            chart(f'aerodrome-{code}', f'飛行場気象解説情報 {STATIONS[code]}', 'aerodrome', 'standard', f'{AIRINFO}data/awfo_comment.html?{code}',
+                  '気象台による留意事項と、時系列の風・横風・ウインドシアー・視程・シーリング', '予定時刻の列を縦に読み、留意事項とサブシナリオ（予想が外れたときの展開）を確かめます。',
+                  [(f'{AIRINFO}data/pict/comment/ADJH01_{code}.png', None, None)], f'{name}空港の見通しを気象台の解説で確かめるため', etd if role == 'departure' else eta, 'text')
+    return out
+
+
+def settle(chart, modified, base, valid):
+    """The times a downloaded file really shows, or None when it is another issue than expected."""
+    kind = chart['verify']
+    if kind == 'fbjp':
+        return (modified, floor(modified, 6) + 6 * H) if modified else (None, None)
+    if kind == 'text':
+        return modified, None
+    if kind is None:
+        return base, valid
+    return (base, valid) if modified and base <= modified < base + kind * H else None
+
+
+def to_png(raw, path):
+    """Store PNG as it is; render a PDF chart at a size that keeps the figures readable."""
+    if raw.startswith(b'%PDF'):
+        done = subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to', '1800', '-', str(path.with_suffix(''))], input=raw, capture_output=True, timeout=60)
+        if done.returncode or not path.exists():
+            raise ValueError('PDF変換に失敗しました')
+    elif raw.startswith(b'\x89PNG'):
+        path.write_bytes(raw)
+    else:
+        raise ValueError('画像ではありません')
+
+
+def tile_chart(chart, bundle, path, get):
+    """Satellite or radar tiles with the route drawn on top (an edited picture, and credited as one)."""
+    if chart['tiles'] == 'satellite':
+        times = json.loads(get(BOSAI + 'himawari/data/satimg/targetTimes_jp.json')[0])
+        t = max(times, key=lambda x: x['validtime'])
+        layers = [('image/jpeg', f"{BOSAI}himawari/data/satimg/{t['basetime']}/jp/{t['validtime']}/B13/TBB/{{z}}/{{x}}/{{y}}.jpg")]
+        zooms = (4, 6)
+    else:
+        times = json.loads(get(BOSAI + 'jmatile/data/nowc/targetTimes_N1.json')[0])
+        t = max(times, key=lambda x: x['validtime'])
+        layers = [('image/png', mapsvg.GSI), ('image/png', f"{BOSAI}jmatile/data/nowc/{t['basetime']}/none/{t['validtime']}/surf/hrpns/{{z}}/{{x}}/{{y}}.png")]
+        zooms = (5, 8)
+    svg, used = mapsvg.route_map(bundle, 1200, 900, layers, lambda url: get(url)[0], zooms, dark=chart['tiles'] == 'satellite')
+    if layers[-1][1] not in used:
+        raise ValueError('画像のタイルを取得できません')
+    mapsvg.to_png(svg, path)
+    valid = dt.datetime.strptime(t['validtime'], '%Y%m%d%H%M%S').replace(tzinfo=dt.timezone.utc).timestamp()
+    return valid, valid, mapsvg.GSI in used
+
+
+def fetch_one(chart, bundle, folder, name, get):
+    entry = {k: chart[k] for k in ('id', 'name', 'group', 'level', 'page', 'what', 'how', 'why')}
+    entry.update(available=False, credit=f"出典：気象庁ホームページ（{chart['page']}）")
+    base = valid = None
+    try:
+        if 'tiles' in chart:
+            base, valid, gsi = tile_chart(chart, bundle, folder / name, get)
+            entry.update(available=True, credit=f"気象庁ホームページ（{chart['page']}）の画像に経路を重ねて作成" + ('。背景：国土地理院 淡色地図' if gsi else ''))
+        else:
+            for url, issued, shown in chart['candidates'][:6]:
+                try:
+                    raw, modified = get(url)
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:
+                        continue
+                    raise
+                times = settle(chart, modified, issued, shown)
+                if times:
+                    to_png(raw, folder / name)
+                    base, valid = times
+                    entry['available'] = True
+                    if chart['id'] == 'chart:discussion':
+                        entry['text'] = pdf_text(raw)
+                    break
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        logging.warning('chart %s failed: %s', chart['id'], type(exc).__name__)
+        entry['available'] = False
+    if entry['available']:
+        entry.update(file=name, issued_jst=taf.label(base) if base else None, valid_jst=taf.label(valid) if valid else None,
+                     target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
+    else:
+        entry['note'] = '取得できませんでした。提供元のページで確認してください。'
+    return entry
+
+
+def pdf_text(raw):
+    done = subprocess.run(['pdftotext', '-enc', 'UTF-8', '-', '-'], input=raw, capture_output=True, timeout=60)
+    return re.sub(r'\s*\n\s*', '\n', done.stdout.decode('utf-8', 'replace')).strip()[:6000]
+
+
+def collect(planned, bundle, folder, get=http_get, progress=lambda *_: None, suffix=''):
+    """Download the planned charts into folder. A chart that cannot be had stays in the list and says why."""
+    done = iter(range(1, len(planned) + 1))
+
+    def one(chart):
+        entry = fetch_one(chart, bundle, folder, chart['id'].split(':')[1] + suffix + '.png', get)
+        progress(next(done), len(planned))
+        return entry
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return list(pool.map(one, planned))

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12262f">
+<title>資料 | CAVOK</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="library.js"></script>
+</head>
+<body>
+<main class="stack">
+<h1>資料</h1>
+<section class="sheet stack"><h2>参考資料を調べる</h2><p class="muted">AIの解析とAI予報士は、ここにある資料を検索し、出典を付けて使います。</p>
+<form id="search" class="row"><input type="search" name="q" aria-label="調べる言葉" placeholder="例 着氷しやすい気温" style="flex:1;min-width:0;width:auto;margin:0" required><button class="button main">調べる</button></form><div id="found"></div></section>
+<section class="sheet stack"><h2>自分の資料を追加する</h2><p class="muted">社内規程や教科書などのPDF、またはテキスト（64MBまで）。文字だけを取り出してこのサーバーに保存します。質問に関係する部分は、選んだAIの会社へ送られます。</p>
+<form id="upload" class="stack"><label>ファイル<input type="file" name="file" accept=".pdf,.txt,.md,application/pdf,text/plain" required></label><label>資料の名前<input type="text" name="name" maxlength="100" required></label><button class="button">追加する</button><div></div></form></section>
+<section class="sheet stack"><h2>検索できる資料</h2><div id="sources"></div></section>
+<section class="sheet stack"><h2>気象図と情報の使い方</h2><p class="muted">解析の順に並べています。「標準」は毎回、「計画による」は飛行高度などで選び、「詳細」は注意点があるときに見ます。</p><div id="guide"></div></section>
+</main>
+<noscript>この画面にはJavaScriptが必要です。</noscript>
+</body>
+</html>

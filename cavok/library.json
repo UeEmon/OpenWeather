@@ -1,0 +1,362 @@
+[
+ {
+  "id": "tsuhoshiki",
+  "title": "航空気象通報式 第3版",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/books/tsuhoshiki/koukuu/koukuu3_17.pdf",
+  "lang": "ja",
+  "topic": "電文"
+ },
+ {
+  "id": "kouku-service",
+  "title": "航空気象サービス",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/1_kishou/11_kannkei.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-obs",
+  "title": "空港における気象観測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/21_kannsoku/21_kannsoku.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-amos",
+  "title": "空港気象観測システムによる観測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/22_amos/22_amos.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-rvr",
+  "title": "滑走路視距離観測装置",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/22_amos/index5.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-ceilometer",
+  "title": "シーロメーター（雲高測定器）",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/22_amos/index4.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-draw",
+  "title": "空港気象ドップラーレーダーによる観測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/23_draw/23_draw.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-lidar",
+  "title": "空港気象ドップラーライダーによる観測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/24_lidar/24_lidar.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-liden",
+  "title": "雷監視システムによる観測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/25_liden/25_liden.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-auto",
+  "title": "航空気象観測の完全自動化",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/27_jidoka/27_jidoka.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-auto-pdf",
+  "title": "「航空気象観測の完全自動化」と「自動METAR/SPECI報」について",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/27_jidoka/jidoka_gaiyo.pdf",
+  "lang": "ja",
+  "topic": "電文"
+ },
+ {
+  "id": "kouku-climate",
+  "title": "航空気候情報 解説",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/28_kikohyo/commentary.pdf",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-aerodrome",
+  "title": "飛行場に関する気象情報",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/3_yohou/31_hikoujou/31_hikoujou.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-airspace",
+  "title": "空域に関する気象情報",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/3_yohou/32_kuuiki/32_kuuiki.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-atmetc",
+  "title": "航空交通管理のための気象情報",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/3_yohou/33_ATMetC/33_ATMetC.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "kouku-ash",
+  "title": "火山灰の監視・予測",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kouku/4_kazann/41_kazann/41_kazannbai.html",
+  "lang": "ja",
+  "topic": "航空"
+ },
+ {
+  "id": "spec-12107",
+  "title": "配信資料に関する仕様 No.12107 国内悪天予想図",
+  "publisher": "気象庁",
+  "url": "https://www.data.jma.go.jp/suishin/shiyou/pdf/no12107",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "mlit-41",
+  "title": "航空局からのお知らせ No.41 下層悪天予想図",
+  "publisher": "国土交通省",
+  "url": "https://www.mlit.go.jp/common/001381496.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "mlit-60",
+  "title": "航空局からのお知らせ No.60 下層悪天予想図（詳細版）",
+  "publisher": "国土交通省",
+  "url": "https://www.mlit.go.jp/common/001498181.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "mlit-63",
+  "title": "航空局からのお知らせ No.63 空域の気象情報",
+  "publisher": "国土交通省",
+  "url": "https://www.mlit.go.jp/common/001512936.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "chart-observed",
+  "title": "実況資料に関する解説資料",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/kaisetsu_jikkyo.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "chart-forecast",
+  "title": "予想資料に関する解説資料",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/kaisetsu_yosou.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "chart-terms",
+  "title": "専門用語集",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/yougo_senmon.pdf",
+  "lang": "ja",
+  "topic": "用語"
+ },
+ {
+  "id": "chart-basics",
+  "title": "天気図について",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kurashi/tenkizu.html",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "chart-making",
+  "title": "気象庁予報現業で作成する天気図について",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/tenkizu/01_tenkizu.pdf",
+  "lang": "ja",
+  "topic": "天気図"
+ },
+ {
+  "id": "front-concept",
+  "title": "低気圧・前線に関する概念モデル",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/tenkizu/03_gainen.pdf",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "front-definition",
+  "title": "前線の定義と解析",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/tenkizu/04_teigi.pdf",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "synoptic-basic",
+  "title": "総観気象学 基礎編（改訂版）",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/textbook_synop_basic_revision_20250331.pdf",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "synoptic-advanced",
+  "title": "総観気象学 応用編",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/textbook_synop_advance_20210831.pdf",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "mesoscale",
+  "title": "図解説 中小規模気象学",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/textbook_meso_v2.1.pdf",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "satellite-cb-day",
+  "title": "ひまわり8号による積乱雲の監視（日中）",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/eisei/01_gazou_niccyu.pdf",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "satellite-cb-night",
+  "title": "ひまわり8号による積乱雲の監視（夜間）",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/eisei/02_gazou_yakan.pdf",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "satellite-parallax",
+  "title": "衛星観測による視差",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/eisei/03_tokusei_shisa.pdf",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "satellite-fog",
+  "title": "霧プロダクト（ひまわり8号霧監視プロダクトの開発）",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/expert/pdf/r2_text/r2_fog.pdf",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "radar",
+  "title": "気象レーダー",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/radar/kaisetsu.html",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "nowcast",
+  "title": "高解像度降水ナウキャスト",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/kurashi/highres_nowcast.html",
+  "lang": "ja",
+  "topic": "衛星・レーダー"
+ },
+ {
+  "id": "gust",
+  "title": "竜巻などの激しい突風とは",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/toppuu/tornado1-1.html",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "thunder",
+  "title": "雷とは",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/toppuu/thunder1-0.html",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "typhoon-wind",
+  "title": "台風に伴う風の特性",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/typhoon/2-1.html",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "dust",
+  "title": "黄砂に関する基礎知識",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/env/kosahp/4-6kosa.html",
+  "lang": "ja",
+  "topic": "気象学"
+ },
+ {
+  "id": "term-wind",
+  "title": "予報用語 風",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/yougo_hp/kaze.html",
+  "lang": "ja",
+  "topic": "用語"
+ },
+ {
+  "id": "term-front",
+  "title": "予報用語 気団・前線・気圧配置",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/yougo_hp/haichi3.html",
+  "lang": "ja",
+  "topic": "用語"
+ },
+ {
+  "id": "term-ice",
+  "title": "予報用語 氷、霜、霧、雷",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/yougo_hp/kori.html",
+  "lang": "ja",
+  "topic": "用語"
+ },
+ {
+  "id": "term-flow",
+  "title": "予報用語 大気の流れ・予報手法",
+  "publisher": "気象庁",
+  "url": "https://www.jma.go.jp/jma/kishou/know/yougo_hp/haichi4.html",
+  "lang": "ja",
+  "topic": "用語"
+ },
+ {
+  "id": "faa-weather",
+  "title": "Aviation Weather Handbook (FAA-H-8083-28B)",
+  "publisher": "FAA（米国連邦航空局）",
+  "url": "https://www.faa.gov/sites/faa.gov/files/FAA-H-8083-28B.pdf",
+  "lang": "en",
+  "topic": "航空"
+ }
+]

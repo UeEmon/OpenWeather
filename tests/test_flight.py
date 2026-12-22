@@ -1,0 +1,86 @@
+import json
+import unittest
+
+from cavok import flight, upper
+from tests.samples import PLAN, datasets, iso, upper_air
+
+
+class Plan(unittest.TestCase):
+    def test_bad_plans_are_refused(self):
+        for change in ({'arrival': 'XXXX'}, {'arrival': 'RJTT'}, {'eta': PLAN['etd']}, {'etd': 'soon'}, {'altitude_ft': 100}, {'altitude_ft': '24000'},
+                       {'eta': iso(23, 6)}, {'waypoints': [{'lat': 91, 'lon': 0}]}, {'waypoints': [{}]}, {'other': 1}):
+            with self.assertRaises(flight.RequestError, msg=change):
+                flight.validate({**PLAN, **change})
+        with self.assertRaises(flight.RequestError):
+            flight.validate([])
+
+    def test_time_without_a_zone_is_japan_time(self):
+        self.assertEqual(flight.validate({**PLAN, 'etd': '2026-12-22T10:00', 'eta': '2026-12-22T11:00'})['etd'], '2026-12-22T10:00+09:00')
+
+
+class Gather(unittest.TestCase):
+    def bundle(self, change=None, air=None, **plan):
+        upper._cache.clear()
+        data = datasets()
+        data.update(change or {})
+
+        def get(url):
+            if air is None:
+                raise OSError
+            return json.dumps(air).encode()
+        return flight.gather(data.get, flight.validate({**PLAN, **plan}), get)
+
+    def titles(self, bundle):
+        return [(p['level'], p['title']) for p in bundle['attention']]
+
+    def test_missing_data_is_said_and_never_filled(self):
+        b = self.bundle({'sigmet': None, 'aireport': None})
+        facts = {f['id']: f for f in b['facts']}
+        for key in ('taf:RJTT', 'judge:departure', 'sigmet:none', 'aireport:none', 'upper', 'notam', 'navwarn'):
+            self.assertFalse(facts[key]['available'], key)
+            self.assertTrue(facts[key]['note'])
+        self.assertIn(('unknown', '羽田の予報を判定できていません'), self.titles(b))
+        self.assertIn(('unknown', '上空の予報がありません'), self.titles(b))
+        self.assertGreater(b['distance_nm'], 200)
+
+    def test_each_airport_is_judged_at_its_own_time(self):
+        b = self.bundle(departure='RJSK', arrival='RJSK', waypoints=[{'lat': 39, 'lon': 139}], eta=iso(22, 9))
+        judged = {f['id']: f for f in b['facts']}
+        self.assertEqual(len(judged['judge:departure']['at_time']), 1)
+        self.assertEqual(len(judged['judge:arrival']['at_time']), 2)
+        self.assertEqual(sum(f['id'] == 'metar:RJSK' for f in b['facts']), 1)
+
+    def test_airport_without_any_report_stops_the_document(self):
+        with self.assertRaises(flight.RequestError):
+            self.bundle({'metar': None, 'taf': None})
+
+    def test_sigmet_counts_by_area_time_and_altitude(self):
+        area = lambda lat: [{'lat': lat + a, 'lon': 140 + o} for a, o in ((-1, -2), (-1, 2), (1, 2), (1, -2))]
+        item = {'firId': 'RJJJ', 'rawSigmet': 'RJJJ SIGMET 1', 'hazard': 'TURB', 'qualifier': 'SEV', 'base': 20000, 'top': 30000, 'coords': area(37),
+                'validFromIso': iso(22, 4), 'validToIso': iso(22, 8)}
+        level = lambda **k: [p[0] for p in self.titles(self.bundle({'sigmet': {'sigmets': [{**item, **k}]}})) if 'SIGMET' in p[1]]
+        self.assertEqual(level(), ['warning'])
+        self.assertEqual(level(top=22000), ['caution'])
+        self.assertEqual(level(validFromIso=iso(22, 7)), ['caution'])
+        self.assertEqual(level(coords=area(20)), [])
+        self.assertEqual(level(coords=[]), ['caution'])
+
+    def test_upper_shear_is_a_guide_and_not_an_icao_class(self):
+        b = self.bundle(air=upper_air(), altitude_ft=22000)
+        found = next(p for p in b['attention'] if '鉛直シアー' in p['title'])
+        self.assertEqual(found['level'], 'warning')
+        self.assertIn('可能性', found['detail'])
+        self.assertIn('ICAOの区分ではない', found['rule'])
+        self.assertFalse([p for p in self.bundle(air=upper_air(), altitude_ft=6000)['attention'] if '鉛直シアー' in p['title']])
+
+    def test_low_level_wind_shear_report(self):
+        data = datasets()['metar']
+        data['latest']['RJTT']['rawOb'] = 'METAR RJTT 220400Z 13006KT 9999 FEW030 WS R34L'
+        self.assertIn(('warning', '羽田で低層ウインドシアーの報告'), self.titles(self.bundle({'metar': data})))
+
+
+class Upper(unittest.TestCase):
+    def test_wind_direction_mixes_through_north(self):
+        level = lambda ft, d: {'ft': ft, 'temp_c': 0, 'rh': 50, 'wind_kt': 20, 'wind_dir': d}
+        self.assertIn(upper.at_altitude([level(0, 350), level(1000, 10)], 500)['wind_dir'], (0, 360))
+        self.assertIsNone(upper.at_altitude([level(0, 350), level(1000, 10)], 2000))

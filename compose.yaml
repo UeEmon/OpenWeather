@@ -1,30 +1,20 @@
+# On your own computer: docker compose up -d --build, then http://localhost:3000
+# There is no login here, so the port stays on this computer. The public server puts a password in front of it.
 services:
-  ocean-data:
-    build: ./collector
-    volumes:
-      - ocean-data:/data
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp:size=16m
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-  briefing:
-    build: ./briefing
+  cavok:
+    build: .
     environment:
-      COLLECTOR_URL: http://ocean-data:8080
-      BRIEFING_DATA: /data/briefings
-      # AIのAPIキーは.envに書く（Gitに入れない）。未設定のAIは選択肢に出ない。
+      # Keys can also be set on the settings screen, which wins over these. Never commit them.
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
-      BRIEFING_WRITER: "${BRIEFING_WRITER:-}"
-      BRIEFING_CHECKER: "${BRIEFING_CHECKER:-}"
-      BRIEFING_TTS: "${BRIEFING_TTS:-}"
+      CAVOK_WRITER: "${CAVOK_WRITER:-}"
+      CAVOK_CHECKER: "${CAVOK_CHECKER:-}"
+      CAVOK_VOICE: "${CAVOK_VOICE:-}"
+    ports:
+      - "127.0.0.1:3000:8080"
     volumes:
-      - briefing-data:/data
+      - cavok-data:/data
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -35,23 +25,5 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    depends_on:
-      - ocean-data
-  web:
-    image: caddy:2.8.4
-    environment:
-      COLLECTOR_ADMIN_USER: "${COLLECTOR_ADMIN_USER:-admin}"
-      COLLECTOR_ADMIN_HASH: "${COLLECTOR_ADMIN_HASH:?Set a Caddy bcrypt hash for the collector admin screen}"
-      NO_PROXY: ocean-data,localhost,127.0.0.1
-      no_proxy: ocean-data,localhost,127.0.0.1
-    ports:
-      - "127.0.0.1:3000:8080"
-    volumes:
-      - .:/srv/openweather:ro
-      - ./collector/Caddyfile.dev:/etc/caddy/Caddyfile:ro
-    depends_on:
-      - ocean-data
-      - briefing
 volumes:
-  ocean-data:
-  briefing-data:
+  cavok-data:

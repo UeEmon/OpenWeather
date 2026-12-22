@@ -1,0 +1,40 @@
+"""python -m cavok: the web server, the collector, the reference library and the document worker in one process."""
+import logging
+import os
+import signal
+import threading
+from pathlib import Path
+
+from . import collector, providers, server
+from .documents import Documents
+from .library import Library
+from .store import Store
+
+
+class App:
+    def __init__(self, data):
+        self.store = Store(data / 'cavok.sqlite3')
+        self.library = Library(data / 'library.sqlite3')
+        self.documents = Documents(data / 'documents', self.store, self.library)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    data, port, stop = Path(os.environ.get('CAVOK_DATA', '/data')), int(os.environ.get('PORT', '8080')), threading.Event()
+    app = App(data)
+    web = server.serve(app, port)
+
+    def leave(*_):
+        stop.set()
+        threading.Thread(target=web.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, leave)
+    signal.signal(signal.SIGINT, leave)
+    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.documents.work(stop)):
+        threading.Thread(target=work, daemon=True).start()
+    logging.info('CAVOK on port %s, AI keys: %s', port, ', '.join(providers.available()) or 'none')
+    web.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

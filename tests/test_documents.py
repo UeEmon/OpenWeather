@@ -1,0 +1,190 @@
+"""From a plan to a document, a question and the screens, without the network or an AI service."""
+import http.client
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+from cavok import analysis, charts, documents, forecaster, server, taf, video
+from cavok.__main__ import App
+from tests.samples import PLAN, datasets, png
+from tests.test_charts import bundle, offline
+
+NO_KEYS = {k: '' for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY')}
+
+
+def written(b, shown, **change):
+    """A document text that follows every rule."""
+    point = {'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
+    return {'headline': '見出し', 'summary': ['要点'], 'points': [point], 'charts': [{'id': c['id'], 'finding': '見える', 'impact': '影響'} for c in shown if c['available']],
+            'airports': [], 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
+
+
+class Analysis(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / 'a.png').write_bytes(png())
+        self.bundle = bundle()
+        for i, p in enumerate(self.bundle['attention']):
+            p['level'] = 'warning' if i == 0 else p['level']
+        self.charts = [{'id': 'chart:a', 'name': '図', 'available': True, 'file': 'a.png', 'valid_jst': None, 'issued_jst': 'x', 'gap_hours': None, 'what': '', 'how': ''}]
+
+    def test_rules_refuse_gaps_and_strange_airports(self):
+        good = written(self.bundle, self.charts)
+        self.assertTrue(analysis.verify(good, self.bundle, self.charts))
+        for change in ({'headline': ' '}, {'charts': []}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
+            with self.assertRaises(analysis.AnalysisError, msg=change):
+                analysis.verify({**good, **change}, self.bundle, self.charts)
+
+    def run_with(self, issues):
+        calls, issues = [], iter(issues)
+
+        def generate(provider, system, parts, schema, *rest):
+            calls.append((provider, parts))
+            return ({'issues': next(issues)} if provider == 'gemini' else written(self.bundle, self.charts)), 'model-' + provider
+        return (*analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate), calls)
+
+    def test_second_ai_finds_a_problem_and_the_text_is_written_again(self):
+        problem = [{'where': '見出し', 'problem': '時刻が違う'}]
+        result, checks, calls = self.run_with([problem, []])
+        self.assertEqual([c['ok'] for c in checks], [False, True])
+        self.assertIn('時刻が違う', calls[2][1][-1])
+        self.assertIn(self.folder / 'a.png', calls[0][1])
+        self.assertEqual(result['by']['model'], 'model-claude')
+        self.assertFalse(self.run_with([problem, problem])[1][-1]['ok'])  # doubts that remain are kept for the reader
+
+    def test_text_that_breaks_the_rules_twice_is_not_used(self):
+        with self.assertRaises(analysis.AnalysisError):
+            analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, []), 'm'))
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, 'CAVOK_DATA': folder.name}), mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline'))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        charts._cache.clear()
+        self.app = App(Path(folder.name))
+        for kind, data in datasets().items():
+            self.app.store.save(kind, data)
+        self.web = server.serve(self.app, 0)
+        self.addCleanup(self.web.server_close)
+        self.addCleanup(self.web.shutdown)
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+
+    def call(self, path, body=None, **headers):
+        link = http.client.HTTPConnection('127.0.0.1', self.web.server_port, timeout=20)
+        self.addCleanup(link.close)
+        raw = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
+        link.request('GET' if body is None else 'POST', path, raw, {'Content-Type': 'application/json', **headers})
+        answer = link.getresponse()
+        return answer.status, answer.read(), answer.headers
+
+    def made(self):
+        code, raw, _ = self.call('/api/documents', PLAN)
+        self.assertEqual(code, 202, raw)
+        did = json.loads(raw)['id']
+        self.app.documents.build(did)
+        return did
+
+    def test_document_without_network_or_ai_says_what_is_missing(self):
+        did = self.made()
+        found = json.loads(self.call(f'/api/documents/{did}')[1])
+        document = found['document']
+        self.assertEqual(found['step'], 'done')
+        self.assertIsNone(document['result']['by'])
+        self.assertTrue(document['notices'])
+        self.assertTrue(all(c['note'] for c in document['charts'] if not c['available']))
+        self.assertEqual(self.call(f'/api/documents/{did}/route.png')[0], 200)
+        for bad in ('status.json', 'chat.json', '..%2Fx.png', 'none.png'):
+            self.assertEqual(self.call(f'/api/documents/{did}/{bad}')[0], 404)
+        self.assertEqual(self.call(f'/api/documents/{did}/delete', {})[0], 200)
+        self.assertEqual(self.call(f'/api/documents/{did}')[0], 404)
+
+    def test_question_without_a_key_still_shows_passages(self):
+        did = self.made()
+        code, raw, _ = self.call(f'/api/documents/{did}/ask', {'question': 'レーダーの降水の強さは?'})
+        events = [json.loads(line) for line in raw.splitlines()]
+        self.assertEqual((code, events[-1]['type']), (200, 'done'))
+        self.assertIn('APIキーがない', events[-1]['entry']['answer'])
+        self.assertEqual(len(json.loads(self.call(f'/api/documents/{did}')[1])['chat']), 1)
+        self.assertEqual(self.call(f'/api/documents/{did}/ask', {'question': ' '})[0], 400)
+
+    def test_forecaster_shows_charts_and_new_reports_before_it_explains(self):
+        did, sent = self.made(), {}
+        new = datasets()['metar']
+        new['latest']['RJSK']['rawOb'] = 'METAR RJSK 220430Z 13006KT 0800 FG'
+        self.app.store.save('metar', new)
+
+        def stream(provider, system, parts):
+            sent['parts'] = parts
+            yield '雷は [chart:aerodrome-RJSK] '
+            raise RuntimeError('cut')
+        choice = {'charts': ['chart:aerodrome-RJSK', 'chart:none'], 'queries': ['雷'], 'airports': ['RJSS', 'RJTT']}
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}):
+            events = list(forecaster.answer(self.app.documents, did, '雷は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))
+        order = [e['type'] for e in events if e['type'] != 'step']
+        self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'error', 'done'])
+        entry = events[-1]['entry']
+        self.assertEqual({c['id'] for c in entry['charts']}, {'chart:aerodrome-RJSK', 'chart:aerodrome-RJSS'})
+        self.assertEqual(entry['changes'][0]['id'], 'metar:RJSK')
+        self.assertTrue(entry['answer'] and entry['error'])  # what arrived is kept
+        self.assertTrue(any(isinstance(p, Path) for p in sent['parts']))
+        self.assertTrue(forecaster.busy.acquire(blocking=False))
+        forecaster.busy.release()
+
+    def test_restart_ends_a_running_job(self):
+        did = json.loads(self.call('/api/documents', PLAN)[1])['id']
+        again = documents.Documents(self.app.documents.root, self.app.store, self.app.library)
+        self.assertEqual(again.read(did)['step'], 'failed')
+
+    def test_requests_from_other_sites_and_odd_paths(self):
+        self.assertEqual(self.call('/api/documents', PLAN, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.call('/api/documents', b'{')[0], 400)
+        self.assertEqual(self.call('/api/documents', PLAN, **{'Content-Type': 'text/plain'})[0], 415)
+        self.assertEqual(self.call('/api/documents', {**PLAN, 'ai': {'writer': 'claude'}})[0], 400)
+        for path in ('/../cavok/server.py', '/%2e%2e/requirements.txt', '/api/none', '/.env'):
+            self.assertEqual(self.call(path)[0], 404, path)
+        for path in ('/', '/settings', '/library', '/document.html', '/document.js', '/guide.json', '/health'):
+            code, _, headers = self.call(path)
+            self.assertEqual(code, 200, path)
+            self.assertIn("default-src 'self'", headers['Content-Security-Policy'])
+
+    def test_own_document_upload(self):
+        code, raw, _ = self.call('/api/library', '最低気象条件は社内規程で決める。'.encode() * 5, **{'X-Name': '%E8%A6%8F%E7%A8%8B', 'Content-Type': 'text/plain'})
+        self.assertEqual(code, 201, raw)
+        own = next(s for s in json.loads(raw)['sources'] if s['origin'] == 'own')
+        self.assertEqual(own['title'], '規程')
+        self.assertEqual(self.call(f"/api/library/{own['id']}/delete", {})[0], 200)
+
+    def test_video_file_supports_ranges(self):
+        did = self.made()
+        (self.app.documents.root / did / 'video.mp4').write_bytes(b'0123456789')
+        code, raw, headers = self.call(f'/api/documents/{did}/video.mp4', Range='bytes=2-4')
+        self.assertEqual((code, raw, headers['Content-Range']), (206, b'234', 'bytes 2-4/10'))
+        self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=-3')[1], b'789')
+        self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=20-')[0], 416)
+
+    def test_every_slide_is_valid_svg(self):
+        import xml.etree.ElementTree as ET
+        did = self.made()
+        folder = self.app.documents.root / did
+        document = documents.read_json(folder / 'document.json')
+        document.update(collected_at_jst='x', voice_credit='')
+        listed = video.scenes(document)
+        self.assertGreater(len(listed), 2)
+        for i in range(len(listed)):
+            ET.fromstring(video.slide(document, listed, i, folder))
+
+
+class Labels(unittest.TestCase):
+    def test_ten_kilometres_or_more(self):
+        self.assertEqual(taf.describe({'visibility': {'miles': 6, 'metres': 10000, 'or_more': True}}, False), '視程10km以上')
