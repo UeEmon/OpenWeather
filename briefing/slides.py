@@ -147,7 +147,7 @@ def width(ch, mono=False):
     return 0.62 if mono else 0.58
 
 
-def wrap(text, max_em, max_lines, mono=False):
+def wrap(text, max_em, max_lines, mono=False, words=False):
     lines, line, used = [], '', 0.0
     for ch in str(text):
         if ch == '\n':
@@ -155,7 +155,7 @@ def wrap(text, max_em, max_lines, mono=False):
             line, used = '', 0.0
             continue
         if used + width(ch, mono) > max_em:
-            cut = line.rfind(' ') if mono else -1
+            cut = line.rfind(' ') if mono or words else -1
             if cut > 0:  # keep coded groups such as FEW005 whole
                 lines.append(line[:cut])
                 line = line[cut + 1:]
@@ -234,10 +234,10 @@ def panel_svg(timeline, scene):
         cy += 20 * len(head_lines) + 4
         for item in f.get('lines') or []:
             if cy > bottom - 34:  # keep one line to say that the list is cut
-                out.append(text_block(['…以降の変化は原文で確認してください。'], x + 16, cy, 13, 17, 'note'))
+                out.append(text_block(['…以降は原文で確認してください。区分は米国FAAの表示区分です。'], x + 16, cy, 13, 17, 'note'))
                 cy = bottom
                 break
-            lines = wrap('・' + item, (w - 32) / 13, max(1, int((bottom - cy) // 17) - 1), mono=True)  # never split a value
+            lines = wrap('・' + item, (w - 32) / 13, max(1, int((bottom - cy) // 17) - 1), words=True)  # never split a value
             out.append(text_block(lines, x + 16, cy, 13, 17))
             cy += 17 * len(lines) + 2
         if f.get('lines') and cy > bottom - 16:

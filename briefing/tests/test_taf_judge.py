@@ -51,19 +51,23 @@ CLEAR = dict(wdir=10, wspd=8, visib='6+', wxString='NSW', clouds=[cloud('NSC', N
 
 
 class JudgeTests(unittest.TestCase):
-    def test_all_becmg_are_reported_but_tempo_only_near_the_time(self):
+    def test_all_becmg_are_reported_with_the_tempo_on_each_side(self):
         j = taf_judge.judge(RJSK, iso(22, 5))
         self.assertEqual([c['kind'] for c in j['permanent_changes']], ['BECMG', 'BECMG'])
-        self.assertEqual(j['temporary_changes'], [])
-        self.assertEqual(j['worst_in_window']['category'], 'MVFR')
+        self.assertEqual([(t['position'], t['text']) for t in j['temporary_changes']],
+                         [('after', '視程3000m BR'), ('before', '視程4000m -SHSN -SHRA')])
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('MVFR', 'IFR'))
         self.assertEqual(j['at_time'][0]['text'], '視程8000m シーリング3000ft -SHSN -SHRA 130°6kt')
 
-    def test_tempo_is_used_within_one_hour_before_and_after(self):
-        for when, found in ((iso(22, 3, 59), 1), (iso(22, 4), 0), (iso(22, 8, 59), 0), (iso(22, 9), 1)):
-            self.assertEqual(len(taf_judge.judge(RJSK, when)['temporary_changes']), found, when)
-        j = taf_judge.judge(RJSK, iso(22, 9))
-        self.assertFalse(j['temporary_changes'][0]['at_time'])
-        self.assertEqual((j['worst_in_window']['category'], j['worst_in_window']['visibility']), ('IFR', '3000m'))
+    def test_nearest_tempo_counts_at_any_distance_but_the_next_but_one_does_not(self):
+        positions = lambda t: [(x['position'], x['from'][:8]) for x in taf_judge.judge(RJSK, t)['temporary_changes']]
+        self.assertEqual(positions(iso(22, 2)), [('at_time', '12/22 09'), ('after', '12/22 19')])
+        self.assertEqual(positions(iso(22, 3)), [('after', '12/22 19'), ('before', '12/22 09')])
+        self.assertEqual(positions(iso(22, 12)), [('at_time', '12/22 19'), ('after', '12/23 09'), ('before', '12/22 09')])
+        self.assertEqual(positions(iso(22, 20)), [('after', '12/23 09'), ('before', '12/22 19')])
+        far = taf(group(None, at(22, 0), at(23, 6), **CLEAR), group('TEMPO', at(23, 4), at(23, 6), visib=0.5, wxString='FG'))
+        j = taf_judge.judge(far, iso(22, 1))  # 27 hours away
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VFR', 'LIFR'))
 
     def test_becmg_before_is_applied_and_both_states_count_during_the_transition(self):
         winds = lambda t: [s['wind']['dir'] for s in taf_judge.judge(RJSK, t)['at_time']]
@@ -73,11 +77,18 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(winds(iso(22, 16)), [130])
         self.assertEqual([c['phase'] for c in taf_judge.judge(RJSK, iso(22, 13))['permanent_changes']], ['before', 'in_progress'])
 
-    def test_far_becmg_shows_in_taf_worst_but_not_in_window_worst(self):
+    def test_becmg_text_names_only_what_changes(self):
+        texts = lambda item: [c['text'] for c in taf_judge.judge(item, iso(22, 5))['permanent_changes']]
+        self.assertEqual(texts(RJSK), ['330°4kt', '130°5kt'])
+        rain = {**CLEAR, 'wxString': 'RA'}
+        self.assertEqual(texts(taf(group(None, at(22, 0), at(22, 8), **rain),
+                                   group('BECMG', at(22, 8), at(23, 6), at(22, 9), **CLEAR))), ['NSW'])
+
+    def test_far_becmg_counts_in_overall_worst_but_not_at_the_time(self):
         item = taf(group(None, at(22, 0), at(22, 20), **CLEAR),
                    group('BECMG', at(22, 20), at(23, 6), at(22, 22), **{**CLEAR, 'visib': 0.5, 'wxString': 'FG'}))
         j = taf_judge.judge(item, iso(22, 5))
-        self.assertEqual((j['worst_in_window']['category'], j['worst_permanent_in_taf']['category']), ('VFR', 'LIFR'))
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VFR', 'LIFR'))
         self.assertEqual((j['permanent_changes'][0]['trend'], j['permanent_changes'][0]['phase']), ('悪化', 'after'))
 
     def test_becmg_keeps_elements_it_does_not_state_and_fm_does_not(self):
@@ -90,8 +101,8 @@ class JudgeTests(unittest.TestCase):
 
     def test_missing_elements_are_unknown_not_vfr(self):
         no_sky = taf_judge.judge(taf(group(None, at(22, 0), at(23, 6), wdir=10, wspd=8, visib='6+')), iso(22, 5))
-        self.assertIsNone(no_sky['worst_in_window']['category'])
-        self.assertEqual(no_sky['worst_in_window']['ceiling'], '不明')
+        self.assertIsNone(no_sky['worst_at_time']['category'])
+        self.assertEqual(no_sky['worst_at_time']['ceiling'], '不明')
         low_vis = taf_judge.judge(taf(group(None, at(22, 0), at(23, 6), visib=0.5)), iso(22, 5))
         self.assertEqual(low_vis['at_time'][0]['category'], 'LIFR')
         no_height = taf_judge.elements(group(None, 0, 1, clouds=[cloud('OVX', None)]))
@@ -112,7 +123,7 @@ class JudgeTests(unittest.TestCase):
                    group('TEMPO', at(22, 5), at(22, 7), probability=40, wdir=200, wspd=20, wgst=35))
         j = taf_judge.judge(item, iso(22, 5))
         self.assertEqual([t['kind'] for t in j['temporary_changes']], ['PROB30', 'PROB40 TEMPO'])
-        self.assertEqual(j['worst_in_window']['max_wind_kt'], 35)
+        self.assertEqual(j['worst_at_time']['max_wind_kt'], 35)
         self.assertIn('読み取れていません', j['limits'][0])
 
     def test_outside_validity_or_undecoded_is_not_judged(self):
@@ -120,7 +131,6 @@ class JudgeTests(unittest.TestCase):
             j = taf_judge.judge(item, when)
             self.assertFalse(j['available'])
             self.assertIn('判定していません', j['note'])
-        self.assertIn('有効期間外', taf_judge.judge(RJSK, iso(22, 0, 30))['limits'][0])
         self.assertTrue(taf_judge.judge(RJSK, iso(23, 6))['at_time'])
 
 
@@ -134,8 +144,8 @@ class BriefingTests(unittest.TestCase):
 
     def test_departure_and_arrival_at_one_airport_get_their_own_judgement(self):
         by_id = {f['id']: f for f in self.bundle(etd=iso(22, 5), eta=iso(22, 9))['facts']}
-        self.assertEqual(by_id['tafjudge:departure']['worst_in_window']['category'], 'MVFR')
-        self.assertEqual(by_id['tafjudge:arrival']['worst_in_window']['category'], 'IFR')
+        self.assertEqual(by_id['tafjudge:departure']['at_time'][0]['wind']['dir'], 130)
+        self.assertEqual(by_id['tafjudge:arrival']['at_time'][-1]['wind']['dir'], 330)
 
     def test_missing_time_is_said_and_never_estimated(self):
         by_id = {f['id']: f for f in self.bundle(etd=iso(22, 5))['facts']}
@@ -162,9 +172,9 @@ class BriefingTests(unittest.TestCase):
         svg = slides.slide_svg(t, script['scenes'].index(arr), {}, False)
         ET.fromstring(svg)
         self.assertIn('ETA 12/22 18:00 JST', svg)
-        self.assertIn('前後1時間の最悪: IFR', svg)
-        self.assertEqual(svg.count('・BECMG'), 2)
-        self.assertEqual(svg.count('8000m'), 4)  # two states now, two BECMG; values are not split between lines
+        self.assertIn('前後の変化を含む最悪: IFR', svg)
+        self.assertEqual((svg.count('・BECMG'), svg.count('・TEMPO')), (2, 2))
+        self.assertEqual(svg.count('8000m'), 3)  # two states now and the worst at the time; values are not split between lines
         self.assertIn(arr['narration'][-8:], svg)  # the caption shows the narration to its end
 
 

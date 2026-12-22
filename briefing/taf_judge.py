@@ -1,11 +1,11 @@
 """Judge a TAF at the departure or arrival time, including the changes around it.
 
-Rules (the operator's decision, 2026-12-21):
+Rules (the operator's decision, 2026-12-21 and 22):
 - Permanent changes (BECMG, FM) are all applied and all reported, wherever they
   are in the TAF. While a BECMG transition is in progress both the old and the
   new condition are possible, so both are judged.
-- Temporary changes (TEMPO, PROB) count only when they overlap the time
-  +/- WINDOW_HOURS. Elements a temporary group leaves out keep the prevailing value.
+- Temporary changes (TEMPO, PROB) count when they cover the time, plus the last
+  one before it and the first one after it, however far away they are. Elements a temporary group leaves out keep the prevailing value.
 
 The categories are the FAA ceiling/visibility display categories. They are not
 the Japanese VMC, landing minima or a go/no-go decision. An element the TAF
@@ -13,12 +13,11 @@ does not give, or that the provider could not decode, stays unknown.
 """
 import datetime as dt
 
-WINDOW_HOURS = 1
 JST = dt.timezone(dt.timedelta(hours=9))
 RANK = {'VFR': 0, 'MVFR': 1, 'IFR': 2, 'LIFR': 3}
 PERMANENT = ('BECMG', 'FM')
 METRES_PER_MILE = 1609.344
-CATEGORY_NOTE = '区分は米国FAAの表示区分（シーリングと視程）で、日本のVMC・最低気象条件・運航可否の判定ではありません。'
+CATEGORY_NOTE = '区分は米国FAAの表示用で、日本のVMCの判定ではありません。'
 
 
 def label(epoch):
@@ -163,7 +162,29 @@ def compare(before, after):
     return '悪化' if RANK[b] > RANK[a] else '好転' if RANK[b] < RANK[a] else '区分は同じ'
 
 
-def judge(item, when_iso, window_hours=WINDOW_HOURS):
+def changed_text(before, after):
+    """Only what differs, so that every change fits on the slide; the whole condition when nothing does."""
+    diff = {k: v for k, v in after.items() if before.get(k) != v}
+    text = describe(diff, full=False)
+    if diff.get('weather') == '':
+        text = f'{text} NSW'.strip()
+    return text or describe(after)
+
+
+def pick_temporary(groups, when, end):
+    """[(position, group)]: groups covering the time and the nearest ones on each side; equal distances are all kept."""
+    found = [(g['timeFrom'], g.get('timeTo') or end, g) for g in groups if g.get('fcstChange') not in (None, *PERMANENT)]
+    last = max((stop for _, stop, _ in found if stop <= when), default=None)
+    first = min((start for start, _, _ in found if start > when), default=None)
+    picked = []
+    for start, stop, g in found:
+        position = 'at_time' if start <= when < stop else 'before' if stop == last else 'after' if start == first else None
+        if position:
+            picked.append((position, g))
+    return sorted(picked, key=lambda p: ('at_time', 'after', 'before').index(p[0]))
+
+
+def judge(item, when_iso):
     """Judgement of one AWC TAF item at one time, or {'available': False, 'note': reason}."""
     groups = [g for g in item.get('fcsts') or [] if g.get('timeFrom') is not None]
     if not groups or groups[0].get('fcstChange') is not None:
@@ -173,40 +194,35 @@ def judge(item, when_iso, window_hours=WINDOW_HOURS):
     end = epoch_of(item.get('validToIso')) or max(g.get('timeTo') or 0 for g in groups)
     if not start <= when <= end:
         return {'available': False, 'note': f'{label(when)}はTAFの有効期間外のため判定していません。'}
-    lo, hi = when - window_hours * 3600, when + window_hours * 3600
 
     states = prevailing_states(groups, end)
     now = [s for s in states if s['start'] <= when < s['end'] or (s is states[-1] and when == end)]
-    around = [s for s in states if s['start'] <= hi and s['end'] > lo]
     changes = []
     for prev, s in zip(states, states[1:]):
         phase = 'after' if s['start'] > when else 'before' if s['settled'] <= when else 'in_progress'
         changes.append({'kind': s['change'], 'from': label(s['start']), 'to': label(s['settled']),
                         'period': span(s['start'], s['settled']), 'phase': phase,
-                        'trend': compare(prev['state'], s['state']), 'condition': condition(s['state'])})
+                        'trend': compare(prev['state'], s['state']), 'condition': condition(s['state']),
+                        'text': changed_text(prev['state'], s['state']) if s['change'] == 'BECMG' else describe(s['state'])})
 
-    temporary, mixed = [], []
-    for g in groups:
-        change, stop = g.get('fcstChange'), g.get('timeTo') or end
-        if change in PERMANENT or change is None or g['timeFrom'] > hi or stop <= lo:
-            continue
-        given = elements(g)
-        # Combine only with conditions that can hold while this group and the window overlap.
-        a, b = max(lo, g['timeFrom']), min(hi, stop)
-        both = [{**s['state'], **given} for s in states if s['start'] <= b and s['end'] > a]
+    temporary, covering, mixed = [], [], []
+    for position, g in pick_temporary(groups, when, end):
+        given, stop = elements(g), g.get('timeTo') or end
+        # Combine only with conditions that can hold while this group is in effect.
+        both = [{**s['state'], **given} for s in states if s['start'] < stop and s['end'] > g['timeFrom']]
         mixed += both
-        prob = g.get('probability')
+        if position == 'at_time':
+            covering += [{**s['state'], **given} for s in now]
+        change, prob = g['fcstChange'], g.get('probability')
         kind = change if not prob else f'PROB{prob}' if change == 'PROB' else f'PROB{prob} {change}'
         temporary.append({'kind': kind, 'from': label(g['timeFrom']), 'to': label(stop), 'period': span(g['timeFrom'], stop),
-                          'at_time': g['timeFrom'] <= when < stop, 'category': worst_of(both)['category'],
+                          'position': position, 'category': worst_of(both)['category'],
                           'given': given, 'text': describe(given, full=False)})
-    out = {'available': True, 'time_jst': label(when), 'window_hours': window_hours,
+    out = {'available': True, 'time_jst': label(when),
            'at_time': [condition(s['state']) for s in now], 'permanent_changes': changes, 'temporary_changes': temporary,
-           'worst_in_window': worst_of([s['state'] for s in around] + mixed),
-           'worst_permanent_in_taf': worst_of([s['state'] for s in states])}
+           'worst_at_time': worst_of([s['state'] for s in now] + covering),
+           'worst_overall': worst_of([s['state'] for s in states] + mixed)}
     limits = []
-    if lo < start or hi > end:
-        limits.append('前後の時間帯の一部がTAFの有効期間外です。')
     if any(g.get('notDecoded') for g in groups):
         limits.append('TAFの一部を機械で読み取れていません。原文を確認してください。')
     out['limits'] = limits
@@ -216,12 +232,15 @@ def judge(item, when_iso, window_hours=WINDOW_HOURS):
 
 
 def panel_lines(j):
-    name, worst = (lambda c: c or '区分不明'), j['worst_in_window']
+    name = lambda c: c or '区分不明'
+    bad = lambda w: f"{name(w['category'])} 視程{w['visibility']} シーリング{w['ceiling']}"
+    place = {'before': '直前', 'at_time': '予定時刻', 'after': '直後'}
     now = ' → '.join(f"{name(c['category'])} {c['text']}" for c in j['at_time'])
     lines = [('変化の途中: ' if len(j['at_time']) > 1 else '予定時刻: ') + now,
-             f"前後{j['window_hours']}時間の最悪: {name(worst['category'])} 視程{worst['visibility']} シーリング{worst['ceiling']}"]
-    lines += [f"{t['kind']} {t['period']} {name(t['category'])} {t['text']}" for t in j['temporary_changes']]
+             f"予定時刻の最悪: {bad(j['worst_at_time'])}", f"前後の変化を含む最悪: {bad(j['worst_overall'])}"]
     phase = {'before': '変化済み', 'in_progress': '変化中', 'after': '今後'}
-    lines += [f"{c['kind']} {c['period']}（{phase[c['phase']]}・{c['trend']}）{name(c['condition']['category'])} {c['condition']['text']}"
+    lines += [f"{c['kind']} {c['period']}（{phase[c['phase']]}{'' if c['trend'] == '区分は同じ' else '・' + c['trend']}）{name(c['condition']['category'])} {c['text']}"
               for c in j['permanent_changes']]
+    lines += [f"{t['kind']} {t['period']}（{place[t['position']]}）{name(t['category'])} {t['text']}"
+              for t in j['temporary_changes']]
     return lines + j['limits']

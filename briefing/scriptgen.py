@@ -22,8 +22,9 @@ SYSTEM = """あなたは航空機乗員・運航支援者向けの気象ブリ�
 - 欠測・未取得・未接続（available=false）の項目は、その旨をそのまま述べる。「問題なし」と言い換えない。
 - SIGMETが0件でも「発表がない」とは断定しない。
 - 出発・到着時刻のTAFは、type「TAF判定」のfactの値を使って述べる。自分でTAF原文から計算し直さない。
-  at_time（予定時刻。2つあるときは変化の途中でどちらもあり得る）、worst_in_window（前後window_hours時間の最悪）、
-  temporary_changes（前後にかかるTEMPO・PROB）、permanent_changes（TAF内の全てのBECMG・FM）を区別する。
+  at_time（予定時刻。2つあるときは変化の途中でどちらもあり得る）、worst_at_time（予定時刻にかかるTEMPO・PROBも含む最悪）、
+  worst_overall（全てのBECMG・FMと、対象のTEMPO・PROBを含む最悪）、temporary_changes（TEMPO・PROB。positionは
+  at_time=予定時刻にかかる、before=直前のもの、after=直後のもの）、permanent_changes（TAF内の全てのBECMG・FM）を区別する。
 - TEMPO・PROBは「一時的に」と述べ、続く状態のように言わない。カテゴリーnullは「区分不明」と述べる。
 - VFR・MVFR・IFR・LIFRは米国の表示区分であり、日本のVMCや最低気象条件を満たすという意味で使わない。
 - 運航可否・出発可否の判断はしない。注意点の指摘にとどめる。
@@ -106,7 +107,7 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング原稿の事実�
 facts（収集データ）とscript（読み上げ原稿）を照合し、次の問題だけを指摘してください。
 - factsにない数値・現象・時刻・空港・予報を述べている
 - factsの値と食い違う（単位・時刻・方角の誤りを含む）
-- TAF判定の予定時刻・前後の最悪・一時的な変化・BECMGによる変化を取り違えている
+- TAF判定の予定時刻・最悪の値・一時的な変化・BECMGによる変化を取り違えている
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
 - 運航可否・出発可否を断定している
 表現の好みや文体は指摘しない。問題がなければok=trueでissuesは空にする。"""
@@ -197,9 +198,10 @@ def judgement_lines(j, role):
     now = j['at_time']
     lines = [f"{plan}、{name(now[0]['category'])}、{spoken_condition(now[0])}です。" if len(now) == 1 else
              f"{plan}変化の途中で、{name(now[0]['category'])}から{name(now[-1]['category'])}、{spoken_condition(now[-1])}へ変わります。",
-             f"前後{j['window_hours']}時間で最も悪い場合は{name(j['worst_in_window']['category'])}です。"]
+             f"最も悪い場合、予定時刻は{name(j['worst_at_time']['category'])}、前後の変化も含めると{name(j['worst_overall']['category'])}です。"]
     lines += j['limits']
-    lines += [f"{t['from']}から{t['to']}は、一時的に{spoken_condition(t['given'])}の予報です。" for t in j['temporary_changes']]
+    lines += [f"{t['from']}から{t['to']}は、一時的に{spoken_condition(t['given'])}の予報です。" 
+              for t in j['temporary_changes']]
     lines += [f"{c['from']}" + (f"から{c['to']}にかけて" if c['to'] != c['from'] else 'に')
               + f"{name(c['condition']['category'])}、{spoken_condition(c['condition'])}へ変わる予報です。"
               for c in j['permanent_changes'] if c['phase'] == 'after']
