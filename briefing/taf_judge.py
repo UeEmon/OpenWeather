@@ -55,7 +55,9 @@ def elements(group):
     clouds = group.get('clouds') or []
     if clouds or group.get('vertVis') is not None:
         bases = [c['base'] for c in clouds if c.get('cover') in ('BKN', 'OVC') and c.get('base') is not None]
-        if group.get('vertVis') is not None:
+        # AWC repeats the previous vertical visibility in a BECMG that replaces it with cloud layers
+        # (VV001, then BECMG FEW003 BKN012). It only applies while the sky is obscured or no layer is given.
+        if group.get('vertVis') is not None and (not clouds or any(c.get('cover') == 'OVX' for c in clouds)):
             bases.append(group['vertVis'])
         # An obscured sky or a ceiling layer without a height is not "no ceiling".
         lost = not bases and any(c.get('cover') in ('BKN', 'OVC', 'OVX') for c in clouds)

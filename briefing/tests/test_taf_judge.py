@@ -114,6 +114,11 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual([cat(v, 5000) for v in (0.5, 1, 2.9, 3, 5, 5.59)], ['LIFR', 'IFR', 'IFR', 'MVFR', 'MVFR', 'VFR'])
         fog = taf_judge.elements(group(None, 0, 1, visib=0.5, vertVis=200, clouds=[cloud('OVX', None)]))
         self.assertEqual(fog['ceiling']['ft'], 200)
+        # RJSK 221705Z: AWC keeps vertVis 100 in "BECMG 2300/2302 6000 -SHRA FEW003 BKN012" after "0300 FG VV001".
+        lifted = taf_judge.elements(group('BECMG', 0, 1, visib=3.73, vertVis=100, clouds=[cloud('FEW', 300), cloud('BKN', 1200)]))
+        self.assertEqual(lifted['ceiling']['ft'], 1200)
+        no_layer = taf_judge.elements(group(None, 0, 1, visib=0.5, vertVis=100))
+        self.assertEqual(no_layer['ceiling']['ft'], 100)
         self.assertEqual(taf_judge.category(taf_judge.elements(group(None, 0, 1, **CLEAR))), 'VFR')
         self.assertEqual([taf_judge.metres(v) for v in (0.31, 0.5, 1.86, 2.49, 4.97)], [500, 800, 3000, 4000, 8000])
 
