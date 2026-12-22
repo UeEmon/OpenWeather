@@ -18,14 +18,15 @@ async function setup(){
   for(const code of sources?.['aviation-metar']?.stations||[]){const o=el('option');o.value=code;$('stations').append(o);}
  }catch{$('bf-message').textContent='設定を読み込めませんでした。';}
 }
-function renderJob(j,full){
+const jst=iso=>iso.slice(5,16).replace('-','/').replace('T',' ')+' JST';  // the server stores planned times as +09:00
+export function renderJob(j,full){
  const box=el('div',null,'bf-job');const r=j.request||{};
- box.append(el('strong',`${r.departure} → ${r.arrival}`+(r.etd?`  ETD ${r.etd}`:'')+(r.eta?`  ETA ${r.eta}`:'')));
+ box.append(el('strong',`${r.departure} → ${r.arrival}`+(r.etd?`  ETD ${jst(r.etd)}`:'')+(r.eta?`  ETA ${jst(r.eta)}`:'')));
  box.append(el('div',`${j.created_at?.replace('T',' ').slice(0,16)} ・ ${j.step_label}`+(j.step==='rendering'&&full?.progress!=null?` ${full.progress}%`:'')+(j.duration?` ・ ${j.duration}秒`:''),'meta'));
  const ai=j.ai||{};box.append(el('div',`原稿 ${ai.writer} ・ 事実確認 ${ai.checker} ・ 音声 ${ai.tts}`,'meta'));
  if(j.error)box.append(el('p',j.error,'err'));
  if(j.step==='done'){const v=el('video');v.controls=true;v.preload='metadata';v.src=`/api/v1/briefings/${j.id}/video.mp4`;box.append(v);
-  const a=el('a','MP4をダウンロード');a.href=v.src;a.download=`briefing-${j.id}.mp4`;box.append(el('div')).append(a);}
+  const a=el('a','MP4をダウンロード');a.href=v.src;a.download=`briefing-${j.id}.mp4`;const d=el('div');d.append(a);box.append(d);}
  if(full?.script){const d=el('details');d.append(el('summary','原稿と事実確認'));
   for(const [i,s] of full.script.scenes.entries())d.append(el('p',`${i+1}. ${s.title}：${s.narration}`));
   for(const c of full.ai_meta?.checks||[])d.append(el('pre',`事実確認（${c.provider} ${c.model}）: ${c.ok?'指摘なし':c.issues.map(x=>`場面${x.scene}: ${x.problem}`).join('\n')}`));

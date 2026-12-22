@@ -19,3 +19,19 @@ test('key state shows only where the key comes from and its last characters', as
   assert.equal(keyState({set: true, source: 'screen', hint: '…abcd'}), '設定済み（画面で設定・…abcd）');
   assert.equal(keyState({set: true, source: 'env', hint: '…wxyz'}), '設定済み（サーバーの環境ファイル・…wxyz）');
 });
+
+test('a finished job shows its video, download link and both planned times', async () => {
+  // append() returns undefined as in a browser, so chained calls fail here too
+  const element = tag => ({tag, children: [], append(...c) { this.children.push(...c); }});
+  globalThis.document = {createElement: element, getElementById: () => null};
+  try {
+    const {renderJob} = await import('../briefing.js');
+    const box = renderJob({id: 'x', step: 'done', step_label: '完了', created_at: '2026-12-22T16:40:04+09:00', duration: 90,
+      request: {departure: 'RJTT', arrival: 'RJSK', etd: '2026-12-22T18:00+09:00', eta: '2026-12-22T19:10+09:00'}}, {script: {scenes: [{title: 'a', narration: 'b'}]}});
+    const all = e => [e, ...e.children.flatMap(all)];
+    const found = all(box);
+    assert.equal(found.find(e => e.tag === 'video').src, '/api/v1/briefings/x/video.mp4');
+    assert.equal(found.find(e => e.tag === 'a').download, 'briefing-x.mp4');
+    assert.match(found[1].textContent, /ETD 12\/22 18:00 JST {2}ETA 12\/22 19:10 JST/);
+  } finally { delete globalThis.document; }
+});
