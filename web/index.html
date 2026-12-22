@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12262f">
+<title>CAVOK 気象ブリーフィング</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="index.js"></script>
+</head>
+<body>
+<main class="home">
+<section class="sheet stack">
+<h1>飛行計画から資料を作る</h1>
+<form id="plan" class="stack">
+<div class="fields">
+<label>出発空港<select name="departure" required></select></label>
+<label>到着空港<select name="arrival" required></select></label>
+<label class="wide">代替空港（任意）<select name="alternate"></select></label>
+<label>出発予定（日本時間）<input type="datetime-local" name="etd" required></label>
+<label>到着予定（日本時間）<input type="datetime-local" name="eta" required></label>
+<label class="wide">巡航高度 ft（任意）<input type="number" name="altitude" inputmode="numeric" min="500" max="60000" step="100" placeholder="例 24000"></label>
+</div>
+<details>
+<summary>経由地点・図・AIを指定する</summary>
+<div class="stack">
+<label>経由地点（1行に 緯度, 経度, 名前）<textarea name="waypoints" rows="3" placeholder="37.95, 139.11, 新潟"></textarea></label>
+<label class="check"><input type="checkbox" name="detail">高層天気図などの詳細な図も必ず入れる</label>
+<div class="fields" id="ai"></div>
+</div>
+</details>
+<p class="muted">注意点があるときは、詳細な図も自動で入ります。</p>
+<button class="button main">ブリーフィング資料を作る</button>
+<div id="message"></div>
+</form>
+</section>
+<section class="sheet">
+<h2>作った資料</h2>
+<ul class="flights" id="list"></ul>
+</section>
+</main>
+<noscript>この画面にはJavaScriptが必要です。</noscript>
+</body>
+</html>

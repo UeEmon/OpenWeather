@@ -1,0 +1,281 @@
+import {$, el, api, web, link, clock, level, failure, header, passage} from './common.js';
+
+header('/');
+const id = new URLSearchParams(location.search).get('id') || '', base = `/api/documents/${id}/`;
+const page = $('#page'), viewer = $('#viewer');
+const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '参考'}, ROLES = {departure: '出発', arrival: '到着', alternate: '代替'};
+const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
+let doc, facts, charts, passages, stations = {};
+
+const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
+const day = t => new Date(t * 1000).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+const text = value => (value || '').split(/\n+/).filter(Boolean).map(t => el('p', {}, t));
+
+function zoom(chart) {
+  $('img', viewer).src = base + chart.file;
+  $('img', viewer).alt = chart.name;
+  $('.bar p', viewer).textContent = `${chart.name}　${shown(chart)}`;
+  $('.view', viewer).classList.remove('large');
+  $('[data-size]', viewer).textContent = '拡大';
+  viewer.showModal();
+}
+$('[data-close]', viewer).onclick = () => viewer.close();
+$('[data-size]', viewer).onclick = event => { event.target.textContent = $('.view', viewer).classList.toggle('large') ? '全体' : '拡大'; };
+
+const shown = c => c.valid_jst ? `対象 ${c.valid_jst}` : c.issued_jst ? `発表 ${c.issued_jst}` : '';
+const gap = c => c.gap_hours === null || c.gap_hours === undefined || Math.abs(c.gap_hours) < 1 ? '' : `（飛行の時刻より${Math.abs(c.gap_hours)}時間${c.gap_hours < 0 ? '前' : '後'}）`;
+
+// The label of a source id, and what a tap on it opens. An id that is not in the data gives nothing.
+function cite(ref, extra = {}) {
+  const chart = extra.charts?.find(c => c.id === ref && c.available) || (charts.get(ref)?.available && charts.get(ref));
+  if (chart) return el('button', {type: 'button', class: 'cite', onclick: () => zoom(chart)}, '図 ' + chart.name);
+  const p = extra.docs?.find(d => d.id === ref) || passages.get(ref);
+  if (p) {
+    const name = `資料 ${p.title}${p.page ? ` p.${p.page}` : ''}`;
+    return web(p.url) ? el('a', {class: 'cite', href: p.url, target: '_blank', rel: 'noopener', title: p.heading}, name) : el('span', {class: 'cite', title: p.text}, name);
+  }
+  const f = facts.get(ref);
+  if (f) return el('a', {class: 'cite', href: '#' + anchor(f)}, `${f.type}${f.station ? ' ' + f.station : ''}`);
+  const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
+  return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
+}
+const anchor = f => f.station ? 'airport-' + f.station : f.id === 'upper' || /^(sigmet|aireport)/.test(f.id) ? 'route' : 'confirm';
+const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
+
+function point(p) {
+  const notes = [['いつ', p.when], ['飛行への影響', p.impact], ['見直すもの', p.check]].filter(([, v]) => v);
+  return el('article', {class: 'point'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), el('h3', {}, p.title), text(p.analysis),
+    notes.length > 0 && el('dl', {}, notes.map(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])), cites([...p.charts, ...p.facts, ...p.docs]));
+}
+
+function timeline(j) {
+  const span = j.bars_to - j.bars_from, at = t => Math.max(0, Math.min(100, (t - j.bars_from) / span * 100));
+  const groups = (facts.get('taf:' + j.station)?.groups || []).filter(g => !['BASE', 'BECMG', 'FM'].includes(g.kind) && g.to);
+  return el('div', {class: 'line', role: 'img', 'aria-label': `TAFの時間変化。${j.bars.map(b => `${day(b.from)}から${b.category || '区分不明'}`).join('、')}`},
+    el('div', {class: 'track'}, j.bars.map(b => el('span', {class: (b.category || '') + '-b', style: `flex:${b.to - b.from} 0 0`, title: `${day(b.from)}〜${day(b.to)} ${b.text}`}, b.category || '不明'))),
+    groups.length > 0 && el('div', {class: 'temp'}, groups.map(g => el('span', {style: `left:${at(g.from)}%;width:${at(g.to) - at(g.from)}%`, title: `${g.kind} ${day(g.from)}〜${day(g.to)}`}, g.kind))),
+    el('div', {class: 'at', style: `left:${at(j.at)}%`}, el('b', {style: at(j.at) < 12 ? 'transform:translate(-4px,20px)' : at(j.at) > 88 ? 'transform:translate(-96%,20px)' : null}, '予定')),
+    el('div', {class: 'ends'}, el('span', {}, day(j.bars_from)), el('span', {}, day(j.bars_to))));
+}
+
+function airport(role) {
+  const a = doc.airports[role], metar = facts.get('metar:' + a.icao), tafFact = facts.get('taf:' + a.icao), j = facts.get('judge:' + role), climate = facts.get('climate:' + role);
+  const said = doc.result.airports.find(x => x.role === role), when = role === 'departure' ? doc.request.etd : doc.request.eta;
+  const worst = w => `視程${w.visibility} シーリング${w.ceiling}${w.weather.length ? ' ' + w.weather.join(' ') : ''}`;
+  const cell = (name, value) => el('div', {}, el('span', {}, name), el('div', {}, value));
+  const changes = j.available ? [...j.permanent_changes.map(c => [{...c, category: c.condition.category}, c.trend]), ...j.temporary_changes.map(c => [c, POSITIONS[c.position]])] : [];
+  return el('article', {class: 'airport', id: 'airport-' + a.icao},
+    el('h3', {}, `${ROLES[role]}　${a.name} ${a.icao}　${clock(when)}`),
+    el('div', {class: 'now'},
+      cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(metar.decoded.fltCat) : 'なし'),
+      cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
+      cell('予定時刻の最悪', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
+    said && text(said.explanation),
+    j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
+    changes.length > 0 && el('ul', {class: 'changes'}, changes.map(([c, note]) => el('li', {}, el('b', {}, c.kind + ' ', el('br'), c.period), el('div', {}, cat(c.category), ` ${c.text}`, note && el('span', {class: 'muted'}, `　${note}`))))),
+    j.available && j.limits.map(l => el('p', {class: 'muted'}, l)),
+    climate && el('p', {class: 'muted'}, link(climate.url, climate.title), `　${climate.note}`),
+    el('details', {}, el('summary', {}, '電文の原文'), el('div', {class: 'stack'}, [metar, tafFact].map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+function draw(tag, props, content) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+// Height against distance along the route: wind and temperature at each model level, shear layers and the 0 °C line.
+function section(u) {
+  const W = 960, H = 470, left = 74, right = 16, top = 34, bottom = 40, max = 42000, points = u.points;
+  const x = i => left + 40 + (W - left - right - 80) * i / (points.length - 1), y = ft => H - bottom - (H - top - bottom) * Math.min(ft, max) / max;
+  const svg = draw('svg', {viewBox: `0 0 ${W} ${H}`, class: 'upper', role: 'img', 'aria-label': '経路に沿った上空の風と気温', 'font-size': 12, 'font-family': 'inherit'});
+  const add = (...a) => svg.append(draw(...a)), half = (x(1) - x(0)) / 2;
+  for (const ft of [10000, 20000, 30000, 40000]) { add('line', {x1: left, x2: W - right, y1: y(ft), y2: y(ft), stroke: '#d3dde2'}); add('text', {x: left - 8, y: y(ft) + 4, 'text-anchor': 'end', fill: '#4c626d'}, level(ft)); }
+  const halo = {stroke: '#fff', 'stroke-width': 3, 'paint-order': 'stroke'};
+  points.forEach((p, i) => p.layers.filter(l => l.shear_kt >= 12 && l.base_ft < max).forEach(l => {
+    const strong = l.shear_kt >= 17;
+    add('rect', {x: x(i) - half + 1, width: half * 2 - 2, y: y(l.top_ft), height: y(l.base_ft) - y(l.top_ft), fill: strong ? '#f6c9c4' : '#fbe6bd'});
+    add('text', {x: x(i) + half - 5, y: (y(l.top_ft) + y(l.base_ft)) / 2 + 9, 'text-anchor': 'end', 'font-size': 10.5, fill: strong ? '#a8201a' : '#7a4b00'}, `シアー${l.shear_kt}`);
+  }));
+  const zero = points.map((p, i) => p.freezing_ft === null ? null : `${x(i)},${y(p.freezing_ft)}`).filter(Boolean);
+  if (zero.length > 1) { add('polyline', {points: zero.join(' '), fill: 'none', stroke: '#1f5fbf', 'stroke-width': 2, 'stroke-dasharray': '7 4'}); add('text', {x: left + 4, y: +zero[0].split(',')[1] - 5, fill: '#1f5fbf', 'font-weight': 700}, '0℃'); }
+  if (doc.request.altitude_ft) { const at = y(doc.request.altitude_ft); add('line', {x1: left, x2: W - right, y1: at, y2: at, stroke: '#ffb000', 'stroke-width': 4}); add('text', {x: W - right, y: at - 6, 'text-anchor': 'end', 'font-weight': 700, fill: '#7a4b00'}, `計画高度 ${level(doc.request.altitude_ft)}`); }
+  points.forEach((p, i) => {
+    let last = Infinity;
+    p.levels.filter(l => l.ft < max && y(l.ft) <= last - 27 && (last = y(l.ft))).forEach(l => {
+      const g = draw('g', {transform: `translate(${x(i) - 26},${y(l.ft)}) rotate(${l.wind_dir + 180})`});
+      g.append(draw('path', {d: 'M0 7V-8M-4 -3L0 -8L4 -3', fill: 'none', stroke: '#12262f', 'stroke-width': 1.6}));
+      svg.append(g);
+      add('text', {x: x(i) - 14, y: y(l.ft) + 1, fill: '#12262f', 'font-weight': 600, ...halo}, `${Math.round(l.wind_kt)}kt`);
+      add('text', {x: x(i) - 14, y: y(l.ft) + 13, fill: '#4c626d', 'font-size': 10.5, ...halo}, `${Math.round(l.temp_c)}℃ ${Math.round(l.rh)}%`);
+    });
+    add('text', {x: x(i), y: H - 14, 'text-anchor': 'middle', fill: '#4c626d'}, p.time_jst.slice(6, 11));
+  });
+  add('text', {x: left, y: 20, 'font-weight': 700, fill: '#12262f'}, doc.airports.departure.name);
+  add('text', {x: W - right, y: 20, 'text-anchor': 'end', 'font-weight': 700, fill: '#12262f'}, doc.airports.arrival.name);
+  return el('div', {class: 'scroll', tabindex: '0'}, svg);
+}
+
+function route() {
+  const r = doc.result.route, u = facts.get('upper');
+  const reports = doc.facts.filter(f => f.type === 'SIGMET' || f.type === '航空機からの報告');
+  return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && cites([...r.charts, ...r.facts, ...r.docs]),
+    u.available ? [section(u), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note),
+    reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
+}
+
+function chart(c) {
+  const read = doc.result.charts.find(x => x.id === c.id);
+  return el('figure', {class: 'chart', id: c.id.replace(':', '-')},
+    c.available && el('button', {type: 'button', onclick: () => zoom(c), 'aria-label': c.name + 'を大きく見る'}, el('img', {src: base + c.file, alt: '', loading: 'lazy'})),
+    el('figcaption', {}, el('h4', {}, c.name), c.available ? el('p', {class: 'time'}, shown(c), el('em', {}, gap(c))) : el('p', {class: 'muted'}, c.note),
+      read && [text(read.finding), el('p', {}, el('b', {}, 'この飛行では　'), read.impact)],
+      read ? el('details', {}, el('summary', {}, '図の読み方'), el('p', {class: 'muted'}, `${c.what}。${c.how}`)) : [el('p', {}, c.what), el('p', {class: 'muted'}, c.how)],
+      el('p', {class: 'credit'}, link(c.page, '提供元で見る'), `　${c.credit}`)));
+}
+
+function checksNote() {
+  const last = doc.checks.at(-1), by = doc.result.by;
+  if (!by) return null;
+  return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
+}
+
+function film(video) {
+  const box = el('div', {class: 'stack', id: 'video'}), voice = el('select', {'aria-label': '音声', style: 'width:auto;margin:0'});
+  const make = el('button', {class: 'button', onclick: async () => {
+    make.disabled = true;
+    try { await api(`documents/${id}/video`, {voice: voice.value || 'none'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
+  }}, video?.step === 'done' ? '動画を作り直す' : 'ブリーフィング動画を作る');
+  if (video && !['done', 'failed'].includes(video.step)) {
+    box.append(el('p', {class: 'working', role: 'status'}, `動画: ${video.label}${video.progress ? `（${video.progress[0]}/${video.progress[1]}）` : ''}`));
+    return box;
+  }
+  if (video?.step === 'failed') box.append(failure(video.error));
+  if (video?.step === 'done') box.append(el('video', {controls: true, playsInline: true, preload: 'metadata', src: `${base}video.mp4?${encodeURIComponent(video.created_at)}`}));
+  box.append(el('div', {class: 'row'}, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
+  api('options').then(o => voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))));
+  return box;
+}
+
+// The first tap asks, the second one deletes.
+function remover() {
+  const button = el('button', {class: 'button plain', onclick: async () => {
+    if (!button.dataset.sure) { button.dataset.sure = 'yes'; button.textContent = '本当に消す（元に戻せません）'; return; }
+    try { await api(`documents/${id}/delete`, {}); location.href = '/'; } catch (error) { button.after(failure(error)); }
+  }}, 'この資料を消す');
+  return button;
+}
+
+async function watch() {
+  const status = await api('documents/' + id).catch(() => null);
+  if (status) $('#video').replaceWith(film(status.video));
+  if (!status || !['done', 'failed'].includes(status.video?.step)) setTimeout(watch, 3000);
+}
+
+// ---- AI forecaster ----
+function answered(entry) {
+  return el('article', {}, el('p', {class: 'q'}, entry.question), el('div', {class: 'a'}, changes(entry.changes), shots(entry.charts), prose(entry.answer, entry), used(entry), entry.error && failure(entry.error), by(entry)));
+}
+const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model}）の回答です。別のAIによる確認はしていません。${clock(e.at)}`);
+const changes = list => list?.length > 0 && el('div', {class: 'level caution', style: 'display:block;padding:8px 12px;font-weight:500'}, el('b', {}, '資料を作ったあとに新しい発表がありました'), list.map(c => el('p', {class: 'raw'}, c.raw)));
+const shots = list => list?.some(c => c.available) && el('div', {class: 'shots'}, list.filter(c => c.available).map(c => el('button', {type: 'button', onclick: () => zoom(c)}, el('img', {src: base + c.file, alt: ''}), el('span', {}, el('b', {}, c.name), el('br'), shown(c)))));
+const used = entry => entry.docs?.length > 0 && el('details', {}, el('summary', {}, `調べた参考資料 ${entry.docs.length}件`), entry.docs.map(passage));
+const prose = (value, extra) => value.split(/\n\s*\n/).map(part => el('p', {}, part.split(/(\[[a-z]+:[A-Za-z0-9-]+(?:\]|$)|\[upper\])/).map(bit => /^\[[a-z]+(:|\])/.test(bit) ? cite(bit.replace(/[[\]]/g, ''), extra) : bit)));
+
+function ask(chat) {
+  const talk = el('div', {class: 'talk', 'aria-live': 'polite'}), input = el('textarea', {'aria-label': '質問', rows: '1', maxLength: 500, placeholder: '質問を入れる'}), send = el('button', {class: 'button main'}, '聞く');
+  const first = doc.result.points[0];
+  const hints = [first && `「${first.title}」の原因を、天気図で説明して`, `${doc.airports.arrival.name}の天気は、到着が1時間遅れるとどう変わる？`, '計画高度で揺れや着氷に注意する区間は？'].filter(Boolean);
+  const panel = el('aside', {class: 'ask', 'aria-label': 'AI予報士'}, el('header', {}, el('h2', {}, 'AI予報士'), el('button', {type: 'button', class: 'button plain close-ask', onclick: () => panel.classList.remove('open')}, '閉じる')), talk,
+    el('form', {onsubmit: event => { event.preventDefault(); if (input.value.trim() && !send.disabled) question(input.value.trim()); }}, el('div', {class: 'row'}, input, send)));
+  const intro = el('div', {class: 'stack'}, el('p', {}, '気象図と参考資料を開きながら、この資料への質問に答えます。'), el('div', {class: 'hints'}, hints.map(h => el('button', {type: 'button', onclick: () => question(h)}, h))));
+  talk.append(...(chat.length ? chat.map(answered) : [intro]));
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); panel.lastElementChild.requestSubmit(); } });
+
+  async function question(q) {
+    intro.remove();
+    send.disabled = true;
+    const entry = {question: q, answer: '', charts: [], docs: []};
+    const step = el('p', {class: 'working'}, '質問を送っています'), seen = el('div'), pictures = el('div'), words = el('div', {class: 'a'}), rest = el('div');
+    const box = el('article', {}, el('p', {class: 'q'}, q), el('div', {class: 'a'}, seen, pictures, words, step, rest));
+    talk.append(box);
+    box.scrollIntoView({block: 'start', behavior: 'smooth'});
+    const events = {
+      step: e => { step.textContent = e.text; },
+      changes: e => seen.append(changes(e.changes)),
+      charts: e => { entry.charts = e.charts; pictures.append(shots(e.charts) || ''); },
+      docs: e => { entry.docs = e.docs; },
+      text: e => { entry.answer += e.text; words.replaceChildren(...prose(entry.answer, entry)); },
+      error: e => rest.append(failure(e.text)),
+      done: e => box.replaceWith(answered(e.entry)),
+    };
+    try {
+      const response = await fetch(base + 'ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q})});
+      if (!response.ok) throw Error((await response.json()).error);
+      input.value = '';
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let rest = '', finished = false;
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        const lines = (rest + value).split('\n');
+        rest = lines.pop();
+        for (const line of lines) { const e = JSON.parse(line); finished = finished || e.type === 'done'; events[e.type]?.(e); }
+      }
+      if (!finished) throw Error('通信が途中で切れました。回答はサーバーで続いています。少し待ってから画面を開き直してください。');
+    } catch (error) { rest.append(failure(error)); }
+    step.remove();
+    send.disabled = false;
+  }
+  return panel;
+}
+
+function render(status) {
+  doc = status.document;
+  facts = new Map(doc.facts.map(f => [f.id, f]));
+  charts = new Map(doc.charts.map(c => [c.id, c]));
+  passages = new Map(doc.library.map(p => [p.id, p]));
+  const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
+  document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
+  const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  page.className = 'plan';
+  page.replaceChildren(el('div', {class: 'stack'},
+    el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, r.departure), ' → ', doc.airports.arrival.name, el('small', {}, r.arrival)),
+      el('p', {}, `${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
+      el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`)),
+    el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
+    el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
+      doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map(point)),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote()),
+    el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
+      el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
+    el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, 'VFR・MVFR・IFR・LIFRは米国FAAの表示区分です。日本のVMCや最低気象条件を満たすという意味ではありません。')),
+    route(),
+    el('section', {class: 'sheet', id: 'charts'}, el('h2', {}, '気象図'), Object.entries(doc.groups).map(([key, name]) => { const items = doc.charts.filter(c => c.group === key); return items.length > 0 && el('div', {style: 'margin-top:18px'}, el('h3', {}, name), el('div', {class: 'charts'}, items.map(chart))); })),
+    el('section', {class: 'sheet', id: 'library'}, el('h2', {}, '参考資料'), el('p', {class: 'muted'}, '今回の現象に関わる部分です。題名を押すと本文が開きます。文中の事例は、今回の天気ではありません。'), Object.entries(doc.library.reduce((m, p) => ({...m, [p.topic]: [...(m[p.topic] || []), p]}), {})).map(([topic, items]) => el('div', {style: 'margin-top:14px'}, el('h3', {}, topic), items.map(passage)))),
+    el('section', {class: 'sheet stack', id: 'confirm'}, el('h2', {}, '出発までに確認すること'), ['notam', 'navwarn'].map(k => el('p', {}, el('b', {}, facts.get(k).type + '　'), facts.get(k).note)),
+      el('p', {}, 'この資料は意思決定を助ける参考情報です。運航の判断は、気象庁と航空局の正式な情報で行ってください。'),
+      el('p', {class: 'credit'}, '電文: 気象庁ほか（NOAA/NWS Aviation Weather Center経由）。上空の予報: Open-Meteo。気象図・解説: 気象庁ホームページの公共データを加工して作成。'))),
+    panel);
+  document.body.append(el('button', {class: 'button main open-ask no-print', onclick: () => { panel.classList.add('open'); }}, 'AI予報士に質問する'));
+}
+
+async function load() {
+  try {
+    const status = await api('documents/' + id);
+    if (status.step === 'done') {
+      stations = await api('stations');
+      render(status);
+      if (status.video && !['done', 'failed'].includes(status.video.step)) setTimeout(watch, 3000);
+      return;
+    }
+    const r = status.request, title = el('h1', {}, `${r.departure} → ${r.arrival}`);
+    if (status.step === 'failed') return page.replaceChildren(el('div', {class: 'sheet stack'}, title, failure(status.error), el('a', {class: 'button', href: '/'}, '飛行計画に戻る')));
+    page.replaceChildren(el('div', {class: 'sheet stack'}, title, el('p', {class: 'working', role: 'status'}, status.label + (status.progress?.[1] ? `（${status.progress[0]}/${status.progress[1]}）` : '')), el('p', {class: 'muted'}, 'この画面を閉じても、作成は続きます。')));
+    setTimeout(load, 2000);
+  } catch (error) { page.replaceChildren(failure(error)); }
+}
+load();

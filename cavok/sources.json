@@ -1,0 +1,106 @@
+{
+  "metar": {
+    "name": "航空実況気象 METAR/SPECI（AWC）",
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "reviewed_on": "2026-12-10",
+    "terms_urls": [
+      "https://aviationweather.gov/data/api/",
+      "https://www.weather.gov/disclaimer"
+    ],
+    "attribution": "Source: NOAA/NWS Aviation Weather Center Data API (aviationweather.gov). 原報は各国気象機関（日本の空港は気象庁）。CAVOKが対象を抽出・JSON化。公式ブリーフィングではない。",
+    "license": "US Government work (NWS public domain unless otherwise noted); originating met-service data exchanged via WMO",
+    "commercial_use": "public_domain_unless_otherwise_noted",
+    "alignment_offset_seconds": null,
+    "collection_interval_seconds": 600,
+    "minimum_collection_interval_seconds": 300,
+    "maximum_collection_interval_seconds": 3600,
+    "provider_update_schedule": "日本の主要空港は概ね30分ごとの定時報（毎時00分・30分）とSPECI。AWC受信まで数分の遅延。APIのCache-Controlは60秒。",
+    "notes": "AWC Data APIは100リクエスト/分上限・独自User-Agent推奨・CORS不可・最大400件/リクエスト。サーバー側で1回の要求にまとめて取得し、ブラウザから直接取得しない。電文原文と提供元の解読値を保持し値を変更しない。NWSは米国内の航空気象の公式提供者であり、日本の運航判断の正式な情報源ではない（航空局・気象庁の航空気象情報で確認）。運用者の決定（2026-12-10）により非商用でのみ運用。商用化前に気象庁原報の再配布条件を確認。"
+  },
+  "taf": {
+    "name": "飛行場予報 TAF（AWC）",
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "reviewed_on": "2026-12-10",
+    "terms_urls": [
+      "https://aviationweather.gov/data/api/",
+      "https://www.weather.gov/disclaimer"
+    ],
+    "attribution": "Source: NOAA/NWS Aviation Weather Center Data API (aviationweather.gov). 原報は各国気象機関（日本の空港は気象庁）。CAVOKが対象を抽出・JSON化。公式ブリーフィングではない。",
+    "license": "US Government work (NWS public domain unless otherwise noted); originating met-service data exchanged via WMO",
+    "commercial_use": "public_domain_unless_otherwise_noted",
+    "alignment_offset_seconds": null,
+    "collection_interval_seconds": 1800,
+    "minimum_collection_interval_seconds": 600,
+    "maximum_collection_interval_seconds": 10800,
+    "provider_update_schedule": "日本の空港は概ね6時間ごとの定時発表と修正報（TAF AMD）。発表しない空港・時間帯あり。",
+    "notes": "AWC Data APIは100リクエスト/分上限・独自User-Agent推奨・CORS不可・最大400件/リクエスト。サーバー側で1回の要求にまとめて取得し、ブラウザから直接取得しない。電文原文と提供元の解読値を保持し値を変更しない。NWSは米国内の航空気象の公式提供者であり、日本の運航判断の正式な情報源ではない（航空局・気象庁の航空気象情報で確認）。運用者の決定（2026-12-10）により非商用でのみ運用。商用化前に気象庁原報の再配布条件を確認。"
+  },
+  "sigmet": {
+    "name": "国際SIGMET（AWC）",
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "reviewed_on": "2026-12-10",
+    "terms_urls": [
+      "https://aviationweather.gov/data/api/",
+      "https://www.weather.gov/disclaimer"
+    ],
+    "attribution": "Source: NOAA/NWS Aviation Weather Center Data API (aviationweather.gov). 原報は各国気象機関（日本の空港は気象庁）。CAVOKが対象を抽出・JSON化。公式ブリーフィングではない。",
+    "license": "US Government work (NWS public domain unless otherwise noted); originating met-service data exchanged via WMO",
+    "commercial_use": "public_domain_unless_otherwise_noted",
+    "alignment_offset_seconds": null,
+    "collection_interval_seconds": 600,
+    "minimum_collection_interval_seconds": 300,
+    "maximum_collection_interval_seconds": 3600,
+    "provider_update_schedule": "随時発表。有効期間は通常最大4時間（VA・TCは6時間）。APIのCache-Controlは180秒。",
+    "notes": "AWC Data APIは100リクエスト/分上限・独自User-Agent推奨・CORS不可・最大400件/リクエスト。サーバー側で1回の要求にまとめて取得し、ブラウザから直接取得しない。電文原文と提供元の解読値を保持し値を変更しない。NWSは米国内の航空気象の公式提供者であり、日本の運航判断の正式な情報源ではない（航空局・気象庁の航空気象情報で確認）。全球のISIGMETを1回取得し、福岡FIR（RJJJ）と周辺FIRで抽出。運用者の決定（2026-12-10）により非商用でのみ運用。商用化前に気象庁原報の再配布条件を確認。",
+    "fir_ids": [
+      "RJJJ",
+      "UHHH",
+      "UHPP",
+      "RKRR",
+      "ZSHA",
+      "RCAA",
+      "RPHI",
+      "KZAK",
+      "PAZA"
+    ]
+  },
+  "aireport": {
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "terms_urls": [
+      "https://aviationweather.gov/data/api/",
+      "https://www.weather.gov/disclaimer"
+    ],
+    "license": "US Government work (NWS public domain unless otherwise noted); originating met-service data exchanged via WMO",
+    "commercial_use": "public_domain_unless_otherwise_noted",
+    "name": "航空機からの報告 PIREP・AIREP・AMDAR（AWC）",
+    "reviewed_on": "2026-12-23",
+    "attribution": "Source: NOAA/NWS Aviation Weather Center Data API (aviationweather.gov). 原報は各国気象機関（日本の空港は気象庁）。CAVOKが対象を抽出・JSON化。公式ブリーフィングではない。",
+    "alignment_offset_seconds": null,
+    "collection_interval_seconds": 1800,
+    "minimum_collection_interval_seconds": 600,
+    "maximum_collection_interval_seconds": 10800,
+    "provider_update_schedule": "随時。日本付近は件数が少なく、AWCへの到着が観測から2時間以上遅れることがある。",
+    "notes": "羽田から900海里以内・過去8時間を1回の要求で取得する。報告がないことは、現象がないことを意味しない。"
+  },
+  "upper": {
+    "name": "上空の風・気温・湿度の予報（Open-Meteo）",
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "reviewed_on": "2026-11-07",
+    "terms_urls": [
+      "https://github.com/open-meteo/open-meteo#readme",
+      "https://open-meteo.com/en/terms"
+    ],
+    "attribution": "Weather data by Open-Meteo / CC BY 4.0",
+    "license": "CC BY 4.0 (data); free API noncommercial",
+    "commercial_use": "free_endpoint_noncommercial_only",
+    "on_demand": true,
+    "cache_seconds": 1800,
+    "provider_update_schedule": "モデルごとに異なる。",
+    "notes": "便を入力したときに経路上の地点だけを取得し、30分間使い回す。無料APIは非商用に限る。商用化するときは有料契約と接続先の確認が要る。"
+  }
+}

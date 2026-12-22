@@ -1,0 +1,132 @@
+"""Web-Mercator maps drawn as SVG and turned into PNG by ffmpeg (librsvg). No browser."""
+import base64
+import math
+import subprocess
+from xml.sax.saxutils import escape
+
+GSI = 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
+FONT = "'Noto Sans CJK JP','Noto Sans JP','IPAexGothic','WenQuanYi Zen Hei',sans-serif"
+JAPAN = (20.0, 122.0, 46.0, 154.0)  # where the tiles exist (south, west, north, east)
+
+
+def x_of(lon, z):
+    return (lon + 180) / 360 * 256 * 2 ** z
+
+
+def y_of(lat, z):
+    s = math.sin(math.radians(max(-85, min(85, lat))))
+    return (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * 256 * 2 ** z
+
+
+def bounds(points, pad, min_span):
+    lats, lons = [p[0] for p in points], [p[1] for p in points]
+    c_lat, c_lon = (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2
+    d_lat, d_lon = (max(min_span, (max(v) - min(v)) * (1 + pad)) for v in (lats, lons))
+    return c_lat - d_lat / 2, c_lon - d_lon / 2, c_lat + d_lat / 2, c_lon + d_lon / 2
+
+
+class View:
+    """Fit a lat/lon box into a frame at the largest whole zoom that holds it."""
+
+    def __init__(self, box, width, height, zooms=(2, 10)):
+        south, west, north, east = box
+        z = zooms[1]
+        while z > zooms[0] and (x_of(east, z) - x_of(west, z) > width or y_of(south, z) - y_of(north, z) > height):
+            z -= 1
+        self.z, self.w, self.h = z, width, height
+        self.ox = (x_of(west, z) + x_of(east, z)) / 2 - width / 2
+        self.oy = (y_of(south, z) + y_of(north, z)) / 2 - height / 2
+
+    def xy(self, lat, lon):
+        return x_of(lon, self.z) - self.ox, y_of(lat, self.z) - self.oy
+
+    def lat_lon(self, px, py):
+        n = 256 * 2 ** self.z
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (py + self.oy) / n)))), (px + self.ox) / n * 360 - 180
+
+
+def tiles(view, mime, template, get):
+    out, n = [], 2 ** view.z
+    for ty in range(max(0, int(view.oy // 256)), min(n - 1, int((view.oy + view.h) // 256)) + 1):
+        for tx in range(int(view.ox // 256), int((view.ox + view.w) // 256) + 1):
+            px, py = tx * 256 - view.ox, ty * 256 - view.oy
+            south, west = view.lat_lon(px, py + 256)
+            north, east = view.lat_lon(px + 256, py)
+            if east < JAPAN[1] or west > JAPAN[3] or north < JAPAN[0] or south > JAPAN[2]:
+                continue
+            try:
+                raw = get(template.format(z=view.z, x=tx % n, y=ty))
+            except OSError:
+                continue
+            out.append(f'<image x="{px:.1f}" y="{py:.1f}" width="256.5" height="256.5" href="data:{mime};base64,{base64.b64encode(raw).decode()}"/>')
+    return ''.join(out)
+
+
+def graticule(view, dark):
+    south, west = view.lat_lon(0, view.h)
+    north, east = view.lat_lon(view.w, 0)
+    span = max(east - west, north - south)
+    step = next((s for s in (0.25, 0.5, 1, 2, 5, 10, 20) if span / s <= 8), 30)
+    ink, out = '#dbe7ee' if dark else '#3b5f72', []
+    lon = math.ceil(west / step) * step
+    while lon <= east:
+        x, _ = view.xy(0, lon)
+        out.append(f'<line x1="{x:.1f}" y1="0" x2="{x:.1f}" y2="{view.h}"/><text x="{x + 4:.1f}" y="{view.h - 8}" stroke="none">{lon:g}°E</text>')
+        lon += step
+    lat = math.ceil(south / step) * step
+    while lat <= north:
+        _, y = view.xy(lat, 0)
+        out.append(f'<line x1="0" y1="{y:.1f}" x2="{view.w}" y2="{y:.1f}"/><text x="6" y="{y - 4:.1f}" stroke="none">{lat:g}°N</text>')
+        lat += step
+    return f'<g stroke="{ink}" stroke-width=".7" stroke-dasharray="3 5" fill="{ink}" font-size="13">' + ''.join(out) + '</g>'
+
+
+def tag(x, y, text, size):
+    w = sum(1.0 if ord(c) >= 0x2E80 else 0.62 for c in text) * size + 12
+    return (f'<rect x="{x - w / 2:.1f}" y="{y - size - 3:.1f}" width="{w:.1f}" height="{size + 8}" rx="3" fill="#0d2233"/>'
+            f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="middle" font-weight="bold" fill="#fff">{escape(text)}</text>')
+
+
+def overlay(view, bundle, focus=None, size=17):
+    """SIGMET areas, route, waypoints and airports."""
+    out = []
+    for f in bundle['facts']:
+        if f['type'] == 'SIGMET' and len(f.get('coords') or []) >= 3:
+            pts = ' '.join('%.1f,%.1f' % view.xy(*p) for p in f['coords'])
+            strong = f['id'] == focus
+            out.append(f'<polygon points="{pts}" fill="#d7263d" fill-opacity="{0.35 if strong else 0.15}" stroke="#d7263d" stroke-width="{3 if strong else 2}"/>')
+    line = ' '.join('%.1f,%.1f' % view.xy(*p) for p in bundle['route'])
+    out.append(f'<polyline points="{line}" fill="none" stroke="#0d2233" stroke-width="8" stroke-opacity=".7"/><polyline points="{line}" fill="none" stroke="#ffb000" stroke-width="4"/>')
+    for w in bundle['request']['waypoints']:
+        x, y = view.xy(w['lat'], w['lon'])
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#ffb000" stroke="#0d2233" stroke-width="2"/>' + tag(x, y - 13, w['name'], size - 4))
+    for role, a in bundle['airports'].items():
+        x, y = view.xy(a['lat'], a['lon'])
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{"#ccd6dd" if role == "alternate" else "#fff"}" stroke="#0d2233" stroke-width="3"/>' + tag(x, y - 16, f"{a['name']} {a['icao']}", size))
+    return ''.join(out)
+
+
+def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None):
+    """(svg, templates of the layers that had at least one tile)."""
+    ends = [(a['lat'], a['lon']) for a in bundle['airports'].values()]
+    view = View(box or bounds(bundle['route'] + ends, 0.5, 4), width, height, zooms)
+    drawn, used = [], []
+    for mime, template in layers:
+        part = tiles(view, mime, template, get)
+        if part:
+            used.append(template)
+            drawn.append(part)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="{FONT}">'
+            f'<rect width="{width}" height="{height}" fill="{"#17252e" if dark else "#d6e4ea"}"/>' + ''.join(drawn) + graticule(view, dark)
+            + overlay(view, bundle, focus) + '</svg>'), used
+
+
+def to_png(svg, path):
+    source = path.with_suffix('.svg')
+    source.write_text(svg, encoding='utf-8')
+    try:
+        done = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-threads', '1', '-i', str(source), '-frames:v', '1', str(path)], capture_output=True, timeout=120)
+        if done.returncode:
+            raise ValueError('SVGの変換に失敗しました: ' + done.stderr.decode(errors='replace')[-200:])
+    finally:
+        source.unlink()
