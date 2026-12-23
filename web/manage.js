@@ -122,6 +122,8 @@ upload.addEventListener('submit', async event => {
   button.disabled = false;
 });
 
+document.addEventListener('spots-changed', () => api('library').then(show, () => {}));
+
 api('me').then(({user}) => {
   const admin = user?.role === 'admin';
   $('#all').hidden = !admin;

@@ -36,6 +36,7 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - type「滞空地点の解析」は、100km以内に予報のある空港がない滞空地点について、気象図の印の位置をコードが読み取った結果と数値予報の値である。sourceの図の名前と対象時刻、「今の」とある実況を、予想と取り違えない。
 - 名前が地点名で始まる図（idがchart:spot-）は、その地点の周りの切り抜きで、赤紫の丸が地点である。
 - NOTAMは、factsにある本文のとおりに書く。略語を訳すときも意味を足さない。挙げたものが全てではないことを前提にし、「ほかにない」と書かない。時刻の後ろの「（UTC）」は世界時のままである。
+- flightのspotsは、利用者が登録した地点の独自の呼称（name）と別の呼び方（aliases）、位置、経路からの距離（km）。その地点を言うときは、別の呼び方ではなくnameをそのまま使う。codeがあるときは、初めて出たときに正式な名前かcodeを添える。noteは地点の説明で、今回の天気ではない。呼称がない場所に、呼称を作らない。
 - nearは、その場所に電文がないときの最寄りの空港。距離と地形の違いで天気が変わることを述べ、その場所の値として書かない。"""
 
 TASK = """上のデータと図から、この飛行のブリーフィング資料の解析と解説を書いてください。
@@ -150,6 +151,7 @@ def data_part(bundle, library_passages, charts):
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
                    'altitude_ft': req.get('altitude_ft'), 'waypoints': req['waypoints'], 'distance_nm': bundle['distance_nm'],
+                   'spots': [{k: s[k] for k in ('name', 'aliases', 'code', 'lat', 'lon', 'km', 'note') if s[k] not in (None, '', [])} for s in bundle.get('spots', [])],
                    'return': {**req['return'], 'distance_nm': bundle['back']['distance_nm']} if bundle.get('back') else None},
         'attention': [{'attention_id': i, **{k: p[k] for k in ('level', 'place', 'title', 'detail', 'refs')}} for i, p in enumerate(bundle['attention'])],
         'facts': facts, 'missing_charts': [c['name'] for c in charts if not c['available']],
@@ -209,7 +211,7 @@ def verify(result, bundle, charts):
     """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty."""
     result = units.house_style(result)
     known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
-    raw = ' '.join(f.get('raw') or '' for f in bundle['facts'])
+    raw = ' '.join([*(f.get('raw') or '' for f in bundle['facts']), *(' '.join((s['name'], s['code'] or '')) for s in bundle.get('spots', []))])
     for where, text in texts(result):
         foreign = foreign_kanji(text)
         if foreign:

@@ -34,8 +34,9 @@ LIMIT = 128 * 1024 * 1024
 SIZE = {'ja': 700, 'en': 1500}
 MAX_UPLOADS, MAX_LAWS = 50, 50
 RULES = '規則'  # the topic of laws, ordinances and circulars, searched apart from the meteorology
-TOPICS = (RULES, '電文', '航空', '天気図', '気象学', '衛星・レーダー', '用語', '空港の気候', '追加した資料')
-CHOICES = [t for t in TOPICS if t != '空港の気候']  # what an added document may be filed under
+SPOTS = '地点の呼称'  # the operator's own names for places, see spots.py; like the rules, looked up when they are asked for
+TOPICS = (RULES, SPOTS, '電文', '航空', '天気図', '気象学', '衛星・レーダー', '用語', '空港の気候', '追加した資料')
+CHOICES = [t for t in TOPICS if t not in (SPOTS, '空港の気候')]  # what an added document may be filed under
 CJK = r'\u3040-\u30ff\u3400-\u9fff\u3005'
 RUN = re.compile(f'[{CJK}]+|[a-z0-9]+')
 CONTENT = re.compile('[\u3400-\u9fff\u3005]+|[\u30a1-\u30fa\u30fc]+|[a-z0-9]+')
@@ -309,6 +310,17 @@ class Library:
             if not row or row[0] <= time.time():
                 self.refresh(sid, get)
 
+    def fill(self, db, source, origin, entries):
+        """Replace a source that is kept here, not fetched, by [(heading, text)]. Without entries the source goes."""
+        sid = source['id']
+        if not entries:
+            return self._drop(db, sid)
+        self._register(db, source, origin)
+        db.execute('DELETE FROM passage WHERE sid=?', (sid,))
+        db.executemany('INSERT INTO passage(tokens,chars,sid,lang,page,heading,text) VALUES (?,?,?,?,NULL,?,?)',
+                       [(tokens(f'{h} {h} {t}'), singles(f'{h} {t}'), sid, source['lang'], h, t) for h, t in entries])
+        db.execute('UPDATE source SET fetched=?, passages=? WHERE id=?', (time.time(), len(entries), sid))
+
     @staticmethod
     def label(name, topic):
         title = re.sub(r'\s+', ' ', str(name)).strip()[:100]
@@ -441,17 +453,22 @@ class Library:
         with self.connect() as db:
             return [excerpt(*r) for q in references for r in self.named(db, q, 3)]
 
+    def headed(self, sid, headings):
+        """The passages of one source under these headings."""
+        with self.connect() as db:
+            return [excerpt(*r) for h in headings for r in db.execute(f'{SELECT} WHERE p.sid=? AND s.enabled AND p.heading=? LIMIT 1', (sid, h)).fetchall()]
+
     def search(self, queries, limit=6, airports=(), rules=None):
         """The best passages, Japanese and English ranked apart because their scores do not compare.
 
-        Climatology is only searched for the given airports. rules: True for the rules only, False for everything else.
+        Climatology is only searched for the given airports. rules: True for the rules only, False for the texts on weather and aviation without the rules and the names of places.
         """
         queries = [str(q)[:200] for q in queries][:12]
         expression = match(queries)
         if not expression:
             return []
         allowed = ['climate-' + c for c in airports]
-        found, which = {}, {None: '', True: f"AND s.topic='{RULES}'", False: f"AND s.topic<>'{RULES}'"}[rules]
+        found, which = {}, {None: '', True: f"AND s.topic='{RULES}'", False: f"AND s.topic NOT IN ('{RULES}','{SPOTS}')"}[rules]
         with self.connect() as db:
             named = [] if rules is False else list({r[0]: r for q in queries for r in self.named(db, q, limit)}.values())[:limit]
             first = {r[0] for r in named}

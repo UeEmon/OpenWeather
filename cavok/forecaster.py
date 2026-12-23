@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import analysis, charts, flight, providers, units
+from . import analysis, charts, flight, providers, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .library import tokens
@@ -50,7 +50,7 @@ def pick(provider, bundle, catalogue, question, history, generate):
         'rules': {'type': 'array', 'items': {'type': 'string'}},
         'airports': {'type': 'array', 'items': {'type': 'string', 'enum': list(STATIONS)}}},
         'required': ['charts', 'queries', 'rules', 'airports'], 'additionalProperties': False}
-    context = {'flight': bundle['request'], 'attention': [p['title'] for p in bundle['attention']],
+    context = {'flight': bundle['request'], 'spots': [{k: s[k] for k in ('name', 'aliases', 'lat', 'lon', 'code')} for s in bundle.get('spots', [])], 'attention': [p['title'] for p in bundle['attention']],
                'charts': [{k: c[k] for k in ('id', 'name', 'what')} for c in catalogue],
                'airports': STATIONS, 'conversation': history, 'question': question}
     answer, _ = generate(provider, PICK_SYSTEM, [json.dumps(context, ensure_ascii=False)], form, 'chart_choice', 'low')
@@ -96,6 +96,7 @@ def answer(documents, did, question, generate=providers.generate_json, stream=pr
 def _answer(documents, folder, document, chat, question, generate, stream, get):
     try:
         writer, now = options()['writer']['default'], time.time()
+        known = documents.spots.active()
         history = [{'question': c['question'], 'answer': c['answer'][:800]} for c in chat[-4:]]
         entry = {'question': question, 'answer': '', 'charts': [], 'docs': [], 'changes': [], 'at': now_jst(), 'by': None, 'error': None}
         yield {'type': 'step', 'text': '最新の実況と予報を確かめています'}
@@ -106,6 +107,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
         entry['changes'] = changed(document['facts'], bundle['facts'])
         if entry['changes']:
             yield {'type': 'changes', 'changes': entry['changes']}
+        bundle['spots'] = spots.of_flight(known, bundle, question)
         if bundle is not document:
             bundle['facts'] += [f for f in document['facts'] if f['type'] == '空港の気候']
         catalogue = picture_catalogue(bundle, now, get=get)
@@ -135,6 +137,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
         documents.library.climate(extra)
         places = [*(a['icao'] for a in bundle['airports'].values()), *extra]
         entry['docs'] = documents.library.search([*rules, question], 4, rules=True) if rules else []
+        entry['docs'] += documents.library.headed(spots.SOURCE, [s['name'] for s in spots.named(known, question)][:3])
         entry['docs'] += documents.library.search(queries, 6, places, rules=None if rules is None else False)
         yield {'type': 'docs', 'docs': entry['docs']}
         if writer == 'none':

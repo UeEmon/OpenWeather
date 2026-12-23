@@ -11,6 +11,7 @@ from .documents import Documents
 from .feedback import Feedback
 from .library import Library
 from .schedule import Schedule
+from .spots import Spots
 from .store import Store
 from .users import Users
 
@@ -22,8 +23,9 @@ class App:
         self.feedback = Feedback(data / 'feedback.sqlite3')
         self.airways = data / 'airways'  # cycles of the AIP taken in on the settings screen
         self.library = Library(data / 'library.sqlite3')
+        self.spots = Spots(self.library)
         self.atlas = Atlas(data / 'atlas')
-        self.documents = Documents(data / 'documents', self.store, self.library)
+        self.documents = Documents(data / 'documents', self.store, self.library, self.spots)
         self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 
 

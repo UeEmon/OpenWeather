@@ -6,7 +6,7 @@ import {planList} from './plans.js';
 header('/');
 const form = $('#plan'), list = $('#list');
 const ROLES = {departure: '出発地', arrival: '到着地', alternate: '代替地'}, SITE = 'site', sites = {};
-let known = {kinds: {}, places: {}}, timer;
+let known = {kinds: {}, places: {}}, spots = [], timer;
 
 function when(minutes) {  // a wall-clock value for Japan, whatever the phone's own time zone is
   const step = 600000, t = new Date(Math.ceil((Date.now() + minutes * 60000) / step) * step + 9 * 3600000);
@@ -64,8 +64,9 @@ function siteBox(role) {
     } catch (error) { found.replaceChildren(failure(error)); }
   };
   words.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); search(); } };
-  const used = recall('cavok-sites') || [];
+  const used = recall('cavok-sites') || [], own = spots.filter(s => !(s.code in known.places));
   const box = el('div', {class: 'site stack', hidden: true}, el('b', {}, ROLES[role] + 'の場外離着陸場'),
+    own.length > 0 && el('label', {}, '登録した地点', el('select', {onchange: event => { if (event.target.value) fill(own[+event.target.value]); }}, el('option', {value: ''}, '選んでください'), own.map((s, i) => el('option', {value: String(i)}, s.name)))),
     used.length > 0 && el('label', {}, '前に使った場所', el('select', {onchange: event => { if (event.target.value) fill(used[+event.target.value]); }}, el('option', {value: ''}, '選んでください'), used.map((s, i) => el('option', {value: String(i)}, s.name)))),
     el('label', {}, '住所や地名で探す', words), el('button', {type: 'button', class: 'button', onclick: search}, '探す'), found,
     el('label', {}, '名前（任意）', name), el('label', {}, '緯度, 経度（地図アプリの座標をそのまま貼れます）', place));
@@ -107,10 +108,10 @@ function flightBack() {
   return altitude ? {...body, altitude_ft: Math.round(+altitude)} : body;
 }
 const spot = role => { const p = place(role); return typeof p === 'string' ? known.places[p] : {...p, name: p.name || ROLES[role]}; };
-const routes = routePlanner($('#route'), position, flight, spot, 'route');
-const routesBack = routePlanner($('#back-route'), position, flightBack, role => spot(role === 'departure' ? 'arrival' : 'departure'), 'route-back');
-const stops = stopList($('#stops'), position, groups, () => known.places, () => routes.changed());
-const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => routesBack.changed(), false);
+const routes = routePlanner($('#route'), position, flight, spot, 'route', () => spots);
+const routesBack = routePlanner($('#back-route'), position, flightBack, role => spot(role === 'departure' ? 'arrival' : 'departure'), 'route-back', () => spots);
+const stops = stopList($('#stops'), position, groups, () => known.places, () => routes.changed(), () => spots);
+const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => routesBack.changed(), () => spots, false);
 
 const wall = (value, minutes) => new Date(Date.parse(value + 'Z') + minutes * 60000).toISOString().slice(0, 16);  // the screen's times are wall-clock times of Japan
 function round() {
@@ -169,8 +170,9 @@ form.addEventListener('submit', async event => {
 });
 
 try {
-  const [names, ai] = await Promise.all([api('stations'), api('options')]);
+  const [names, ai, own] = await Promise.all([api('stations'), api('options'), api('spots')]);
   known = names;
+  spots = own.spots;
   const last = recall('cavok-plan') || {};
   form.elements.aircraft.value = last.aircraft || 'airplane';
   for (const role of Object.keys(ROLES)) {
