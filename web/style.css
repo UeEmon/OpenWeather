@@ -136,3 +136,6 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left
 /* stops and the way back */
 .stops{list-style:none;display:grid;gap:12px}.stops:empty{display:none}.stops>li{padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.stops .row b{margin-right:auto}.back{border-top:3px solid var(--line);padding-top:18px}
 @media(max-width:560px){.stops .fields,.stops>li{grid-template-columns:minmax(0,1fr)}}
+/* planned briefings */
+.stack>.choice{margin-top:16px}#next a{display:block;padding:10px 14px;border-radius:6px;background:var(--accent-wash);font-weight:600}
+.plan-row{padding:14px 0}.plan-row>*+*{margin-top:6px}.plan-row .brief{font-weight:700;color:var(--accent)}.plan-row .button{padding:6px 14px}.plan-row .row input{flex:1 1 12em;width:auto;margin:0}.state.ready{color:var(--vfr)}.home>.stack>*+*{margin-top:20px}

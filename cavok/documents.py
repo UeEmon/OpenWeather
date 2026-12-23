@@ -15,12 +15,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, detour, flight, mapsvg, point, providers, routes, script, video
+from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, video
 from .flight import RequestError
 from .taf import JST
 
 KEEP = int(os.environ.get('CAVOK_KEEP', '30'))
 QUEUE_MAX = 3
+FRESH_SECONDS = 120  # nothing older than this goes into a new document when the provider can be reached
 DOCUMENT_ID = re.compile(r'^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$')
 FILE_NAME = re.compile(r'^[A-Za-z0-9-]+\.png$')
 STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'analysing': '図と電文を解析',
@@ -72,11 +73,24 @@ def read_json(path):
         return None
 
 
+class Busy(RequestError):
+    """The queue is full; the same request can work a little later."""
+
+
+class Jobs(queue.Queue):
+    """Documents go before videos: a briefing has a time to keep."""
+
+    def _get(self):
+        job = next((j for j in self.queue if j[0] == 'document'), self.queue[0])
+        self.queue.remove(job)
+        return job
+
+
 class Documents:
     def __init__(self, root, store, library):
         self.root, self.store, self.library = Path(root), store, library
         self.root.mkdir(parents=True, exist_ok=True)
-        self.jobs, self.lock = queue.Queue(maxsize=QUEUE_MAX), threading.Lock()
+        self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
             if item['step'] not in ('done', 'failed'):
                 self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
@@ -117,15 +131,17 @@ class Documents:
         try:
             self.jobs.put_nowait(job)
         except queue.Full:
-            raise RequestError('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
+            raise Busy('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
 
-    def submit(self, body):
+    def submit(self, body, owner=None, plan=None):
+        """plan: the id of the planned flight this document is made for."""
         body = dict(body) if isinstance(body, dict) else body
         ai = choose(body.pop('ai', None) if isinstance(body, dict) else None, ('writer', 'checker'))
         req = flight.validate(body)
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
-        status = self.status(did, id=did, step='queued', created_at=now_jst(), request=req, ai=ai)
+        status = self.status(did, id=did, step='queued', created_at=now_jst(), request=req, ai=ai,
+                             **({} if owner is None else {'owner': owner}), **({'plan': plan} if plan else {}))
         try:
             self.enqueue(('document', did, None))
         except RequestError:
@@ -154,8 +170,11 @@ class Documents:
         shutil.rmtree(self.root / did)
 
     def build(self, did):
-        folder, status = self.root / did, self.status(did)
+        folder, status, began = self.root / did, self.status(did), time.time()
         self.status(did, step='collecting')
+        collector.freshen(self.store, FRESH_SECONDS)
+        charts.forget(FRESH_SECONDS)
+        notams = self.store.read('notam')
         bundle = flight.gather(self.store.read, status['request'])
         routes.refresh(self.root.parent / 'airways')
         for ending, words, way in flight.ways(status['request']):
@@ -170,7 +189,15 @@ class Documents:
         bundle['attention'], bundle['facts'] = point.points(bundle, read, found), bundle['facts'] + read
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle))
         mapsvg.to_png(svg, folder / 'route.png')
-        self.status(did, step='grounding', progress=None)
+
+        def keep(passages, result, checks, notices):
+            write_json(folder / 'document.json', {
+                **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
+                'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
+                'notam_at': notams and notams['fetched_at'], 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
+
+        keep([], None, [], [])  # everything but the explanations can be briefed from now on
+        self.status(did, step='grounding', progress=None, early=True)
         self.library.climate([a['icao'] for a in bundle['airports'].values()])
         bundle['facts'] += analysis.climatology(self.library, bundle)
         passages = analysis.ground(self.library, bundle, found)
@@ -185,11 +212,8 @@ class Documents:
                 notices.append(f'AIによる解説を作れませんでした（{reason[:200]}）。収集したデータ、図、規則による注意点だけの資料です。')
         else:
             notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
-        write_json(folder / 'document.json', {
-            **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
-            'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
-            'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
-        self.status(did, step='done', finished_at=now_jst())
+        keep(passages, result, checks, notices)
+        self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began))
 
     def film(self, did, wanted):
         voice, length = wanted

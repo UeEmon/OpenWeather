@@ -60,6 +60,13 @@ def handler(app):
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
             if path == '/api/documents':
                 return self.json(200, {'documents': app.documents.list()})
+            if path == '/api/plans':
+                return self.json(200, {'plans': app.schedule.list()})
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/news', path)) and app.documents.folder(m[1]):
+                try:
+                    return self.json(200, app.schedule.news(m[1]))
+                except ValueError as exc:
+                    return self.json(400, {'error': str(exc)})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
                 found = app.documents.read(m[1])
                 return self.json(200, found) if found else self.missing()
@@ -89,6 +96,10 @@ def handler(app):
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body))
+                if path == '/api/plans':
+                    return self.json(201, app.schedule.add(body))
+                if m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path):
+                    return self.json(200, {'plan': app.schedule.act(m[1], m[2], body)})
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
