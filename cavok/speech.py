@@ -25,6 +25,8 @@ def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     for written, read in READINGS:
         text = text.replace(written, read)
+    text = re.sub(r'(?<![A-Za-z])(FL ?\d{2,3})/(?=(?:FL ?)?\d{2,3}(?!\d))', r'\1から', text)
+    text = re.sub(r'(?:フライトレベル ?)?(?<![A-Za-z])FL ?(?=\d)', 'フライトレベル', text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
