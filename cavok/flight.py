@@ -9,8 +9,8 @@ import datetime as dt
 import logging
 import re
 
-from . import geo, taf, upper
-from .collector import STATIONS
+from . import geo, places, taf, upper
+from .places import PLACES
 from .taf import JST
 
 MAX_WAYPOINTS = 20
@@ -20,6 +20,7 @@ SAMPLES = 9
 # JMA's domestic SIGWX elements chart (FBJP112) marks 12 and 17 kt/1,000 ft. ICAO gives no number for vertical shear aloft.
 SHEAR_MODERATE, SHEAR_STRONG = 12, 17
 ICING_MIN_C, ICING_MAX_C, ICING_RH = -20, 0, 80  # the humidity limit is CAVOK's own guide for "likely in cloud"
+AIRCRAFT = {'airplane': '飛行機', 'helicopter': 'ヘリコプター'}
 ROLES = {'departure': '出発', 'arrival': '到着', 'alternate': '代替'}
 HAZARDS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '雷電', 'TSGR': 'ひょうを伴う雷電', 'VA': '火山灰', 'TC': '熱帯低気圧',
            'MTW': '山岳波', 'DS': '砂じん嵐', 'SS': '砂嵐', 'RDOACT': '放射性物質'}
@@ -44,18 +45,36 @@ def parse_time(key, value):
 def validate(data):
     if not isinstance(data, dict):
         raise RequestError('飛行計画の形式が不正です。')
-    unknown = set(data) - {'departure', 'arrival', 'alternate', 'waypoints', 'etd', 'eta', 'altitude_ft', 'detail'}
+    unknown = set(data) - {'departure', 'arrival', 'alternate', 'waypoints', 'etd', 'eta', 'altitude_ft', 'detail', 'aircraft'}
     if unknown:
         raise RequestError('不明な項目: ' + ', '.join(sorted(unknown)))
-    req = {}
+    aircraft = data.get('aircraft') or 'airplane'
+    if aircraft not in AIRCRAFT:
+        raise RequestError('機体の種類が不正です。')
+    req = {'aircraft': aircraft, 'names': {}, 'sites': {}}
     for role, name in ROLES.items():
-        code = str(data.get(role) or '').strip().upper()
-        if not code and role == 'alternate':
+        value = data.get(role)
+        if not value and role == 'alternate':
             continue
-        if code not in STATIONS:
-            raise RequestError(f'{name}空港は、対象の{len(STATIONS)}空港からICAOコード4文字で指定してください。')
+        if isinstance(value, dict):
+            if aircraft != 'helicopter':
+                raise RequestError('場外の地点は、ヘリコプターのときだけ指定できます。')
+            code = places.SITES[role]
+            try:
+                req['sites'][code] = places.site(value)
+            except ValueError as exc:
+                raise RequestError(f'{name}地: {exc}') from None
+            req['names'][role] = req['sites'][code]['name']
+        else:
+            code = str(value or '').strip().upper()
+            if code not in PLACES:
+                raise RequestError(f'{name}地を、一覧から選んでください。')
+            if PLACES[code]['kind'] in places.HELIPORTS and aircraft != 'helicopter':
+                raise RequestError(f"{PLACES[code]['name']}は、ヘリコプターのときだけ選べます。")
+            req['names'][role] = PLACES[code]['name']
         req[role] = code
-    if req['departure'] == req['arrival'] and not data.get('waypoints'):
+    where = [place_of(req, role) for role in ('departure', 'arrival')]
+    if geo.distance_km(*((p['lat'], p['lon']) for p in where)) < 0.5 and not data.get('waypoints'):
         raise RequestError('出発地と到着地が同じときは、経由地点を入れてください。')
     times = {k: parse_time(n, data.get(k)) for k, n in (('etd', '出発予定'), ('eta', '到着予定'))}
     if not dt.timedelta(0) < times['eta'] - times['etd'] <= dt.timedelta(hours=18):
@@ -80,6 +99,10 @@ def validate(data):
         req['waypoints'].append({'lat': lat, 'lon': lon, 'name': str(p.get('name') or f'WP{i}')[:20]})
     req['detail'] = bool(data.get('detail'))
     return req
+
+
+def place_of(req, role):
+    return req.get('sites', {}).get(req[role]) or PLACES[req[role]]
 
 
 def epoch(iso):
@@ -188,9 +211,8 @@ def add(points, level, place, title, detail, refs, rule):
     points.append({'level': level, 'place': place, 'title': title, 'detail': detail, 'refs': refs, 'rule': rule})
 
 
-def airport_points(points, role, code, judged):
-    place, name = f'{ROLES[role]} {code}', STATIONS[code]
-    refs = [f'taf:{code}', judged['id']]
+def airport_points(points, place, name, judged):
+    refs = [f"taf:{judged['station']}", judged['id']]
     if not judged['available']:
         return add(points, 'unknown', place, f'{name}の予報を判定できていません', judged['note'], refs, 'データなし')
     now, overall = judged['worst_at_time'], judged['worst_overall']
@@ -214,23 +236,29 @@ def airport_points(points, role, code, judged):
         add(points, 'unknown', place, f'{name}のTAFに読み取れない部分', limit, refs, 'データなし')
 
 
-def attention(facts, req):
+def metar_points(points, place, name, metar):
+    if not metar['available']:
+        return add(points, 'unknown', place, f'{name}の実況がありません', metar['note'], [metar['id']], 'データなし')
+    if metar['decoded'].get('fltCat') in ('IFR', 'LIFR'):
+        add(points, 'caution', place, f"{name}は現在{metar['decoded']['fltCat']}", metar['raw'], [metar['id']], '実況。区分は米国FAAの表示区分')
+    if re.search(r'\bWS (R\d|ALL RWY)', metar['raw']):
+        add(points, 'warning', place, f'{name}で低層ウインドシアーの報告', metar['raw'], [metar['id']], 'METARのWS')
+
+
+def attention(facts, req, airports):
     """Attention points, most serious first. Rules only; no judgement on whether to fly."""
     by_id, points, altitude = {f['id']: f for f in facts}, [], req.get('altitude_ft')
-    for role in ROLES:
-        if role not in req:
-            continue
-        code = req[role]
-        airport_points(points, role, code, by_id[f'judge:{role}'])
-        metar = by_id[f'metar:{code}']
-        place = f'{ROLES[role]} {code}'
-        if not metar['available']:
-            add(points, 'unknown', place, f'{STATIONS[code]}の実況がありません', metar['note'], [metar['id']], 'データなし')
-        else:
-            if metar['decoded'].get('fltCat') in ('IFR', 'LIFR'):
-                add(points, 'caution', place, f"{STATIONS[code]}は現在{metar['decoded']['fltCat']}", metar['raw'], [metar['id']], '実況。区分は米国FAAの表示区分')
-            if re.search(r'\bWS (R\d|ALL RWY)', metar['raw']):
-                add(points, 'warning', place, f'{STATIONS[code]}で低層ウインドシアーの報告', metar['raw'], [metar['id']], 'METARのWS')
+    for role, airport in airports.items():
+        place, name, near = ROLES[role] + (f" {airport['icao']}" if places.is_icao(airport['icao']) else ''), airport['name'], airport['near']
+        airport_points(points, place, name, by_id[f'judge:{role}'])
+        metar_points(points, place, name, by_id[f"metar:{airport['icao']}"])
+        # The nearest reports stand in for a place that has none, but only as a hint: another place, another terrain.
+        hints = []
+        if 'taf' in near:
+            airport_points(hints, place, f"参考の{near['taf']['name']}（約{near['taf']['km']}km）", by_id[f'judge:{role}-near'])
+        if 'metar' in near:
+            metar_points(hints, place, f"参考の{near['metar']['name']}（約{near['metar']['km']}km）", by_id[f"metar:{near['metar']['icao']}"])
+        points += [{**p, 'level': 'caution' if p['level'] == 'warning' else p['level']} for p in hints]
     for f in facts:
         if f['type'] == 'SIGMET' and f['available'] and f.get('raw'):
             name = HAZARDS.get(f['hazard'], f['hazard'] or '悪天')
@@ -268,12 +296,12 @@ def gather(read, req, get_upper=None):
     for role in ROLES:
         if role not in req:
             continue
-        code = req[role]
-        found = [i for i in (((metar or {}).get('latest') or {}).get(code), ((forecast or {}).get('forecasts') or {}).get(code))
-                 if i and isinstance(i.get('lat'), (int, float)) and isinstance(i.get('lon'), (int, float))]
-        if not found:
-            raise RequestError(f'{STATIONS[code]}（{code}）の実況も予報も収集できていないため、資料を作れません。')
-        airports[role] = {'icao': code, 'name': STATIONS[code], 'lat': found[0]['lat'], 'lon': found[0]['lon']}
+        code, place = req[role], place_of(req, role)
+        near = {}
+        for kind, held in (('metar', (metar or {}).get('latest') or {}), ('taf', (forecast or {}).get('forecasts') or {})):
+            if code not in held and (found := places.nearest(place['lat'], place['lon'], held)):
+                near[kind] = {'icao': found[0], 'name': PLACES[found[0]]['name'], 'km': found[1]}
+        airports[role] = {'icao': code, 'name': place['name'], 'kind': place.get('kind', 'site'), 'lat': place['lat'], 'lon': place['lon'], 'near': near}
     ends = [(airports[r]['lat'], airports[r]['lon']) for r in ('departure', 'arrival')]
     corners = [ends[0], *((w['lat'], w['lon']) for w in req['waypoints']), ends[1]]
     route, etd, eta, altitude = geo.densify(corners), epoch(req['etd']), epoch(req['eta']), req.get('altitude_ft')
@@ -281,7 +309,11 @@ def gather(read, req, get_upper=None):
     for role in airports:
         code = req[role]
         when = req['etd' if role == 'departure' else 'eta']  # the alternate is judged at the ETA; its own time is unknown
-        new = [metar_fact(code, metar), *taf_facts(role, code, when, forecast)]
+        new, near = [metar_fact(code, metar), *taf_facts(role, code, when, forecast)], airports[role]['near']
+        if 'metar' in near:
+            new.append(metar_fact(near['metar']['icao'], metar))
+        if 'taf' in near:
+            new += taf_facts(f'{role}-near', near['taf']['icao'], when, forecast)
         facts += [f for f in new if f['id'] not in {g['id'] for g in facts}]
     facts += sigmet_facts(sigmet, route, etd, eta, altitude)
     facts += report_facts(reports, route, altitude)
@@ -289,4 +321,4 @@ def gather(read, req, get_upper=None):
     facts += [{'id': key, 'type': label, 'available': False, 'raw': None, 'note': note} for key, (label, note) in NOT_CONNECTED.items()]
     return {'request': req, 'airports': airports, 'corners': [list(p) for p in corners], 'route': [[round(v, 4) for v in p] for p in route],
             'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM), 'facts': facts,
-            'attention': attention(facts, req), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}
+            'attention': attention(facts, req, airports), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}

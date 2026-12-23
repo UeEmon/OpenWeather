@@ -1,9 +1,10 @@
 :root{--ink:#12262f;--soft:#4c626d;--line:#d3dde2;--wash:#f1f5f7;--paper:#fff;--accent:#0b5f73;--accent-wash:#e3f0f3;
  --warning:#a8201a;--warning-wash:#fdecea;--caution:#7a4b00;--caution-wash:#fdf1da;--unknown:#4c626d;--unknown-wash:#e9eef1;
- --vfr:#1b7a43;--mvfr:#1f5fbf;--ifr:#b3261e;--lifr:#8e2a8b;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+ --vfr:#1b7a43;--mvfr:#1f5fbf;--ifr:#b3261e;--lifr:#8e2a8b;--sans:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP","Yu Gothic",Meiryo,"IPAexGothic","IPAGothic",sans-serif;
+ --mono:Menlo,Consolas,"SFMono-Regular","DejaVu Sans Mono","Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic",Meiryo,"IPAGothic",monospace}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:64px}
-body{margin:0;color:var(--ink);background:var(--wash);font:16px/1.75 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+body{margin:0;color:var(--ink);background:var(--wash);font:16px/1.75 var(--sans)}
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0;padding:0}
 h1,h2,h3{line-height:1.4;text-wrap:balance}
 h2{font-size:1.3rem}h3{font-size:1.05rem}
@@ -102,10 +103,13 @@ dialog .bar .button{background:none;color:#fff;border-color:#6d8591}
 dialog .view{overflow:auto;height:calc(100dvh - 64px);background:#fff;-webkit-overflow-scrolling:touch}dialog .view img{width:100%;height:100%;object-fit:contain}dialog .view.large img{width:auto;height:auto;max-width:none;min-width:200vw}
 dialog .steps{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--ink)}dialog .steps .button{background:none;color:#fff;border-color:#6d8591}
 dialog:has(.steps:not([hidden])) .view{height:calc(100dvh - 124px - env(safe-area-inset-bottom))}
+/* landing site off an aerodrome */
+.site{grid-column:1/-1;padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.site .found button{display:block;width:100%;min-height:44px;padding:8px 12px;margin-top:6px;text-align:left;border:1px solid var(--line);border-radius:6px;background:var(--paper);cursor:pointer}
+.choice{display:flex;gap:8px;border:0;margin:0;padding:0}.choice legend{font-size:.88rem;font-weight:600;padding:0;margin-bottom:4px}.choice label{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:1px solid #9fb2bc;border-radius:6px;background:var(--paper);cursor:pointer}.choice label:has(:checked){border-color:var(--accent);background:var(--accent-wash);color:var(--accent)}
 /* chart collection */
 .find{max-width:32rem}.sheet>.charts>.chart h3{margin-bottom:8px}.chart select{margin:0 0 8px}.chart .none{display:grid;place-items:center;height:232px;padding:16px;border:1px dashed var(--line);border-radius:4px;color:var(--soft);font-size:.9rem;text-align:center}.chart figcaption{margin-top:8px}
 table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.82rem;color:var(--soft)}
-@media(min-width:700px){.fields{grid-template-columns:repeat(3,minmax(0,1fr))}.charts{grid-template-columns:1fr 1fr}.sheet{padding:26px 28px}.now{gap:14px}}
+@media(min-width:700px){.charts{grid-template-columns:1fr 1fr}.sheet{padding:26px 28px}.now{gap:14px}}
 @media(min-width:1040px){.home{grid-template-columns:3fr 2fr;align-items:start}.plan{grid-template-columns:minmax(0,1fr) 390px}.open-ask,.close-ask{display:none!important}.ask{position:sticky;top:72px;height:calc(100vh - 92px)}main{padding-bottom:40px}}
 @media(max-width:560px){.now{grid-template-columns:minmax(0,1fr);gap:4px}.now>div{display:grid;grid-template-columns:8.5em 1fr;gap:2px 8px;align-items:center}.changes li{grid-template-columns:minmax(0,1fr);gap:0}.changes br{display:none}.changes b+*{margin-top:2px}}
 @media(max-width:1039px){.ask{display:none}.ask.open{display:flex;position:fixed;inset:0;z-index:10;border:0;border-radius:0;height:100dvh;padding-bottom:env(safe-area-inset-bottom)}}

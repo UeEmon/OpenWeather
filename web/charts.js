@@ -103,8 +103,8 @@ document.addEventListener('visibilitychange', () => {
   api('atlas').then(data => { show(data); scrollTo(0, place); }, () => {});
 });
 
-Promise.all([api('atlas'), api('stations')]).then(([data, stations]) => {
-  airport.replaceChildren(...Object.entries(stations).map(([code, name]) => el('option', {value: code}, `${name}（${code}）`)));
+Promise.all([api('atlas'), api('stations')]).then(([data, {places: stations}]) => {
+  airport.replaceChildren(...Object.entries(stations).filter(([, p]) => p.jma.includes('comment') || p.jma.includes('table')).map(([code, {name}]) => el('option', {value: code}, `${name}（${code}）`)));
   show(data);
   const kept = remember('chart-airport');
   airport.value = stations[kept] ? kept : 'RJTT';

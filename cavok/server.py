@@ -11,9 +11,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, providers
-from .collector import STATIONS
+from . import documents, forecaster, places, providers
 from .library import LIMIT
+from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 16384
@@ -30,7 +30,13 @@ def handler(app):
             if path == '/health':
                 return self.json(200, {'status': 'alive'})
             if path == '/api/stations':
-                return self.json(200, STATIONS)
+                return self.json(200, {'kinds': KINDS, 'places': {c: {k: p[k] for k in ('name', 'kind', 'jma')} for c, p in PLACES.items()}})
+            if path == '/api/place':
+                words = (query.get('q') or [''])[0].strip()[:100]
+                try:
+                    return self.json(200, {'places': places.search(words) if words else []})
+                except (OSError, ValueError):
+                    return self.json(502, {'error': '住所の検索につながりません。緯度と経度を入れてください。'})
             if path == '/api/sources':
                 return self.json(200, app.store.status())
             if path == '/api/options':

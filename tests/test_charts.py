@@ -28,6 +28,16 @@ class Charts(unittest.TestCase):
         self.assertTrue({'section', 'low-fbtk'} <= set(both))
         self.assertTrue({'surface-now', 'discussion', 'satellite', 'radar', 'sigwx', 'aerodrome-RJTT', 'aerodrome-RJSK'} <= set(high) & set(low))
 
+    def test_helicopter_without_an_altitude_gets_the_low_level_charts(self):
+        ids = self.ids(altitude_ft=None, aircraft='helicopter')
+        self.assertTrue({'low-fbtk', 'low-fbsn'} <= set(ids))
+        self.assertNotIn('section', ids)
+
+    def test_place_without_a_chart_uses_the_nearest_airport(self):
+        planned = {c['id']: c for c in charts.plan(bundle(departure='RJTJ', arrival='RJKB'), at(22, 4), offline)}
+        self.assertIn('最寄り', planned['chart:aerodrome-RJTT']['why'])  # Iruma has none
+        self.assertIn('時系列予報', planned['chart:aerodrome-RJKB']['name'])  # Okinoerabu has the table but no commentary
+
     def test_detail_charts_need_a_reason(self):
         quiet = {**bundle(), 'attention': []}
         ids = lambda b: {c['id'] for c in charts.plan(b, at(22, 4), offline) if c['level'] == 'detail'}

@@ -11,10 +11,10 @@ import threading
 import time
 
 from . import analysis, charts, flight, providers
-from .collector import STATIONS
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .library import tokens
+from .places import STATIONS
 
 MAX_QUESTION, MAX_ROUNDS, MAX_CHARTS, MAX_AIRPORTS = 500, 40, 5, 3
 busy = threading.BoundedSemaphore(2)
@@ -32,7 +32,8 @@ ANSWER_TASK = """あなたは、このブリーフィング画面のAI予報士�
 - factsは質問を受けた今の最新のデータで、資料を作ったときより新しいことがある。changesに変化があり、答えに関わるときは、そのことを先に言う。
 - 図とデータから答えられないときは、答えられないと言い、何を見れば分かるかを示す。
 - 出発・到着・運航の可否を聞かれても判断しない。判断に使える注意点と、確かめる正式な情報を示す。
-- 見出し・表・太字などの記号は使わない。段落を空行で分ける。"""
+- 見出し・表・太字などの記号は使わない。段落を空行で分ける。
+- 日本語の漢字は、日本の字体だけを使う。中国の簡体字や繁体字は使わない。"""
 
 
 def picture_catalogue(bundle, now, extra=(), get=charts.http_get):
@@ -120,8 +121,9 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
             data = {k: documents.store.read(k) for k in ('metar', 'taf')}
             for code in extra:
                 bundle['facts'] += [flight.metar_fact(code, data['metar']), *flight.taf_facts(code, code, bundle['request']['eta'], data['taf'])]
+            held = {c['id'] for c in catalogue}
             catalogue = picture_catalogue(bundle, now, extra, get)
-            wanted = [*wanted, *(f'chart:aerodrome-{c}' for c in extra)]
+            wanted = [*wanted, *(c['id'] for c in catalogue if c['id'].startswith('chart:aerodrome-') and c['id'] not in held)]
         chosen = sorted((c for c in catalogue if c['id'] in wanted), key=lambda c: wanted.index(c['id']))
         if chosen:
             yield {'type': 'step', 'text': f'気象図を{len(chosen)}枚取得しています'}

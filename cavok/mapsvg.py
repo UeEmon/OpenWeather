@@ -4,8 +4,10 @@ import math
 import subprocess
 from xml.sax.saxutils import escape
 
+from . import places
+
 GSI = 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
-FONT = "'Noto Sans CJK JP','Noto Sans JP','IPAexGothic','WenQuanYi Zen Hei',sans-serif"
+FONT = "'Noto Sans CJK JP','Noto Sans JP','IPAexGothic','IPAGothic','Hiragino Sans'"  # Japanese glyphs only: no generic fallback, which may be a Chinese font
 JAPAN = (20.0, 122.0, 46.0, 154.0)  # where the tiles exist (south, west, north, east)
 
 
@@ -102,7 +104,7 @@ def overlay(view, bundle, focus=None, size=17):
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#ffb000" stroke="#0d2233" stroke-width="2"/>' + tag(x, y - 13, w['name'], size - 4))
     for role, a in bundle['airports'].items():
         x, y = view.xy(a['lat'], a['lon'])
-        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{"#ccd6dd" if role == "alternate" else "#fff"}" stroke="#0d2233" stroke-width="3"/>' + tag(x, y - 16, f"{a['name']} {a['icao']}", size))
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{"#ccd6dd" if role == "alternate" else "#fff"}" stroke="#0d2233" stroke-width="3"/>' + tag(x, y - 16, places.label(a['icao'], a['name']), size))
     return ''.join(out)
 
 
@@ -116,7 +118,7 @@ def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, f
         if part:
             used.append(template)
             drawn.append(part)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="{FONT}">'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="{FONT}" xml:lang="ja">'
             f'<rect width="{width}" height="{height}" fill="{"#17252e" if dark else "#d6e4ea"}"/>' + ''.join(drawn) + graticule(view, dark)
             + overlay(view, bundle, focus) + '</svg>'), used
 
