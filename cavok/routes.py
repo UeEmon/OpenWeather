@@ -1,14 +1,16 @@
 """Route candidates along the airways, compared by distance, forecast wind and known hazards.
 
-airways.json is not the current AIP: it carries its data cycle, and every answer
-says so. It has no one-way rules, SIDs, STARs or closures, so the legs between
-an aerodrome and the airway are plain straight lines. Nothing here clears a
-route; the candidates only save typing before the operator checks the AIP.
+airways.json comes from the AIP of one 28-day cycle; every answer says which one
+and whether it covers the flight. It has no SIDs, STARs or closures, so the legs
+between an aerodrome and the airway are plain straight lines. Nothing here clears
+a route; the candidates only save typing before the operator checks the AIP.
 """
+import datetime
 import heapq
 import json
 import logging
 import math
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -22,19 +24,27 @@ JOIN_COST, LEAVE_COST, CHANGE_NM, REUSE = 1.15, 1.4, 4, 1.25  # prefer airways t
 CANDIDATES, TRIES, SHARED, LONGEST = 4, 16, 0.75, 1.4
 SAMPLES = 7
 DIRECT = 'DCT'
+JST = datetime.timezone(datetime.timedelta(hours=9))
 WIND_SECONDS = 8  # a person is waiting for the candidates
 
 
 def network():
     out = defaultdict(list)
-    for a, b, airway, base in AIRWAYS['segments']:
+    for a, b, airway, base, one_way in AIRWAYS['segments']:
         nm = geo.distance_km(POINTS[a], POINTS[b]) / geo.KM_PER_NM
         out[a].append((b, airway, base, nm))
-        out[b].append((a, airway, base, nm))
+        if not one_way:
+            out[b].append((a, airway, base, nm))
     return out
 
 
 NETWORK = network()
+
+
+def current(etd, now=None):
+    """Whether the airway data is in force both today and on the day of the flight. A cycle changes at midnight in Japan."""
+    days = [datetime.datetime.fromtimestamp(t, JST).date().isoformat() for t in (now or time.time(), etd)]
+    return max(days) < AIRWAYS['until']
 
 
 def at(point):
@@ -97,8 +107,8 @@ def search(start, end, altitude):
         line = [at(start), *(POINTS[n] for n in names), at(end)]
         sizes = dict(zip(legs, (length(pair) for pair in zip(line, line[1:]))))
         total = sum(sizes.values())
-        if found and total > found[0][1] * LONGEST:
-            continue
+        if all(via == DIRECT for _, via in path) or found and total > found[0][1] * LONGEST:
+            continue  # only a point next to the straight line, or a long way round
         if all(sum(nm for leg, nm in sizes.items() if leg in other) <= SHARED * total for _, _, other in found):
             found.append((path, total, sizes))
         if len(found) == CANDIDATES:
@@ -225,4 +235,4 @@ def answer(body, read, get=None):
     listed.sort(key=lambda item: item['direct'])
     if listed and listed[0]['minutes'] is None:
         notes.append('巡航高度を入れると、上空の風で所要時間を比べます。' if altitude is None else '上空の風の予報を使えないため、距離だけで比べています。')
-    return {'routes': listed, 'tas_kt': tas, 'areas': areas, 'notes': notes, 'cycle': AIRWAYS['cycle'], 'current': AIRWAYS['current']}
+    return {'routes': listed, 'tas_kt': tas, 'areas': areas, 'notes': notes, 'data': {'from': AIRWAYS['from'], 'until': AIRWAYS['until'], 'current': current(epoch(req['etd']))}}

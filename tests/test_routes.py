@@ -1,10 +1,12 @@
+import datetime
 import json
 import re
 import unittest
 import urllib.parse
 
-from cavok import flight, geo, mapsvg, routes, upper
+from cavok import flight, mapsvg, routes, upper
 from tests.samples import PLAN, at, iso
+from tools import build_airways
 
 WEST = {**PLAN, 'arrival': 'RJFF', 'eta': iso(22, 7), 'altitude_ft': 28000}
 
@@ -32,10 +34,29 @@ class Routes(unittest.TestCase):
         upper._cache.clear()
         return routes.answer({**WEST, **change}, {'sigmet': {'sigmets': list(sigmets)}}.get, get)
 
-    def test_data_is_whole_and_says_its_age(self):
-        self.assertFalse(routes.AIRWAYS['current'])
-        self.assertIn('General Public License', routes.AIRWAYS['licence'])
-        for a, b, airway, base in routes.AIRWAYS['segments']:
+    def follows(self, route):
+        """Every leg between two points of the route is an airway that is open in that direction at the altitude."""
+        for a, b in zip(route['waypoints'], route['waypoints'][1:]):
+            self.assertTrue(any(name == b['via'] and base <= 28000 and ((p, q) == (a['name'], b['name']) or not one_way and (q, p) == (a['name'], b['name']))
+                                for p, q, name, base, one_way in routes.AIRWAYS['segments']), (a['name'], b['name'], b['via']))
+
+    def test_one_way_airways_are_not_flown_backwards(self):
+        for departure, arrival in (('RJTT', 'RJFF'), ('RJFF', 'RJTT'), ('RJTT', 'RJCC'), ('RJCC', 'RJTT'), ('RJTT', 'ROAH'), ('ROAH', 'RJTT')):
+            found = [r for r in self.ask(departure=departure, arrival=arrival)['routes'] if not r['direct']]
+            self.assertGreaterEqual(len(found), 2, (departure, arrival))
+            for r in found:
+                self.follows(r)
+
+    def test_data_says_whether_it_covers_the_flight(self):
+        until = datetime.datetime.fromisoformat(routes.AIRWAYS['until']).replace(tzinfo=routes.JST).timestamp()
+        self.assertTrue(routes.current(until - 1, until - 9999))
+        self.assertFalse(routes.current(until, until - 9999))  # the flight is in the next cycle
+        self.assertFalse(routes.current(until - 1, until))  # the data is old, whatever the plan says
+        self.assertEqual(self.ask()['data'], {'from': routes.AIRWAYS['from'], 'until': routes.AIRWAYS['until'], 'current': routes.current(flight.epoch(WEST['etd']))})
+
+    def test_data_is_whole(self):
+        for a, b, airway, base, one_way in routes.AIRWAYS['segments']:
+            self.assertIs(type(one_way), bool)
             self.assertRegex(airway, r'^[A-Z]\d{1,3}$')
             self.assertTrue(a in routes.POINTS and b in routes.POINTS and 0 <= base < 60000)
 
@@ -45,10 +66,8 @@ class Routes(unittest.TestCase):
         self.assertGreaterEqual(len(found), 3)
         self.assertEqual([r['direct'] for r in found], [False] * (len(found) - 1) + [True])
         self.assertEqual(len({r['text'] for r in found}), len(found))
-        joined = {(frozenset((a, b)), airway): base for a, b, airway, base in routes.AIRWAYS['segments']}
         for r in found:
-            for a, b in zip(r['waypoints'], r['waypoints'][1:]):
-                self.assertLessEqual(joined[frozenset((a['name'], b['name'])), b['via']], 28000)
+            self.follows(r)
             self.assertLess(r['distance_nm'], found[-1]['distance_nm'] * 1.5)
             flight.validate({**WEST, 'waypoints': r['waypoints']})  # a candidate is always a plan that can be sent
         self.assertEqual([r['distance_nm'] for r in found[:-1]], sorted(r['distance_nm'] for r in found[:-1]))
@@ -110,11 +129,15 @@ class Routes(unittest.TestCase):
         self.assertEqual([r['direct'] for r in answer['routes']], [True])
         self.assertIn('高度を上げると', answer['notes'][0])
 
+    def test_a_point_without_an_airway_is_not_a_candidate(self):
+        for r in self.ask(departure='RJFO', arrival='RJOA', altitude_ft=7000)['routes']:
+            self.assertTrue(r['direct'] or any(p['via'] for p in r['waypoints']), r['text'])
+
     def test_flight_back_to_the_same_place_starts_empty(self):
         answer = self.ask(arrival='RJTT')
         self.assertEqual([r['waypoints'] for r in answer['routes']], [[]])
         self.assertIn('経由地点を加えて', answer['notes'][0])
-        point = {'lat': 35, 'lon': 139, 'name': 'A'}
+        point = {'lat': 35, 'lon': 136, 'name': 'A'}
         self.assertGreater(self.ask(arrival='RJTT', waypoints=[point], evaluate=True)['routes'][0]['distance_nm'], 50)
         self.assertGreater(len(self.ask(wind(20, 270), arrival='RJTT', waypoints=[point], section=[0, 1])['routes']), 1)
 
@@ -137,7 +160,27 @@ class Text(unittest.TestCase):
         self.assertIn('>CC<', svg)
 
 
+class Build(unittest.TestCase):
+    FIXES = [('AAA', (35.0, 139.0)), ('BBB', (35.0, 138.0)), ('CCC', (34.0, 138.0))]
+
+    def line(self, there='', back='', **change):
+        return {'DESIGNATOR': 'Y1', 'MEA': 'FL150', 'TRUE_TR': there, 'MAG_TR': there, 'R_TRUE_TR': back, 'R_MAG_TR': back, **change}, (35.0, 139.0), (35.0, 138.0)
+
+    def segments(self, *lines):
+        return build_airways.build(self.FIXES, lines)[1]
+
+    def test_direction_comes_from_the_published_track(self):
+        self.assertEqual(self.segments(self.line('270.3', '89.7')), [('BBB', 'AAA', 'Y1', 15000, False)])
+        self.assertEqual(self.segments(self.line('270.3')), [('AAA', 'BBB', 'Y1', 15000, True)])
+        self.assertEqual(self.segments(self.line('', '270.3')), [('AAA', 'BBB', 'Y1', 15000, True)])
+        self.assertEqual(self.segments(self.line('89.7', MEA='7000FT')), [('BBB', 'AAA', 'Y1', 7000, True)])
+
+    def test_what_does_not_fit_stops_the_build(self):
+        for bad in (self.line(), self.line('180'), self.line('270', MEA='?'), self.line('270', DESIGNATOR='<b>'), (self.line('270')[0], (35.0, 139.0), (35.0, 138.1))):
+            with self.assertRaises(ValueError):
+                self.segments(bad)
+
+
 class Outline(unittest.TestCase):
-    def test_only_points_near_japan(self):
-        self.assertTrue(all(21 <= lat <= 46 and 122 <= lon <= 150 for lat, lon in routes.POINTS.values()))
-        self.assertFalse([n for n, p in routes.POINTS.items() if geo.distance_km(p, (37.5, 127)) < 200])  # around Seoul
+    def test_points_are_in_and_around_the_fukuoka_fir(self):
+        self.assertTrue(all(20 <= lat <= 50 and 122 <= lon <= 165 for lat, lon in routes.POINTS.values()))

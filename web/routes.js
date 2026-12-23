@@ -49,8 +49,8 @@ export function routePlanner(root, position, plan, place) {
 
   const ends = () => [place('departure'), place('arrival')];
   const whole = points => { const [a, b] = ends(); return [a, ...points, b]; };
-  const airway = (a, b, wish) => {  // the airway that joins two neighbouring points, the wished one first
-    const all = network.segments.filter(([p, q]) => p === a.name && q === b.name || p === b.name && q === a.name).map(s => s[2]);
+  const airway = (a, b, wish) => {  // the airway open from a to the neighbouring b, the wished one first
+    const all = network.segments.filter(([p, q, , , oneWay]) => p === a.name && q === b.name || !oneWay && p === b.name && q === a.name).map(s => s[2]);
     return all.includes(wish) ? wish : all[0] || '';
   };
 
@@ -227,8 +227,10 @@ export function routePlanner(root, position, plan, place) {
       if (!names.children.length) names.append(...Object.keys(network.points).map(value => el('option', {value})));
       const answer = await api('routes', body);
       if (now !== turn) return;
-      source.hidden = answer.current;
-      source.textContent = `航空路のデータは${answer.cycle.split('.')[0]}年版で、今の航空路と違う部分があります。一方通行、SID・STAR、閉鎖は入っていません。飛行計画には、必ず最新のAIPとNOTAMを使ってください。`;
+      const {current, from: start, until} = answer.data, day = text => text.replace(/-0?/g, '/');
+      source.hidden = false;
+      source.className = current ? 'muted' : 'notice';
+      source.textContent = `${current ? `航空路は、${day(start)}から有効なAIPのデータです（次の版は${day(until)}から）。` : `航空路は、${day(until)}より前のAIPのデータです。この飛行の日には、変わっている可能性があります。`}SID・STAR、閉鎖、NOTAMによる変更は入っていません。飛行計画には、必ず最新のAIPとNOTAMを使ってください。`;
       const before = chosen?.waypoints;
       found = answer.routes;
       areas = answer.areas;
