@@ -9,6 +9,7 @@ import json
 import re
 
 from . import providers
+from .flight import ROLES
 
 SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象を解説する予報解説の補助者です。
 渡された収集データ（facts）、気象図（画像と、その対象時刻）、参考資料（library）だけを根拠に、日本語で解析し、解説します。
@@ -254,7 +255,7 @@ def without_ai(bundle, charts):
 
 def related(point, bundle, charts):
     """Charts worth opening for a point found by the rules."""
-    codes = [c for a in bundle['airports'].values() if a['icao'] in point['place'] or a['name'] in point['place'] for c in (a['icao'], *(n['icao'] for n in a.get('near', {}).values()))]
+    codes = [c for role, a in bundle['airports'].items() if point['place'].startswith(ROLES[role]) for c in (a['icao'], *(n['icao'] for n in a.get('near', {}).values()))]
     want = [f'chart:aerodrome-{c}' for c in codes] + (['chart:radar', 'chart:sigwx'] if '雷' in point['title'] or 'SIGMET' in point['title'] else [])
     if point['place'] == '経路':
         want += ['chart:sigwx', 'chart:section', 'chart:elements']

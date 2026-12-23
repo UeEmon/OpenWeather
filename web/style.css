@@ -120,6 +120,8 @@ dialog:has(.steps:not([hidden])) .view{height:calc(100dvh - 124px - env(safe-are
 label.route{position:relative;padding-left:44px}.route input{position:absolute;left:14px;top:14px;width:20px;height:20px;margin:0}.route:has(:checked){border-color:var(--accent);background:var(--accent-wash)}
 .span{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 10px}.span select{flex:1 1 7.5em;width:auto;margin:0}.editor .add{margin-top:8px}
 .legs li{display:grid;grid-template-columns:4em 1fr auto;gap:10px;align-items:center;border-bottom:1px solid var(--line);font-size:.92rem}.legs .via{color:var(--soft);font-family:var(--mono)}.legs .muted{display:block;padding:8px 0}.legs button{min-height:44px;padding:0 12px;border:0;background:none;color:var(--accent);font-weight:600;cursor:pointer}
+/* video chapters */
+.chapters{list-style:none;display:grid;gap:4px}.chapters button{display:flex;gap:12px;width:100%;min-height:44px;align-items:center;padding:6px 12px;text-align:left;border:1px solid var(--line);border-radius:6px;background:var(--paper);cursor:pointer}.chapters span{color:var(--accent);font-family:var(--mono);font-weight:600}
 /* chart collection */
 .find{max-width:32rem}.sheet>.charts>.chart h3{margin-bottom:8px}.chart select{margin:0 0 8px}.chart .none{display:grid;place-items:center;height:232px;padding:16px;border:1px dashed var(--line);border-radius:4px;color:var(--soft);font-size:.9rem;text-align:center}.chart figcaption{margin-top:8px}
 table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.82rem;color:var(--soft)}

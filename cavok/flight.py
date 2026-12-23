@@ -277,7 +277,8 @@ def attention(facts, req, airports):
             airport_points(hints, place, f"参考の{near['taf']['name']}（約{near['taf']['km']}km）", by_id[f'judge:{role}-near'])
         if 'metar' in near:
             metar_points(hints, place, f"参考の{near['metar']['name']}（約{near['metar']['km']}km）", by_id[f"metar:{near['metar']['icao']}"])
-        points += [{**p, 'level': 'caution' if p['level'] == 'warning' else p['level']} for p in hints]
+        told = {(p['refs'][0], p['detail']) for p in points}  # two places can share one nearest airport
+        points += [{**p, 'level': 'caution' if p['level'] == 'warning' else p['level']} for p in hints if (p['refs'][0], p['detail']) not in told]
     for f in facts:
         if f['type'] == 'SIGMET' and f['available'] and f.get('raw'):
             name = HAZARDS.get(f['hazard'], f['hazard'] or '悪天')
