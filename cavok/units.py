@@ -32,10 +32,10 @@ def in_knots(text):
     return text if changed == text else TWICE.sub(lambda m: m['kept'], changed)
 
 
-def all_in_knots(value):
-    """The same for every text inside lists and dictionaries."""
+def house_style(value):
+    """The words of an AI, in a text or inside lists and dictionaries: speeds in knots, and 最低 for the lowest condition, never 最悪."""
     if isinstance(value, str):
-        return in_knots(value)
+        return in_knots(value).replace('最悪', '最低')
     if isinstance(value, list):
-        return [all_in_knots(v) for v in value]
-    return {k: all_in_knots(v) for k, v in value.items()} if isinstance(value, dict) else value
+        return [house_style(v) for v in value]
+    return {k: house_style(v) for k, v in value.items()} if isinstance(value, dict) else value

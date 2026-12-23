@@ -270,7 +270,7 @@ def panel_lines(j):
     place = {'before': '直前', 'at_time': '予定時刻', 'after': '直後'}
     now = ' → '.join(f"{name(c['category'])} {c['text']}" for c in j['at_time'])
     lines = [('変化の途中: ' if len(j['at_time']) > 1 else '予定時刻: ') + now,
-             f"予定時刻の最悪: {bad(j['worst_at_time'])}", f"前後の変化を含む最悪: {bad(j['worst_overall'])}"]
+             f"予定時刻の最低: {bad(j['worst_at_time'])}", f"前後の変化を含む最低: {bad(j['worst_overall'])}"]
     phase = {'before': '変化済み', 'in_progress': '変化中', 'after': '今後'}
     lines += [f"{c['kind']} {c['period']}（{phase[c['phase']]}{'' if c['trend'] == '区分は同じ' else '・' + c['trend']}）{name(c['condition']['category'])} {c['text']}"
               for c in j['permanent_changes']]

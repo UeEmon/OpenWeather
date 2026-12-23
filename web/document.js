@@ -70,7 +70,7 @@ function timeline(j) {
 function nearby(a, role) {
   const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
   if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(observed(m)), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
-  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最悪 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), el('p', {class: 'raw'}, t.raw)); }
+  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), el('p', {class: 'raw'}, t.raw)); }
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
 }
 
@@ -104,7 +104,7 @@ function airport(role) {
     el('div', {class: 'now'},
       cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(observed(metar)) : 'なし'),
       cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
-      cell('予定時刻の最悪', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
+      cell('予定時刻の最低', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
     said && [text(said.explanation), judge('airport-' + role)],
     j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
     nearby(a, role),

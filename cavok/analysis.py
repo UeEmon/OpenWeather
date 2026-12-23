@@ -19,8 +19,8 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 参考資料は、現象の仕組みと図の読み方の説明に使う。参考資料の中の事例の数値を、今回の天気として書かない。
 - 図の対象時刻が飛行時刻と離れているときは、その差をふまえて書く。実況と予想を区別する。
 - 欠測・未取得・未接続（available=false）は、そのとおりに書く。「問題なし」と言い換えない。SIGMETが0件でも「発表がない」と断定しない。
-- 予定時刻のTAFは、type「TAF判定」の値を使う。TAFの原文から計算し直さない。at_timeは予定時刻、worst_at_timeは予定時刻にかかる一時的な変化も含む最悪、
-  worst_overallは対象の変化を全て含む最悪、temporary_changesは一時的な変化（TEMPO・PROB）、permanent_changesはBECMG・FM。TEMPO・PROBは「一時的に」と書く。
+- 予定時刻のTAFは、type「TAF判定」の値を使う。TAFの原文から計算し直さない。at_timeは予定時刻、worst_at_timeは予定時刻にかかる一時的な変化も含む最低、
+  worst_overallは対象の変化を全て含む最低、temporary_changesは一時的な変化（TEMPO・PROB）、permanent_changesはBECMG・FM。TEMPO・PROBは「一時的に」と書く。
 - VMC・IMCは気象状態の区分で、離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安である。気象状態をVFR・IFRと書かない（VFR・IFRは飛行方式の名前）。categoryの値をそのまま使い、空港ごとの最低気象条件を満たすという意味で使わない。severityはコードの並べ替え用なので、文章に書かない。
 - 上空の鉛直シアーの12・17kt/1,000ftは、乱気流の可能性の目安であり、ICAOの区分ではない。
 - 出発・到着・運航の可否を判断しない。注意点と、確かめる方法を示す。気象庁の発表と異なる独自の予報をしない。
@@ -28,6 +28,7 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 時刻は日本時間で書く。専門用語は、初めて出たときに短く説明する。短い文で書く。
 - 風向を数字で書くときは、必ず3桁と「°」で書く（10度は010°、90度は090°）。北の風は360°とし、0°や000°と書かない。風速0の000は「静穏」と書く。
 - 速度は、風速も、低気圧・前線・台風・雲域などの移動の速さも、全てノット（kt）だけで書く。図・本文・参考資料の値がm/s（メートル毎秒）なら1m/s=1.94kt、km/h（時速キロ）なら1km/h=0.54ktで換算し、整数にする。元の単位の値は書かない。
+- 視程やシーリングなどが最も低くなる状態は「最低」と書く。「最悪」という言葉は使わない。
 - 漢字は日本の字体だけを使う。中国の簡体字や繁体字は使わない。
 - flightのreturnは往復の復路で、return_の付く場所とidに-returnの付くfactは復路のもの。往路と復路は時刻が違うので、取り違えずに書き分ける。
 - stopの付く場所は経由地。kindがpointなら、fromからuntilまでその上空にとどまる地点で、その間の天気の変化も述べる。飛行場なら、着陸している時間である。
@@ -55,7 +56,7 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実�
 収集データ（facts）・気象図・参考資料（library）と、資料の文章（document）を照合し、次の問題だけを指摘してください。
 - データや図にない数値・現象・時刻・空港・予報を書いている。参考資料の事例を今回の天気として書いている
 - データや図と食い違う（単位・時刻・方角・実況と予想の取り違えを含む）
-- TAF判定の予定時刻・最悪の値・一時的な変化・BECMGによる変化を取り違えている
+- TAF判定の予定時刻・最低の値・一時的な変化・BECMGによる変化を取り違えている
 - 滞空地点（places）の風・降水・視程・雲が、切り抜き図の印の位置、滞空地点の解析、数値予報のどれとも合わない
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
 - 運航の可否を断定している、または気象庁の発表と異なる独自の予報をしている
@@ -204,7 +205,7 @@ def foreign_kanji(text):
 
 def verify(result, bundle, charts):
     """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty."""
-    result = units.all_in_knots(result)
+    result = units.house_style(result)
     known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
     raw = ' '.join(f.get('raw') or '' for f in bundle['facts'])
     for where, text in texts(result):

@@ -20,6 +20,9 @@ class Wind(unittest.TestCase):
         for text in ('視程2000m', '波の高さ4メートル', '高度300mで風速30kt', '1m/sは約1.94kt', '1時間に30mm/hの雨', '40km先', '1km/hは0.54kt', '30kt（最大45kt）', '積雪10m、視程800m'):
             self.assertEqual(units.in_knots(text), text)
 
+    def test_the_lowest_condition_is_never_called_the_worst(self):
+        self.assertEqual(units.house_style({'summary': ['予定時刻は最悪IMC'], 'facts': []}), {'summary': ['予定時刻は最低IMC'], 'facts': []})
+
     def test_the_text_for_the_ai_is_in_knots(self):
         chart = {'id': 'c', 'name': '短期予報解説資料', 'available': True, 'valid_jst': None, 'issued_jst': '1/1', 'gap_hours': None, 'what': '', 'how': '', 'text': '沿岸で20m/sの風', 'file': 'x'}
         self.assertIn('沿岸で39ktの風', analysis.chart_parts([chart], Path('.'))[0])
