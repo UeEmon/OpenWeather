@@ -226,6 +226,7 @@ NOTAMは1時間より前に保存した分と入れ替えます。NOTAMのAPIの
 | `CAVOK_WRITER`、`CAVOK_CHECKER`、`CAVOK_VOICE` | 既定のAI（`claude`・`openai`・`gemini`・`none`）。空なら、キーのあるものから選ぶ |
 | `CAVOK_SMTP_URL` | 確認メールの送信。`smtp://ユーザー名:パスワード@ホスト:587`（STARTTLS）か `smtps://…:465`。ユーザー名とパスワードはURLエンコードする。空なら、登録と決め直しを受け付けない |
 | `CAVOK_MAIL_FROM`、`CAVOK_URL` | 差出人（`CAVOK <noreply@example.com>`）と、メールのリンクに使うこのサイトのURL |
+| `CAVOK_SPONSOR_URL` | 寄付を受けるページ（`https://github.com/sponsors/…`）。各画面の一番下と「設定」画面に案内を出す。空なら出さない |
 | `CAVOK_KEEP` | 利用者ごとに残す資料の数（既定30）。古いものから消す |
 | `CAVOK_DATA`、`PORT` | データの置き場所（`/data`）と番号（8080） |
 

@@ -7,6 +7,7 @@ the first administrator: a public server keeps that address behind the proxy's p
 import json
 import logging
 import mimetypes
+import os
 import re
 import urllib.parse
 from http.cookies import CookieError, SimpleCookie
@@ -28,6 +29,12 @@ HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin'
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
 
 
+def sponsor():
+    """The page that takes donations. Empty shows nothing; anything but an https address is left out."""
+    url = os.environ.get('CAVOK_SPONSOR_URL', '').strip()
+    return url if re.fullmatch(r'https://[^\s/]+(/\S*)?', url) else ''
+
+
 def handler(app):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -37,7 +44,7 @@ def handler(app):
                 return self.json(200, {'status': 'alive'})
             self.user = app.users.who(self.token())
             if path == '/api/me':
-                return self.json(200, {**self.me(), 'mail': mail.ready()})
+                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor()})
             if path == '/api/puzzle':
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
