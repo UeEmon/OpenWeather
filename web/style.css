@@ -100,6 +100,10 @@ dialog::backdrop{background:rgb(18 38 47/.7)}
 dialog .bar{position:sticky;left:0;top:0;display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--ink);z-index:1}dialog .bar p{flex:1;font-size:.88rem;line-height:1.45}
 dialog .bar .button{background:none;color:#fff;border-color:#6d8591}
 dialog .view{overflow:auto;height:calc(100dvh - 64px);background:#fff;-webkit-overflow-scrolling:touch}dialog .view img{width:100%;height:100%;object-fit:contain}dialog .view.large img{width:auto;height:auto;max-width:none;min-width:200vw}
+dialog .steps{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--ink)}dialog .steps .button{background:none;color:#fff;border-color:#6d8591}
+dialog:has(.steps:not([hidden])) .view{height:calc(100dvh - 124px - env(safe-area-inset-bottom))}
+/* chart collection */
+.find{max-width:32rem}.sheet>.charts>.chart h3{margin-bottom:8px}.chart select{margin:0 0 8px}.chart .none{display:grid;place-items:center;height:232px;padding:16px;border:1px dashed var(--line);border-radius:4px;color:var(--soft);font-size:.9rem;text-align:center}.chart figcaption{margin-top:8px}
 table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.82rem;color:var(--soft)}
 @media(min-width:700px){.fields{grid-template-columns:repeat(3,minmax(0,1fr))}.charts{grid-template-columns:1fr 1fr}.sheet{padding:26px 28px}.now{gap:14px}}
 @media(min-width:1040px){.home{grid-template-columns:3fr 2fr;align-items:start}.plan{grid-template-columns:minmax(0,1fr) 390px}.open-ask,.close-ask{display:none!important}.ask{position:sticky;top:72px;height:calc(100vh - 92px)}main{padding-bottom:40px}}
