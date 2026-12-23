@@ -1,0 +1,84 @@
+"""The words of the video, how they are read, and the captions that follow the voice."""
+import array
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cavok import providers, script, speech, video
+
+CHAPTERS = [{'id': 'overview', 'kind': 'overview', 'title': '全体の見通し', 'seconds': 20, 'plain': ['羽田を13:50に出発し、秋田に15:00に到着します。'], 'notes': ['視程2000mの予報です。']},
+            {'id': 'summary', 'kind': 'summary', 'title': '確認', 'seconds': 12, 'plain': [script.CLOSING], 'notes': [], 'fixed': True}]
+
+
+class Script(unittest.TestCase):
+    def write(self, texts, issues=()):
+        self.calls, texts, issues = [], iter(texts), iter(issues)
+
+        def generate(provider, system, parts, schema, name):
+            self.calls.append((provider, parts))
+            answer = next(texts if name == 'video_script' else issues)
+            if isinstance(answer, Exception):
+                raise answer
+            return ({'overview': answer} if name == 'video_script' else {'issues': [{'chapter': 'overview', 'problem': p} for p in answer]}), 'model'
+        with mock.patch.object(script, 'chapters', lambda *_: [dict(c) for c in CHAPTERS]):
+            listed, about = script.write({}, 'short', 'claude', 'gemini', generate)
+        return listed[0]['text'], about, listed
+
+    def test_the_code_puts_the_figures_in(self):
+        text, about, listed = self.write(['羽田を{{overview_1}}に出て、秋田は{{overview_3}}の予報です。'], [[]])
+        self.assertEqual(text, '羽田を13:50に出て、秋田は2000mの予報です。')
+        self.assertEqual((about['by']['model'], about['checked'], about['note']), ('model', 'Gemini', None))
+        self.assertEqual(listed[-1]['text'], script.CLOSING)
+        self.assertNotIn('13:50', self.calls[0][1][0].split('"values"')[0])
+
+    def test_a_figure_or_an_unknown_name_is_sent_back(self):
+        for wrong in ('視程は2000mです。', '高さは三千フィートです。', '{{overview_9}}に着きます。', '', '气象です。', 'あ' * 400):
+            text, about, _ = self.write([wrong, '{{overview_1}}に出ます。'], [[]])
+            self.assertEqual((text, about['note']), ('13:50に出ます。', None), wrong)
+            self.assertIn('指摘', self.calls[1][1][1])
+
+    def test_the_data_is_read_when_the_ai_fails(self):
+        for texts, issues in ((['{{overview_1}}に出ます。'] * 2, [['原因を足している']] * 2), ([providers.ProviderError('AIの上限です。')], [])):
+            text, about, _ = self.write(texts, issues)
+            self.assertEqual(text, CHAPTERS[0]['plain'][0])
+            self.assertIn('データから作った文', about['note'])
+            self.assertIsNone(about['by'])
+
+    def test_a_date_and_its_time_are_one_token(self):
+        said, _, values = script.tokenised({'id': 'a', 'plain': ['実況は12/23 15:00 JSTのもの。視程4000m、24日00:00〜06:00。'], 'notes': []})
+        self.assertEqual(list(values.values()), ['12/23 15:00 JST', '4000m', '24日00:00〜06:00'])
+        self.assertEqual(said, ['実況は{{a_1}}のもの。視程{{a_2}}、{{a_3}}。'])
+
+    def test_weather_groups_in_words(self):
+        self.assertEqual(script.worded('視程3000m・-SHRA BR・TSSN'), '視程3000m・弱いしゅう雨・もや・雷を伴う雪')
+        self.assertEqual(script.worded('RJTT VFR SIGMET'), 'RJTT VFR SIGMET')
+
+
+class Voice(unittest.TestCase):
+    def test_abbreviations_are_read_as_words(self):
+        for written, read in (('12/23 15:00 JSTのもの', '12月23日15時のもの'), ('12/23の予報', '12月23日の予報'), ('5,000ftの風は10kt', '5,000フィートの風は10ノット'), ('-3℃', 'マイナス3度'), ('3/9地点', '9地点のうち3地点'), ('24日03:00〜07:30', '24日3時から7時30分'), ('約11km', '約11キロ')):
+            self.assertEqual(speech.spoken(written), read)
+
+    def test_bursts_and_silence_around_the_voice_are_cut(self):
+        tone, quiet = array.array('h', [9000, -9000]).tobytes(), b'\0\0'
+        second = speech.RATE
+        pcm = tone * (second // 20) + quiet * second + tone * (second // 2) + quiet * second
+        self.assertAlmostEqual(len(speech.trimmed(pcm)) / 2 / second, 1.15, places=1)
+        self.assertEqual(speech.trimmed(quiet * 100), quiet * 100)
+
+    def test_captions_cover_the_voice_and_never_split_a_figure(self):
+        listed = [{'text': '羽田を13:50に出発します。' + '視程は一時的に2000mまで下がり、' * 6 + '回復は遅れます。'}, {'text': '終わりです。'}]
+        with tempfile.TemporaryDirectory() as folder:
+            timeline = speech.narrate('none', listed, Path(folder) / 'a.wav')
+        cues = video.cues(listed, timeline)
+        self.assertEqual(''.join(c[2] for c in cues), ''.join(c['text'] for c in listed))
+        self.assertTrue(all(a[1] <= b[0] + 0.01 and a[0] < a[1] for a, b in zip(cues, cues[1:])))
+        self.assertTrue(all(video.measure(c[2]) * 2 <= video.CAPTION_COLUMNS for c in cues))
+        self.assertAlmostEqual(cues[-1][1], timeline[-1]['voice'] + 0.4, places=1)
+        self.assertEqual(video.wrap('視程は12000mです', 5, 9)[1][:6], '12000m')
+        self.assertIn('（\\N', video.ass([(0, 1, '{\\N')]).replace('＼', '\\'))
+
+
+if __name__ == '__main__':
+    unittest.main()

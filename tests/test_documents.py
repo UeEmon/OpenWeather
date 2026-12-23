@@ -9,7 +9,7 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, charts, documents, forecaster, server, taf, video
+from cavok import analysis, charts, documents, forecaster, script, server, taf, video
 from cavok.__main__ import App
 from tests.samples import PLAN, datasets, png
 from tests.test_charts import bundle, offline
@@ -173,16 +173,32 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=-3')[1], b'789')
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=20-')[0], 416)
 
+    def test_a_video_is_made_checked_and_described(self):
+        did = self.made()
+        self.assertEqual(self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'long'})[0], 400)
+        code, raw, _ = self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'short'})
+        self.assertLess(code, 300, raw)
+        self.assertEqual(self.app.documents.jobs.get_nowait()[0], 'document')
+        self.app.documents.film(*self.app.documents.jobs.get_nowait()[1:])
+        status = self.app.documents.status(did)['video']
+        self.assertEqual((status['step'], status['length']), ('done', 'short'))
+        folder = self.app.documents.root / did
+        self.assertEqual(status['chapters'][0]['start'], 0)
+        self.assertEqual(status['script_by'], 'データから規則で作成')
+        self.assertGreater((folder / 'video.mp4').stat().st_size, 10000)
+        left = {p.name for p in folder.iterdir()}
+        self.assertFalse([n for n in left if n.startswith(('slide', 'captions', 'narration', 'speech', 'video.part'))], left)
+
     def test_every_slide_is_valid_svg(self):
         import xml.etree.ElementTree as ET
         did = self.made()
         folder = self.app.documents.root / did
-        document = documents.read_json(folder / 'document.json')
-        document.update(collected_at_jst='x', voice_credit='')
-        listed = video.scenes(document)
-        self.assertGreater(len(listed), 2)
-        for i in range(len(listed)):
-            ET.fromstring(video.slide(document, listed, i, folder))
+        document = {**documents.read_json(folder / 'document.json'), 'voice_credit': '', 'script_credit': ''}
+        for length in script.LENGTHS:
+            listed = script.chapters(document, length)
+            self.assertEqual((listed[0]['kind'], listed[-1]['kind']), ('overview', 'summary'))
+            for i in range(len(listed)):
+                ET.fromstring(video.slide(document, listed, i, folder))
 
 
 class Labels(unittest.TestCase):

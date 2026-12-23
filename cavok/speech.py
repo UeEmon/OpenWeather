@@ -1,25 +1,37 @@
 """Narration audio from the Gemini or ChatGPT (OpenAI) speech APIs, or silence (captions only)."""
+import array
+import hashlib
 import re
+import shutil
 import subprocess
 import wave
 
 from . import providers
 
 RATE = 24000
-GAP_SECONDS = 0.7
 SILENT_CHARS_PER_SECOND = 7.0
+LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and after each chapter
 
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
             ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('〜', 'から')]
 
 
+def clock(hour, minute):
+    return f'{int(hour)}時' + (f'{int(minute)}分' if minute != '00' else '')
+
+
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     for written, read in READINGS:
         text = text.replace(written, read)
-    text = re.sub(r'(?<=\d)\s?kt\b', 'ノット', re.sub(r'(?<=\d)\s?ft\b', 'フィート', re.sub(r'\bJST\b', '', text)))
-    return re.sub(r'(\d{1,2})/(\d{1,2}) (\d{1,2}):(\d{2})', lambda m: f'{int(m[1])}月{int(m[2])}日{int(m[3])}時' + (f'{int(m[4])}分' if m[4] != '00' else ''), text)
+    text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
+    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
+    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('m', 'メートル'), ('NM', '海里')):
+        text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
+    text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
+    return re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
 
 
 def to_pcm(audio):
@@ -38,27 +50,71 @@ def synthesize(engine, text):
     return to_pcm(providers.speak(engine, spoken(text)))
 
 
+def keeping(folder, synth=synthesize):
+    """synth that keeps finished speech in the folder, so another try after a limit asks only for the rest."""
+    def speak(engine, text):
+        if engine == 'none':
+            return synth(engine, text)
+        chosen = (engine, providers.TTS_MODELS.get(engine), providers.TTS_VOICES.get(engine), text)
+        kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
+        if not kept.exists():
+            folder.mkdir(exist_ok=True)
+            part = kept.with_suffix('.part')
+            part.write_bytes(synth(engine, text))
+            part.replace(kept)
+        return kept.read_bytes()
+    return speak
+
+
+def forget(folder):
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def credit(engine):
     if engine in providers.LABELS:
         return f'音声: {providers.LABELS[engine]}によるAI合成音声'
     return '音声なし（字幕のみ）'
 
 
-def narrate(engine, scenes, path, synth=synthesize, progress=lambda n: None):
-    """Write one WAV for the whole video and return per-scene start/end seconds."""
-    pcm, timeline, t = bytearray(), [], 0.0
-    gap = b'\0\0' * int(GAP_SECONDS * RATE)
-    for n, scene in enumerate(scenes, 1):
-        audio = synth(engine, scene['narration'])
-        start = t
-        pcm += gap + audio + gap
-        t = len(pcm) / 2 / RATE
-        timeline.append({'start': round(start, 3), 'end': round(t, 3)})
-        progress(n)
-    pcm += gap * 2
+def trimmed(pcm):
+    """One chapter without the silence, and the short bursts some services put, before and after the voice.
+
+    A sound of at most 0.25 s cut off from the speech by at least 0.15 s of near-silence is dropped; speech is never shortened.
+    """
+    samples = array.array('h', pcm[:len(pcm) // 2 * 2])
+    step = RATE // 100
+    islands = []
+    for i in range(0, len(samples), step):
+        piece = samples[i:i + step]
+        if max(max(piece), -min(piece)) > 800:
+            n = i // step
+            if islands and n - islands[-1][1] < 15:
+                islands[-1][1] = n + 1
+            else:
+                islands.append([n, n + 1])
+    if len(islands) > 1 and islands[-1][1] - islands[-1][0] <= 25:
+        islands.pop()
+    if len(islands) > 1 and islands[0][1] - islands[0][0] <= 25:
+        islands.pop(0)
+    if not islands:
+        return pcm
+    return samples[max(0, islands[0][0] - 5) * step:(islands[-1][1] + 10) * step].tobytes()
+
+
+def narrate(engine, listed, path, synth=synthesize, progress=lambda n: None):
+    """Write one WAV for the whole video. Returns [{start, voice, end}] per chapter (voice: when the speaking stops)."""
+    timeline, t = [], 0.0
     with wave.open(str(path), 'wb') as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(RATE)
-        w.writeframes(bytes(pcm))
-    return timeline, len(pcm) / 2 / RATE
+        for n, chapter in enumerate(listed, 1):
+            audio = synth(engine, chapter['text'])
+            audio = LEAD + (audio if engine == 'none' else trimmed(audio))
+            w.writeframes(audio + PAUSE)
+            voice = t + len(audio) / 2 / RATE
+            end = voice + len(PAUSE) / 2 / RATE
+            timeline.append({'start': round(t, 3), 'voice': round(voice, 3), 'end': round(end, 3)})
+            t = end
+            progress(n)
+    return timeline

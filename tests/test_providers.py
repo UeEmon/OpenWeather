@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import providers
-from tests.fake_ai import FakeAI
+from cavok import providers, speech
+from tests.fake_ai import WAV, FakeAI
 
 SCHEMA = {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'note': {'type': 'string'}}, 'required': ['ok', 'note'], 'additionalProperties': False}
 SDKS = all(importlib.util.find_spec(m) for m in ('anthropic', 'openai', 'google'))
@@ -70,6 +70,45 @@ class Requests(unittest.TestCase):
         for name in providers.KEYS:
             with self.subTest(name):
                 self.assertEqual(list(providers.stream_text(name, 'system', [self.picture, 'question'])), ['一つ目、', '二つ目。'])
+
+    def test_gemini_speech(self):
+        self.assertEqual(providers.speak('gemini', '羽田は晴れです。'), WAV)
+        path, body = self.fake.requests[-1]
+        part = body['contents'][0]['parts'][0]
+        self.assertIn('/v1beta/', path)
+        self.assertEqual(part['text'], '羽田は晴れです。')  # the text is read aloud as it is
+        self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS)
+
+    def test_speech_waits_for_the_limit_per_minute(self):
+        self.fake.failures = [(429, 'GenerateRequestsPerMinutePerProjectPerModel')] * 2
+        with mock.patch.object(providers, 'RETRY_SECONDS', 0.01):
+            self.assertEqual(providers.speak('gemini', 'あ'), WAV)
+
+    def test_reasons_are_told_without_the_services_words(self):
+        for code, message, expected in ((400, 'API_KEY_INVALID secret', 'APIキーが正しくありません'), (404, 'secret', 'モデルが見つかりません'), (403, 'secret', '使えません'), (400, 'secret', '修正が必要')):
+            self.fake.failures = [(code, message)]
+            with self.assertRaises(Exception) as caught:
+                providers.speak('gemini', 'あ')
+            told = providers.explain(caught.exception)
+            self.assertIn(expected, told)
+            self.assertNotIn('secret', told)
+        self.assertIsNone(providers.explain(KeyError('x')))
+
+    def test_finished_speech_is_kept_for_another_try(self):
+        asked = []
+
+        def synth(engine, text):
+            asked.append(text)
+            if len(asked) == 2:
+                raise providers.ProviderError('limit')
+            return b'\0\0' * 100
+        folder = self.picture.parent / 'speech'
+        speak = speech.keeping(folder, synth)
+        speak('gemini', '一')
+        with self.assertRaises(providers.ProviderError):
+            speak('gemini', '二')
+        self.assertEqual([len(speak('gemini', t)) for t in '一二'], [200, 200])
+        self.assertEqual(asked, ['一', '二', '二'])
 
 
 if __name__ == '__main__':

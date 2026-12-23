@@ -32,11 +32,42 @@ KEYS = {
     'gemini': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
 }
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
+RETRY_SECONDS = 10
 TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、落ち着いた明瞭な口調で、やや速めに読み上げてください。'
 
 
 class ProviderError(RuntimeError):
     pass
+
+
+def explain(exc):
+    """The reason an AI call failed, in words for the screen. The service's own message stays in the log: it can quote part of a key."""
+    if isinstance(exc, ProviderError):
+        return str(exc)
+    module = type(exc).__module__
+    name = next((LABELS[k] for k, package in (('gemini', 'google.genai'), ('openai', 'openai'), ('claude', 'anthropic')) if module.startswith(package)), None)
+    if not name:
+        return None
+    code, told = getattr(exc, 'code', None) if name == 'Gemini' else getattr(exc, 'status_code', None), str(exc)
+    if not isinstance(code, int):
+        return f'{name}につながりませんでした。少し待ってから、もう一度お試しください。'
+    if code == 401 or 'API_KEY_INVALID' in told:
+        why = 'APIキーが正しくありません。設定画面で入れ直してください。'
+    elif code == 429 and re.search(r'PerDay|insufficient_quota', told):
+        why = '今日の回数か、料金の上限に達しました。別のAIを選ぶか、AIの会社の画面で上限を確かめてください。'
+    elif code == 429:
+        why = '短い時間に頼める回数の上限に達しました。数分待ってから、もう一度お試しください。'
+    elif code == 402 or 'credit balance' in told:
+        why = '残高が足りません。AIの会社の画面で確かめてください。'
+    elif code == 403:
+        why = 'このキーでは使えません。AIの会社の画面で、キーの権限を確かめてください。'
+    elif code == 404:
+        why = '指定したモデルが見つかりません。モデルの名前が変わったか、このキーでは使えません。'
+    elif code >= 500:
+        why = 'AIの会社の側で障害か混雑が起きています。少し待ってから、もう一度お試しください。'
+    else:
+        why = '頼み方が受け付けられませんでした。CAVOKの修正が必要です。'
+    return f'{name}: {why}（{code}）'
 
 
 # Keys entered on the settings screen. They live in the data volume (not in Git, not in the daily backup),
@@ -229,17 +260,25 @@ def speak(provider, text):
     if provider == 'gemini':
         from google import genai
         from google.genai import types
-        client = genai.Client(api_key=api_key('gemini'))
+        # Speech exists only in v1beta (v1 refuses speechConfig). The model reads the text aloud word for word, so the manner goes beside it.
+        # One request a scene soon meets the limit per minute, so wait up to about two minutes before giving up.
+        client = genai.Client(api_key=api_key('gemini'), http_options=types.HttpOptions(
+            api_version='v1beta', retry_options=types.HttpRetryOptions(attempts=5, initial_delay=RETRY_SECONDS, max_delay=60)))
         response = client.models.generate_content(
-            model=TTS_MODELS['gemini'], contents=TTS_INSTRUCTIONS + '\n\n' + text,
+            model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=TTS_INSTRUCTIONS))])],
             config=types.GenerateContentConfig(
                 response_modalities=['AUDIO'],
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=TTS_VOICES['gemini'])))))
-        part = response.candidates[0].content.parts[0].inline_data
+        content = response.candidates[0].content if response.candidates else None
+        part = next((p.inline_data for p in (content and content.parts) or [] if p.inline_data and p.inline_data.data), None)
+        if not part:
+            raise ProviderError('Geminiが音声を返しませんでした。もう一度お試しください。')
+        if part.data[:4] == b'RIFF':
+            return part.data
         rate = 24000
         for token in (part.mime_type or '').split(';'):
             if token.strip().startswith('rate='):
                 rate = int(token.split('=')[1])
-        return wav_bytes(part.data, rate)  # Gemini returns 16-bit mono PCM
+        return wav_bytes(part.data, rate)  # older models return bare 16-bit mono PCM
     raise ProviderError(f'未対応の音声AI: {provider}')
