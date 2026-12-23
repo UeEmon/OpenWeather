@@ -204,6 +204,14 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(forecaster.busy.acquire(blocking=False))
         forecaster.busy.release()
 
+    def test_forecaster_looks_up_rules_only_when_they_are_needed(self):
+        did = self.made()
+        self.app.library.upload('運航規程', '霧のときの着陸は、滑走路視距離を確かめてから行う。'.encode() * 5, '規則')
+        ask = lambda rules: list(forecaster.answer(self.app.documents, did, '霧は?', lambda *a: ({'charts': [], 'queries': ['霧'], 'rules': rules, 'airports': []}, 'm'), lambda *a: iter(['答え']), lambda url: (png(), 1766360000)))
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}):
+            titles = [[d['title'] for d in ask(rules)[-1]['entry']['docs']] for rules in ([], ['着陸 滑走路視距離'])]
+        self.assertEqual(titles, [[], ['運航規程']])
+
     def test_restart_ends_a_running_job(self):
         did = json.loads(self.call('/api/documents', PLAN)[1])['id']
         again = documents.Documents(self.app.documents.root, self.app.store, self.app.library)
@@ -216,7 +224,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.call('/api/documents', {**PLAN, 'ai': {'writer': 'claude'}})[0], 400)
         for path in ('/../cavok/server.py', '/%2e%2e/requirements.txt', '/api/none', '/.env'):
             self.assertEqual(self.call(path)[0], 404, path)
-        for path in ('/', '/settings', '/library', '/document.html', '/document.js', '/guide.json', '/health'):
+        for path in ('/', '/settings', '/library', '/manage', '/document.html', '/document.js', '/guide.json', '/health'):
             code, _, headers = self.call(path)
             self.assertEqual(code, 200, path)
             self.assertIn("default-src 'self'", headers['Content-Security-Policy'])
@@ -225,7 +233,16 @@ class EndToEnd(unittest.TestCase):
         code, raw, _ = self.call('/api/library', '最低気象条件は社内規程で決める。'.encode() * 5, **{'X-Name': '%E8%A6%8F%E7%A8%8B', 'Content-Type': 'text/plain'})
         self.assertEqual(code, 201, raw)
         own = next(s for s in json.loads(raw)['sources'] if s['origin'] == 'own')
-        self.assertEqual(own['title'], '規程')
+        self.assertEqual((own['title'], own['topic']), ('規程', '追加した資料'))
+        path = f"/api/library/{own['id']}"
+        self.assertIn('社内規程', json.loads(self.call(path)[1])['passages'][0]['text'])
+        changed = json.loads(self.call(path + '/change', {'topic': '規則', 'enabled': False})[1])['sources']
+        self.assertEqual([(s['topic'], s['enabled']) for s in changed if s['id'] == own['id']], [('規則', False)])
+        self.assertEqual(self.call(path + '/again', {})[0], 400)  # there is nowhere to fetch it from
+        self.assertEqual(self.call('/api/library/none')[0], 404)
+        with mock.patch('cavok.laws.urllib.request.urlopen', side_effect=urllib.error.URLError('x')):
+            self.assertEqual(self.call('/api/laws?q=%E9%9B%BB%E6%B3%A2')[0], 502)
+            self.assertEqual(self.call('/api/library/law', {'id': '325AC0000000131'})[0], 502)
         self.assertEqual(self.call(f"/api/library/{own['id']}/delete", {})[0], 200)
 
     def test_video_file_supports_ranges(self):

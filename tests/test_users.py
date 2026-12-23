@@ -200,9 +200,10 @@ class People(Site):
     def test_what_a_user_may_not_do(self):
         admin = self.start()
         _, ann = self.join(ANN, admin)
-        for path in ('/api/keys', '/api/users'):
+        for path in ('/api/keys', '/api/users', '/api/laws?q=x', '/api/library/law-327ac0000000231'):
             self.assertEqual(self.call(path, cookie=ann)[0], 403, path)
-        for path in ('/api/keys', '/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/sources/metar'):
+        self.assertEqual(self.call('/api/library/search?q=x', cookie=ann)[0], 200)
+        for path in ('/api/keys', '/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/library/own-1/change', '/api/library/law', '/api/library/again', '/api/sources/metar'):
             self.assertEqual(self.call(path, {}, ann)[0], 403, path)
         self.assertEqual(self.call('/api/swim', {}, ann)[0], 400)  # NOTAMs for the own flight are allowed
 

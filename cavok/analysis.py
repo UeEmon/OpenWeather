@@ -17,6 +17,7 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 守ること:
 - 収集データや図にない数値・現象・時刻・予報を作らない。図から値を読むときは「図ではおよそ」と書き、読み取れないものは読み取れないと書く。
 - 参考資料は、現象の仕組みと図の読み方の説明に使う。参考資料の中の事例の数値を、今回の天気として書かない。
+- 参考資料に規則（航空法などの条文、通達、規程）があるときは、題名と条番号を付けて、書いてあるとおりに使う。今回の飛行が規則に合うかどうかは判断しない。
 - 図の対象時刻が飛行時刻と離れているときは、その差をふまえて書く。実況と予想を区別する。
 - 欠測・未取得・未接続（available=false）は、そのとおりに書く。「問題なし」と言い換えない。SIGMETが0件でも「発表がない」と断定しない。
 - 予定時刻のTAFは、type「TAF判定」の値を使う。TAFの原文から計算し直さない。at_timeは予定時刻、worst_at_timeは予定時刻にかかる一時的な変化も含む最悪、
@@ -80,6 +81,7 @@ TOPICS = {  # search words that lead to the explanatory passages, not only to co
     '台風': ['台風 風 構造', 'tropical cyclone'],
     '黄砂': ['黄砂 視程'],
 }
+RULES = ['航空法 第73条の2', '航空法施行規則 第164条の15', '航空法施行規則 第5条']  # the check before departure, and the visual meteorological conditions
 WEATHER_TOPICS = {'FG': '霧と低い雲', 'SN': '降雪と視程', 'TS': '積乱雲と雷', 'GR': '積乱雲と雷', 'SQ': '積乱雲と雷', 'FZ': '着氷', 'VA': '火山灰', 'DU': '黄砂'}
 HAZARD_TOPICS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '積乱雲と雷', 'TSGR': '積乱雲と雷', 'VA': '火山灰', 'TC': '台風', 'MTW': '山岳波'}
 SYNOPTIC = ['寒冷前線', '温暖前線', '閉塞前線', '寒冷低気圧', '台風', 'トラフ', 'シアーライン', '暖湿気', '冬型の気圧配置', '強風軸', '逆転層']
@@ -131,11 +133,11 @@ def ground(library, bundle, charts):
     """Passages of the reference library for this flight, each with the topic it answers."""
     out, seen = [], set()
     for topic, queries in topics(bundle, charts).items():
-        for p in library.search(queries, 3):
+        for p in library.search(queries, 3, rules=False):
             if p['id'] not in seen:
                 seen.add(p['id'])
                 out.append({**p, 'topic': topic})
-    return out
+    return out + [{**p, 'topic': '関係する規則'} for p in library.articles(RULES)]
 
 
 def data_part(bundle, library_passages, charts):
@@ -147,7 +149,7 @@ def data_part(bundle, library_passages, charts):
                    'return': {**req['return'], 'distance_nm': bundle['back']['distance_nm']} if bundle.get('back') else None},
         'attention': [{'attention_id': i, **{k: p[k] for k in ('level', 'place', 'title', 'detail', 'refs')}} for i, p in enumerate(bundle['attention'])],
         'facts': facts, 'missing_charts': [c['name'] for c in charts if not c['available']],
-        'library': [{k: p[k] for k in ('id', 'title', 'page', 'heading', 'text')} for p in library_passages]}, ensure_ascii=False)
+        'library': [{k: p[k] for k in ('id', 'title', 'version', 'page', 'heading', 'text') if p.get(k)} for p in library_passages]}, ensure_ascii=False)
 
 
 def chart_parts(charts, folder):

@@ -1,10 +1,11 @@
-"""Reference library: official aviation-weather texts, searched to ground the explanations (RAG).
+"""Reference library: official aviation-weather texts and the rules of aviation, searched to ground the explanations (RAG).
 
 Texts are fetched from the publishers' sites, cut into passages with their page
 and heading, and kept only in this server's SQLite file. The search is lexical
 (FTS5 with BM25): Japanese is indexed as two-character pieces, English by word
 stem. A small glossary adds the English and variant spellings, and the AI adds
-its own search words, so no embedding service or key is needed.
+its own search words, so no embedding service or key is needed. An article that
+a question names by its number is looked up directly.
 """
 import contextlib
 import hashlib
@@ -21,16 +22,20 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import laws
 from .collector import USER_AGENT
 from .places import STATIONS, with_jma
 from .store import utc
 
 SOURCES = json.loads((Path(__file__).parent / 'library.json').read_text(encoding='utf-8'))
 CLIMATE_URL = 'https://www.jma.go.jp/jma/kishou/know/kouku/2_kannsoku/28_kikohyo/{}.pdf'
-CHECK_DAYS, RETRY_HOURS = 30, 6
+CHECK_DAYS, LAW_DAYS, RETRY_HOURS = 30, 7, 6
 LIMIT = 128 * 1024 * 1024
 SIZE = {'ja': 700, 'en': 1500}
-MAX_UPLOADS = 50
+MAX_UPLOADS, MAX_LAWS = 50, 50
+RULES = '規則'  # the topic of laws, ordinances and circulars, searched apart from the meteorology
+TOPICS = (RULES, '電文', '航空', '天気図', '気象学', '衛星・レーダー', '用語', '空港の気候', '追加した資料')
+CHOICES = [t for t in TOPICS if t != '空港の気候']  # what an added document may be filed under
 CJK = r'\u3040-\u30ff\u3400-\u9fff\u3005'
 RUN = re.compile(f'[{CJK}]+|[a-z0-9]+')
 CONTENT = re.compile('[\u3400-\u9fff\u3005]+|[\u30a1-\u30fa\u30fc]+|[a-z0-9]+')
@@ -47,8 +52,11 @@ GLOSSARY = {
     '圏界面': ['tropopause'], '寒冷低気圧': ['寒冷渦', 'cutoff low'], '逆転層': ['temperature inversion'], '火山灰': ['volcanic ash'],
     '台風': ['tropical cyclone'], '雪': ['降雪', 'snow'], '横風': ['crosswind'], '海陸風': ['海風', 'sea breeze'], '過冷却': ['supercooled'],
     '相当温位': ['equivalent potential temperature'], '渦度': ['vorticity'], '不安定': ['instability'], '凍結高度': ['融解層', 'freezing level'],
+    'VMC': ['有視界気象状態'], 'IMC': ['計器気象状態'], 'VFR': ['有視界飛行方式'], 'IFR': ['計器飛行方式'], '最低気象条件': ['最低の気象条件'],
     'VV': ['鉛直視程', 'vertical visibility'], '悪天予想図': ['significant weather chart'], '衛星画像': ['satellite imagery'], 'レーダー': ['radar'], '密度高度': ['density altitude'],
 }
+
+SELECT = 'SELECT p.rowid, p.sid, p.page, p.heading, p.text, s.title, s.publisher, s.url, s.version FROM passage p JOIN source s ON s.id=p.sid'
 
 
 def normal(text):
@@ -143,13 +151,14 @@ class PageText:
         return out
 
 
-def passages(sections, lang, whole=False):
-    """Join and cut the sections into passages of a similar size, never across pages. whole: one section, one passage."""
+def passages(sections, lang, whole=False, join=True):
+    """Join and cut the sections into passages of a similar size, never across pages. whole: one section, one passage.
+    join=False keeps every section apart, however short: an article of a law is cited by its number."""
     if whole:
         return [list(s) for s in sections]
     size, out = SIZE[lang], []
     for page, heading, text in sections:
-        if out and out[-1][0] == page and len(out[-1][2]) + len(text) < size:
+        if join and out and out[-1][0] == page and len(out[-1][2]) + len(text) < size:
             out[-1][2] += f'\n{heading}\n{text}' if heading != out[-1][1] else '\n' + text
             continue
         while len(text) > size * 1.4:
@@ -157,7 +166,7 @@ def passages(sections, lang, whole=False):
             out.append([page, heading, text[:cut].strip()])
             text = text[cut:]
         out.append([page, heading, text.strip()])
-    return [p for p in out if len(p[2]) >= 40]
+    return [p for p in out if len(p[2]) >= (40 if join else 1)]
 
 
 def download(url, target, modified=None):
@@ -188,6 +197,10 @@ class Library:
                        'modified TEXT, digest TEXT, fetched REAL, next REAL NOT NULL DEFAULT 0, error TEXT, passages INTEGER NOT NULL DEFAULT 0)')
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS passage USING fts5(tokens, chars, sid UNINDEXED, lang UNINDEXED, page UNINDEXED, "
                        "heading UNINDEXED, text UNINDEXED, tokenize='porter unicode61 remove_diacritics 0')")
+            held = {r[1] for r in db.execute('PRAGMA table_info(source)')}
+            for name, kind in (('enabled', 'INTEGER NOT NULL DEFAULT 1'), ('version', 'TEXT')):
+                if name not in held:
+                    db.execute(f'ALTER TABLE source ADD COLUMN {name} {kind}')
             for s in SOURCES:
                 self._register(db, s, 'builtin')
             known = [s['id'] for s in SOURCES]
@@ -223,19 +236,24 @@ class Library:
             f.seek(0)
             is_pdf = f.read(5) == b'%PDF-'
         with self.connect() as db:
-            title, lang, before = db.execute('SELECT title, lang, digest FROM source WHERE id=?', (sid,)).fetchone()
+            title, lang, before, url = db.execute('SELECT title, lang, digest, url FROM source WHERE id=?', (sid,)).fetchone()
+        law, version = laws.is_law(url), None
         done = 'modified=?, digest=?, fetched=?, next=?, error=NULL'
-        values = [modified, digest, now, now + CHECK_DAYS * 86400]
+        values = [modified, digest, now, now + (LAW_DAYS if law else CHECK_DAYS) * 86400]
         if digest != before:
             table = sid.startswith('climate-')
-            found = passages(PageText.pdf(path, table) if is_pdf else PageText.html(Path(path).read_bytes()), lang, table)
+            if law:
+                version, sections = laws.read(Path(path).read_bytes())
+            else:
+                sections = PageText.pdf(path, table) if is_pdf else PageText.html(Path(path).read_bytes())
+            found = passages(sections, lang, table, join=not law)
             if not found:
                 raise ValueError('no text')
             with self.connect() as db:
                 db.execute('DELETE FROM passage WHERE sid=?', (sid,))
                 db.executemany('INSERT INTO passage(tokens,chars,sid,lang,page,heading,text) VALUES (?,?,?,?,?,?,?)',
                                [(tokens(f'{title} {h} {h} {t}'), singles(f'{title} {h} {t}'), sid, lang, p, h, t) for p, h, t in found])
-                done, values = done + ', passages=?', [*values, len(found)]
+                done, values = done + ', passages=?, version=?', [*values, len(found), version]
                 db.execute(f'UPDATE source SET {done} WHERE id=?', (*values, sid))
             return
         with self.connect() as db:
@@ -248,7 +266,7 @@ class Library:
         try:
             with tempfile.TemporaryDirectory() as folder:
                 target = Path(folder) / 'file'
-                stamp = get(url, target, modified if held else None)
+                stamp = get(laws.address(url) if laws.is_law(url) else url, target, modified if held else None)
                 if stamp is False:
                     with self.connect() as db:
                         db.execute('UPDATE source SET next=?, error=NULL WHERE id=?', (time.time() + CHECK_DAYS * 86400, sid))
@@ -265,7 +283,7 @@ class Library:
 
     def due(self, now=None):
         with self.connect() as db:
-            return [r[0] for r in db.execute("SELECT id FROM source WHERE url IS NOT NULL AND next<=? ORDER BY origin, rowid", (time.time() if now is None else now,))]
+            return [r[0] for r in db.execute("SELECT id FROM source WHERE url IS NOT NULL AND enabled AND next<=? ORDER BY origin, rowid", (time.time() if now is None else now,))]
 
     def loop(self, stop, get=download):
         while not stop.is_set():
@@ -277,7 +295,7 @@ class Library:
                     stop.wait(2)  # one file at a time, with a pause for the publishers' servers
             except Exception:
                 logging.exception('library loop')
-            stop.wait(600)
+            stop.wait(5)  # an administrator's "fetch now" is a due time, so it is seen here
 
     def climate(self, codes, get=download):
         """Load JMA's aeronautical climatology of these airports on first use."""
@@ -291,11 +309,18 @@ class Library:
             if not row or row[0] <= time.time():
                 self.refresh(sid, get)
 
-    def upload(self, name, raw):
-        """Add the operator's own PDF or UTF-8 text. Only its text is kept."""
+    @staticmethod
+    def label(name, topic):
         title = re.sub(r'\s+', ' ', str(name)).strip()[:100]
         if not title:
             raise ValueError('資料の名前を入れてください。')
+        if topic not in CHOICES:
+            raise ValueError('資料の分類が不正です。')
+        return title
+
+    def upload(self, name, raw, topic='追加した資料', replace=None):
+        """Add the operator's own PDF or UTF-8 text, or put it in the place of an older one. Only its text is kept."""
+        title = self.label(name, topic)
         if not raw.startswith(b'%PDF-'):
             try:
                 text = raw.decode('utf-8')
@@ -315,61 +340,148 @@ class Library:
                 raise ValueError('文字を読み取れませんでした。画像だけのPDFは使えません。')
             lang = 'ja' if len(re.findall(f'[{CJK}]', text)) > len(text) * 0.1 else 'en'
             with self.connect() as db:
-                if db.execute("SELECT COUNT(*) FROM source WHERE origin='own' AND id<>?", (sid,)).fetchone()[0] >= MAX_UPLOADS:
+                if db.execute("SELECT COUNT(*) FROM source WHERE origin='own' AND id NOT IN (?,?)", (sid, replace)).fetchone()[0] >= MAX_UPLOADS:
                     raise ValueError(f'追加できる資料は{MAX_UPLOADS}件までです。')
-                self._register(db, {'id': sid, 'title': title, 'publisher': '自分で追加', 'url': None, 'lang': lang, 'topic': '追加した資料'}, 'own')
+                if replace and not db.execute("SELECT 1 FROM source WHERE id=? AND origin='own'", (replace,)).fetchone():
+                    raise ValueError('差し替える資料が見つかりません。')
+                self._register(db, {'id': sid, 'title': title, 'publisher': '自分で追加', 'url': None, 'lang': lang, 'topic': topic}, 'own')
             self.index(sid, target)
+        if replace and replace != sid:
+            self.remove(replace)
         return sid
+
+    def add_law(self, law_id, find=laws.find):
+        """Add a law or ordinance by its e-Gov id. Its text is fetched by the loop."""
+        if not laws.LAW_ID.fullmatch(str(law_id)):
+            raise ValueError('法令の指定が不正です。')
+        url = laws.PAGE + law_id
+        with self.connect() as db:
+            if db.execute('SELECT 1 FROM source WHERE url=?', (url,)).fetchone():
+                raise ValueError('この法令は、もう入っています。')
+            if db.execute("SELECT COUNT(*) FROM source WHERE origin='law'").fetchone()[0] >= MAX_LAWS:
+                raise ValueError(f'追加できる法令は{MAX_LAWS}件までです。')
+        law = next((x for x in find(law_id=law_id) if x['id'] == law_id), None)
+        if not law:
+            raise ValueError('この法令は見つかりませんでした。')
+        with self.connect() as db:
+            self._register(db, {'id': 'law-' + law_id.lower(), 'title': law['title'], 'publisher': 'e-Gov法令検索', 'url': url, 'lang': 'ja', 'topic': RULES}, 'law')
 
     def remove(self, sid):
         with self.connect() as db:
-            if not db.execute("SELECT 1 FROM source WHERE id=? AND origin='own'", (sid,)).fetchone():
+            if not db.execute("SELECT 1 FROM source WHERE id=? AND origin IN ('own','law')", (sid,)).fetchone():
                 raise ValueError('消せるのは、自分で追加した資料だけです。')
             self._drop(db, sid)
 
-    def status(self):
+    def change(self, sid, body):
+        """Use or rest a source, or rename and refile one the operator added."""
+        if not isinstance(body, dict) or not body or set(body) - {'enabled', 'title', 'topic'}:
+            raise ValueError('変更の内容が不正です。')
         with self.connect() as db:
-            rows = db.execute('SELECT id,title,publisher,url,lang,topic,origin,fetched,error,passages FROM source ORDER BY origin, rowid').fetchall()
-        keys = ('id', 'title', 'publisher', 'url', 'lang', 'topic', 'origin', 'fetched_at', 'error', 'passages')
-        return [{**dict(zip(keys, r)), 'fetched_at': utc(r[7])} for r in rows]
+            row = db.execute('SELECT title, topic, origin FROM source WHERE id=?', (sid,)).fetchone()
+            if not row:
+                raise ValueError('資料が見つかりません。')
+            if 'enabled' in body:
+                if not isinstance(body['enabled'], bool):
+                    raise ValueError('変更の内容が不正です。')
+                db.execute('UPDATE source SET enabled=? WHERE id=?', (body['enabled'], sid))
+            if 'title' in body or 'topic' in body:
+                if row[2] != 'own':
+                    raise ValueError('名前と分類を変えられるのは、自分で追加したファイルだけです。')
+                topic = body.get('topic', row[1])
+                title = self.label(body.get('title', row[0]), topic)
+                db.execute('UPDATE source SET title=?, topic=? WHERE id=?', (title, topic, sid))
+                for rowid, heading, text in db.execute('SELECT rowid, heading, text FROM passage WHERE sid=?', (sid,)).fetchall():  # the title is searched too
+                    db.execute('UPDATE passage SET tokens=?, chars=? WHERE rowid=?', (tokens(f'{title} {heading} {heading} {text}'), singles(f'{title} {heading} {text}'), rowid))
 
-    def search(self, queries, limit=6, airports=()):
+    def again(self, sid=None):
+        """Have the loop fetch one source now, or every source that failed."""
+        with self.connect() as db:
+            if sid is None:
+                db.execute('UPDATE source SET next=0 WHERE url IS NOT NULL AND enabled AND error IS NOT NULL')
+            elif not db.execute('UPDATE source SET next=0 WHERE id=? AND url IS NOT NULL AND enabled', (sid,)).rowcount:
+                raise ValueError('この資料は、取り直せません。')
+
+    def status(self, now=None):
+        now = time.time() if now is None else now
+        with self.connect() as db:
+            rows = db.execute('SELECT id,title,publisher,url,lang,topic,origin,fetched,error,passages,enabled,version,next FROM source ORDER BY origin, rowid').fetchall()
+        keys = ('id', 'title', 'publisher', 'url', 'lang', 'topic', 'origin', 'fetched_at', 'error', 'passages', 'enabled', 'version', 'next_at')
+        order = {t: i for i, t in enumerate(TOPICS)}
+        out = [{**dict(zip(keys, r)), 'fetched_at': utc(r[7]), 'enabled': bool(r[10]), 'next_at': utc(r[12]) if r[3] and r[12] else None,
+                'waiting': bool(r[3] and r[10] and r[12] <= now)} for r in rows]
+        return sorted(out, key=lambda s: order.get(s['topic'], len(order)))
+
+    def contents(self, sid, start=0, count=40):
+        """The passages of one source in order, to see what was really read from it."""
+        with self.connect() as db:
+            source = db.execute('SELECT title, passages FROM source WHERE id=?', (sid,)).fetchone()
+            if not source:
+                return None
+            rows = db.execute(f'{SELECT} WHERE p.sid=? ORDER BY p.rowid LIMIT ? OFFSET ?', (sid, count, start)).fetchall()
+        return {'title': source[0], 'total': source[1], 'start': start, 'passages': [excerpt(*r) for r in rows]}
+
+    def named(self, db, text, limit):
+        """The articles that one question names, from the law it names (or from every law)."""
+        text, wanted = normal(text), []
+        held = db.execute('SELECT id, title FROM source WHERE enabled AND url LIKE ? ORDER BY origin, rowid', (laws.PAGE + '%',)).fetchall()
+        names = {title: [sid] for sid, title in held}
+        for short in ('施行規則', '施行令'):
+            names[short] = [sid for sid, title in held if title.endswith(short)]
+        said = [(m.start(), m.end(), names[m[0]]) for m in re.finditer('|'.join(map(re.escape, sorted(names, key=len, reverse=True))), text)]
+        for at, heading in laws.articles(text):
+            wanted.append((heading, next((sids for start, end, sids in reversed(said) if end <= at), [sid for sid, _ in held])))  # the law named last before it
+        out = []
+        for heading, sids in wanted:
+            for sid in sids:
+                out += db.execute(f'{SELECT} WHERE p.sid=? AND (p.heading=? OR p.heading LIKE ?) ORDER BY p.rowid LIMIT 3', (sid, heading, heading + '（%')).fetchall()
+        return out[:limit]
+
+    def articles(self, references):
+        """The text of articles given by law and number, and nothing else."""
+        with self.connect() as db:
+            return [excerpt(*r) for q in references for r in self.named(db, q, 3)]
+
+    def search(self, queries, limit=6, airports=(), rules=None):
         """The best passages, Japanese and English ranked apart because their scores do not compare.
 
-        Climatology is only searched for the given airports.
+        Climatology is only searched for the given airports. rules: True for the rules only, False for everything else.
         """
-        expression = match([str(q)[:200] for q in queries][:12])
+        queries = [str(q)[:200] for q in queries][:12]
+        expression = match(queries)
         if not expression:
             return []
         allowed = ['climate-' + c for c in airports]
-        found = {}
+        found, which = {}, {None: '', True: f"AND s.topic='{RULES}'", False: f"AND s.topic<>'{RULES}'"}[rules]
         with self.connect() as db:
+            named = [] if rules is False else list({r[0]: r for q in queries for r in self.named(db, q, limit)}.values())[:limit]
+            first = {r[0] for r in named}
             for lang, share in (('ja', limit - limit // 3), ('en', limit // 3)):
                 rows = db.execute(
-                    'SELECT p.rowid, p.sid, p.page, p.heading, p.text, s.title, s.publisher, s.url FROM passage p JOIN source s ON s.id=p.sid '
-                    f"WHERE passage MATCH ? AND p.lang=? AND (s.origin<>'climate' OR p.sid IN ({','.join('?' * len(allowed))})) ORDER BY bm25(passage) LIMIT 40",
+                    f"{SELECT} WHERE passage MATCH ? AND s.enabled {which} AND p.lang=? AND (s.origin<>'climate' OR p.sid IN ({','.join('?' * len(allowed))})) ORDER BY bm25(passage) LIMIT 40",
                     (expression, lang, *allowed)).fetchall()
                 chosen, per = [], {}
                 for r in rows:
-                    if per.get(r[1], 0) < 2:  # no single book fills the list
+                    if r[0] not in first and per.get(r[1], 0) < 2:  # no single book fills the list
                         per[r[1]] = per.get(r[1], 0) + 1
                         chosen.append(r)
                 found[lang] = chosen
+        limit -= len(named)
         ja, en = found['ja'], found['en']
         take = min(len(en), max(limit // 3, limit - len(ja)))
-        return [excerpt(*r) for r in ja[:limit - take] + en[:take]]
+        return [excerpt(*r) for r in named + ja[:limit - take] + en[:take]]
 
     def climate_month(self, code, month):
         """JMA's table of how often low visibility or cloud occurs at this airport in this month, by hour (UTC)."""
         with self.connect() as db:
-            rows = db.execute('SELECT p.rowid, p.sid, p.page, p.heading, p.text, s.title, s.publisher, s.url FROM passage p JOIN source s ON s.id=p.sid '
-                              'WHERE p.sid=? ORDER BY p.rowid LIMIT 40', ('climate-' + code,)).fetchall()
+            rows = db.execute(f'{SELECT} WHERE p.sid=? AND s.enabled ORDER BY p.rowid LIMIT 40', ('climate-' + code,)).fetchall()
         for r in rows:
             if 'モデルA' in r[4] and re.search(rf'月\s*:\s*{month}月', r[4]):
                 return excerpt(*r)
         return None
 
 
-def excerpt(rowid, sid, page, heading, text, title, publisher, url):
-    return {'id': f'doc:{rowid}', 'source': sid, 'title': title, 'publisher': publisher, 'page': page, 'heading': heading, 'text': text,
+def excerpt(rowid, sid, page, heading, text, title, publisher, url, version):
+    if laws.is_law(url):  # a law has no pages: the place is its article on the e-Gov page
+        url, page = f'{url}#{page}' if page else url, None
+    return {'id': f'doc:{rowid}', 'source': sid, 'title': title, 'publisher': publisher, 'version': version, 'page': page, 'heading': heading, 'text': text,
             'url': f'{url}#page={page}' if url and page else url}
