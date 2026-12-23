@@ -15,7 +15,7 @@ import urllib.request
 from . import charts, collector, flight, taf
 from .forecaster import changed
 
-CHART_SECONDS = 600  # how long the answer about the charts of one document is kept
+CHART_SECONDS = 170  # how long the answer about the charts of one document is kept
 _seen, _lock = {}, threading.Lock()
 
 
