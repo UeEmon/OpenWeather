@@ -17,7 +17,7 @@ from .library import LIMIT
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 16384
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html'}
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html'}
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
 
@@ -42,6 +42,11 @@ def handler(app):
             if path == '/api/library/search':
                 words = (query.get('q') or [''])[0].strip()[:200]
                 return self.json(200, {'found': app.library.search([words], 9, STATIONS) if words else []})
+            if path == '/api/atlas':
+                return self.json(200, app.atlas.overview())
+            if m := re.fullmatch(r'/api/atlas/([^/]+)', path):
+                target = app.atlas.file(m[1])
+                return self.file(target, 'private, max-age=86400') if target else self.missing()
             if path == '/api/documents':
                 return self.json(200, {'documents': app.documents.list()})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):

@@ -37,7 +37,7 @@ export function passage(p) {
 }
 
 export function header(current) {
-  const pages = [['/', 'ブリーフィング'], ['/library', '資料'], ['/settings', '設定']];
+  const pages = [['/', 'ブリーフィング'], ['/charts', '気象図'], ['/library', '資料'], ['/settings', '設定']];
   document.body.prepend(el('header', {class: 'top'}, el('div', {}, el('a', {class: 'brand', href: '/'}, 'CAVOK'),
     el('nav', {'aria-label': '画面'}, pages.map(([href, name]) => el('a', {href, 'aria-current': href === current ? 'page' : null}, name))))));
 }
