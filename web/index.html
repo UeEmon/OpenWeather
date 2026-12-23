@@ -24,10 +24,12 @@
 <label class="wide">巡航高度 ft（任意）<input type="number" name="altitude" inputmode="numeric" min="500" max="60000" step="100" placeholder="例 24000"></label>
 </div>
 <p class="muted" id="permit" hidden>非公共用ヘリポートと場外離着陸場は、管理者の承諾と国の許可を別に確かめてください。CAVOKは確認しません。</p>
+<section class="stack" id="route">
+<h2>ルート</h2>
+</section>
 <details>
-<summary>経由地点・図・AIを指定する</summary>
+<summary>図・AIを指定する</summary>
 <div class="stack">
-<label>経由地点（1行に 緯度, 経度, 名前）<textarea name="waypoints" rows="3" placeholder="37.95, 139.11, 新潟"></textarea></label>
 <label class="check"><input type="checkbox" name="detail">高層天気図などの詳細な図も必ず入れる</label>
 <div class="fields" id="ai"></div>
 </div>

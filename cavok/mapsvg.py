@@ -99,8 +99,12 @@ def overlay(view, bundle, focus=None, size=17):
             out.append(f'<polygon points="{pts}" fill="#d7263d" fill-opacity="{0.35 if strong else 0.15}" stroke="#d7263d" stroke-width="{3 if strong else 2}"/>')
     line = ' '.join('%.1f,%.1f' % view.xy(*p) for p in bundle['route'])
     out.append(f'<polyline points="{line}" fill="none" stroke="#0d2233" stroke-width="8" stroke-opacity=".7"/><polyline points="{line}" fill="none" stroke="#ffb000" stroke-width="4"/>')
-    for w in bundle['request']['waypoints']:
+    points = bundle['request']['waypoints']
+    for w, following in zip(points, [*points[1:], None]):
         x, y = view.xy(w['lat'], w['lon'])
+        if w.get('via') and following and following.get('via') == w['via']:  # only passed on the same airway: a small dot without a name
+            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="#ffb000" stroke="#0d2233" stroke-width="1"/>')
+            continue
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#ffb000" stroke="#0d2233" stroke-width="2"/>' + tag(x, y - 13, w['name'], size - 4))
     for role, a in bundle['airports'].items():
         x, y = view.xy(a['lat'], a['lon'])

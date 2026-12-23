@@ -11,7 +11,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, places, providers
+from . import documents, forecaster, mapsvg, places, providers, routes
 from .library import LIMIT
 from .places import KINDS, PLACES, STATIONS
 
@@ -30,13 +30,17 @@ def handler(app):
             if path == '/health':
                 return self.json(200, {'status': 'alive'})
             if path == '/api/stations':
-                return self.json(200, {'kinds': KINDS, 'places': {c: {k: p[k] for k in ('name', 'kind', 'jma')} for c, p in PLACES.items()}})
+                return self.json(200, {'kinds': KINDS, 'places': {c: {k: p[k] for k in ('name', 'kind', 'jma', 'lat', 'lon')} for c, p in PLACES.items()}})
             if path == '/api/place':
                 words = (query.get('q') or [''])[0].strip()[:100]
                 try:
                     return self.json(200, {'places': places.search(words) if words else []})
                 except (OSError, ValueError):
                     return self.json(502, {'error': '住所の検索につながりません。緯度と経度を入れてください。'})
+            if path == '/api/airways':
+                return self.json(200, routes.AIRWAYS)
+            if m := re.fullmatch(r'/api/tile/([4-8])/(\d{1,3})/(\d{1,3})', path):
+                return self.tile(*map(int, m.groups()))
             if path == '/api/sources':
                 return self.json(200, app.store.status())
             if path == '/api/options':
@@ -82,6 +86,8 @@ def handler(app):
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body))
+                if path == '/api/routes':
+                    return self.json(200, routes.answer(body, app.store.read))
                 if path == '/api/keys':
                     status = providers.save_keys(body)
                     logging.info('API keys changed: %s', ', '.join(sorted(body)))
@@ -104,6 +110,18 @@ def handler(app):
             except ValueError as exc:  # includes RequestError
                 message = 'JSONの形式が不正です。' if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)) else str(exc)
                 return self.json(400, {'error': message})
+
+        def tile(self, z, x, y):
+            """The background map of the plan screen. Only around Japan, so this is not an open relay."""
+            south, west, north, east = mapsvg.JAPAN
+            if not (mapsvg.x_of(west, z) // 256 <= x <= mapsvg.x_of(east, z) // 256 and mapsvg.y_of(north, z) // 256 <= y <= mapsvg.y_of(south, z) // 256):
+                return self.missing()
+            try:
+                raw = app.atlas.tile(mapsvg.GSI.format(z=z, x=x, y=y))
+            except (OSError, ValueError):
+                return self.missing()
+            self.start(200, 'image/png', 'private, max-age=604800', len(raw))
+            self.wfile.write(raw)
 
         def body(self, limit):
             size = int(self.headers.get('Content-Length') or 0)

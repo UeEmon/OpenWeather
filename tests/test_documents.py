@@ -95,6 +95,17 @@ class EndToEnd(unittest.TestCase):
         self.app.documents.build(did)
         return did
 
+    def test_route_candidates_and_map_background(self):
+        with mock.patch('cavok.collector.download', side_effect=OSError):
+            code, raw, _ = self.call('/api/routes', PLAN)
+        self.assertEqual((code, json.loads(raw)['routes'][-1]['direct']), (200, True))
+        self.assertEqual(self.call('/api/routes', {**PLAN, 'section': [0, 9]})[0], 400)
+        self.assertIn('RJTT', json.loads(self.call('/api/stations')[1])['places'])
+        self.assertIn('segments', json.loads(self.call('/api/airways')[1]))
+        with mock.patch.object(self.app.atlas, 'tile', return_value=png()) as tile:
+            self.assertEqual([self.call('/api/tile/' + t)[0] for t in ('6/56/25', '6/0/0', '9/440/200')], [200, 404, 404])
+            tile.assert_called_once()
+
     def test_document_without_network_or_ai_says_what_is_missing(self):
         did = self.made()
         found = json.loads(self.call(f'/api/documents/{did}')[1])
