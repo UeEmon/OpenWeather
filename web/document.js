@@ -41,7 +41,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p) {
@@ -68,11 +68,22 @@ function nearby(a, role) {
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
 }
 
+// The weather at a point with no aerodrome nearby, item by item: the AI's reading of the charts, then what the code read and the model says.
+function reading(f) {
+  const said = doc.result.places?.find(p => p.role === f.role);
+  const from = l => charts.get(l.chart)?.available ? el('button', {type: 'button', class: 'cite', onclick: () => zoom(charts.get(l.chart))}, l.source) : el('b', {}, l.source);
+  const line = l => el('li', {}, from(l), '　', l.text, l.gap_hours && Math.abs(l.gap_hours) >= 1 ? `（滞空の${Math.abs(l.gap_hours)}時間${l.gap_hours < 0 ? '前' : '後'}の図）` : '');
+  return [said && text(said.overview), el('h4', {}, '気象図から読んだ滞空中の天気'),
+    el('dl', {class: 'reading'}, f.items.map(({item, title, lines}) => [el('dt', {}, title), el('dd', {}, said && [text(said[item].text), cites(said[item].charts)],
+      lines.length ? el('ul', {}, lines.map(line)) : !said && el('p', {class: 'muted'}, '今ある図からは読み取れません。'))])),
+    el('p', {class: 'muted'}, f.note)];
+}
+
 // A point where the flight stays has no reports of its own, only those of an aerodrome nearby.
 function over(role) {
-  const a = doc.airports[role], said = doc.result.airports.find(x => x.role === role);
+  const a = doc.airports[role], said = doc.result.airports.find(x => x.role === role), read = facts.get('point:' + role.replaceAll('_', '-'));
   return el('article', {class: 'airport', id: 'airport-' + a.icao}, el('h3', {}, `${ROLES[role]}　${a.name}　${clock(a.at)}〜${clock(a.until).split(' ')[1]}の上空`), said && text(said.explanation),
-    nearby(a, role) || el('p', {class: 'muted'}, '100km以内の空港に、実況も予報もありません。気象図と「経路と上空」で確かめてください。'));
+    nearby(a, role), read ? reading(read) : a.near?.taf ? null : el('p', {class: 'muted'}, '100km以内の空港に、実況も予報もありません。気象図と「経路と上空」で確かめてください。'));
 }
 
 function airport(role) {

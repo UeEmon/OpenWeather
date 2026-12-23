@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from . import providers
+from . import point, providers
 from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
 
@@ -16,7 +16,7 @@ LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（約3分）'}
 CHARS_PER_SECOND = 6.5
 PLACES_SHOWN = 3  # on one slide
 NUMBER = r'(?:FL)?[0-9０-９](?:[0-9０-９,.:/〜～+-]*[0-9０-９])?'
-UNIT = r'(?:hPa|kt/1,000ft|kt|ft|km|NM|海里|m(?![a-z])|℃|°|度|%|％|時間|時|分|秒|年|月|日|件|地点|枚)'
+UNIT = r'(?:hPa|mm/h|mm|kt/1,000ft|kt|ft|km|NM|海里|m(?![a-z])|℃|°|度|%|％|時間|時|分|秒|年|月|日|件|地点|枚)'
 FIGURE = re.compile(rf'\d+/\d+ \d+:\d+(?: JST)?|(?:{NUMBER}{UNIT}?)+')
 TOKEN = re.compile(r'\{\{([a-z0-9_]+)\}\}')
 KANJI_FIGURE = re.compile(r'[〇一二三四五六七八九十百千万]+(?:フィート|ノット|キロ|メートル|海里|マイル|ヘクトパスカル|度|時|分|月|日|パーセント)')
@@ -76,9 +76,17 @@ def source(document, role):
     return (borrowed, near) if borrowed else (own, None)
 
 
+def reading(document, role):
+    """What the charts say of a point where the flight stays with no forecast nearby, or None."""
+    return next((f for f in document['facts'] if f['type'] == '滞空地点の解析' and f['role'] == role and f['available']), None)
+
+
 def airport_words(document, role):
     airport, (judged, near) = document['airports'][role], source(document, role)
     start = f"{ROLES[role]}の{airport['name']}は、"
+    if read := reading(document, role):
+        words = point.sentences(read)
+        return [start + '近くに予報のある空港がないため、気象図と数値予報から読み取りました。', *(words or ['コードで読み取れる値はありません。資料の図で確かめてください。'])]
     if not judged['available'] and airport.get('kind') == 'point':
         return [start + '近くに予報のある空港がないため、天気の予報を示せません。']
     if not judged['available']:
@@ -116,7 +124,7 @@ def route_words(document, ending=''):
         out.append(f'{words}上空の風と気温の予報は、取得できていません。')
     found = (document['back'] if ending else document).get('detour')
     if found:
-        out.append(f"{words}計画の経路は、{found['reasons'][0]}予報です。" + (f"代替の経路か高度の候補を{len(found['routes'])}件、資料に示しています。" if found['routes'] else '代替の候補は見つかっていません。'))
+        out.append(f"{words}計画の経路は、{found['reasons'][0].removesuffix('予報')}予報です。" + (f"代替の経路か高度の候補を{len(found['routes'])}件、資料に示しています。" if found['routes'] else '代替の候補は見つかっていません。'))
     if ending:
         return out  # the reports below were told for both ways
     for kind, none in (('SIGMET', '経路の近くの国際SIGMETは、集めたデータにありません。発表がないことの保証ではありません。'), ('航空機からの報告', '')):
@@ -162,6 +170,7 @@ def chapters(document, length):
             chart = next((pictures[c] for c in (*p['charts'], 'chart:radar', 'chart:surface-now') if c in pictures), None)
             add(f'point{n}', 'point', p['title'], 24, [whole(p)], [p['when'], p['impact'], p['check']], point=p, chart=chart, number=(n, len(points)))
     said = {a['role']: a['explanation'] for a in result['airports']}
+    said.update({p['role']: ' '.join([p['overview'], *(p[k]['text'] for k in point.ITEMS)]) for p in result.get('places', [])})
     roles = list(document['airports'])
     for n in range(0, len(roles), PLACES_SHOWN):
         part = roles[n:n + PLACES_SHOWN]

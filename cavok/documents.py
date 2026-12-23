@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, detour, flight, mapsvg, providers, routes, script, video
+from . import analysis, charts, detour, flight, mapsvg, point, providers, routes, script, video
 from .flight import RequestError
 from .taf import JST
 
@@ -166,6 +166,8 @@ class Documents:
         self.status(did, step='charts', progress=[0, 0])
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
+        read = point.facts(bundle, found)
+        bundle['attention'], bundle['facts'] = point.points(bundle, read, found), bundle['facts'] + read
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle))
         mapsvg.to_png(svg, folder / 'route.png')
         self.status(did, step='grounding', progress=None)

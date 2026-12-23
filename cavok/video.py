@@ -213,6 +213,13 @@ def airports(s, document, chapter):
         s.text(LEFT + 18, y + 30, ROLES[role], 16, MUTED)
         s.text(LEFT + 34 + 16 * max(2, len(ROLES[role])), y + 31, airport['name'], 23, bold=True, em=13)
         s.text(LEFT + 18, y + 56, f"参考 {near['name']}（約{near['km']}km）" if near else (airport['icao'] if airport['icao'].isalpha() else ''), 15, ACCENT if near else MUTED, em=22)
+        if read := script.reading(document, role):
+            told = [(item['title'], next((f"{l['source'].split('（')[0]}: {l['text']}" for l in item['lines'] if script.point.told(l)), '図からは読み取れません')) for item in read['items']]
+            for n, (title, words) in enumerate(told):
+                line = y + 26 + n * (h - 30) / (len(told) - 1)
+                s.text(x0, line, title, 15, MUTED)
+                s.text(x0 + 96, line, words, 15, em=42)
+            continue
         if not judged['available']:
             s.text(x0, y + h / 2 + 8, '予報がないため判定できていません', 21, MUTED)
             continue

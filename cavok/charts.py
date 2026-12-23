@@ -11,6 +11,7 @@ import email.utils
 import json
 import logging
 import re
+import struct
 import subprocess
 import threading
 import time
@@ -18,7 +19,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import mapsvg, taf
+from . import mapsvg, point, taf
 from .collector import USER_AGENT
 from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
@@ -27,11 +28,12 @@ AIRINFO = 'https://www.data.jma.go.jp/airinfo/'
 BOSAI = 'https://www.jma.go.jp/bosai/'
 H = 3600
 LOW_LEVEL_FT, HELICOPTER_FT = 15000, 3000  # a helicopter without a planned altitude is taken to fly low
+SOON_HOURS = 12  # what satellite and radar show now says little about a stay later than this
 CACHE_SECONDS = 600
 WORKERS = 4
 LIMIT = 8 * 1024 * 1024
 AREA_CODES = [c for c, p in PLACES.items() if c.isalpha() and p['kind'] == 'civil']
-GROUPS = {'observe': '実況をつかむ', 'upper': '上空の構造を読む', 'hazard': '悪天域を高度つきで特定する', 'aerodrome': '空港の予報を時刻に当てはめる'}
+GROUPS = {'point': '滞空する地点を読む', 'observe': '実況をつかむ', 'upper': '上空の構造を読む', 'hazard': '悪天域を高度つきで特定する', 'aerodrome': '空港の予報を時刻に当てはめる'}
 LEVELS = {'standard': '標準', 'plan': '計画による', 'detail': '詳細'}
 _cache, _lock = {}, threading.Lock()
 
@@ -188,6 +190,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
     if detail:
         chart('elements', '国内悪天12時間予想図 FBJP112〜412', 'hazard', 'detail', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '左上からジェット軸と鉛直シアー、前線と湿り、着氷域と0℃線、雲量',
               '悪天予想図で気になった区域の、シアーの強さと着氷域を確かめます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], middle), reason)
+    out += spots(bundle, now)
     seen = set()
     held = {a['icao'] for a in bundle['airports'].values()}
     for role, name in (*((r, ROLES[r]) for r in bundle['airports'] if r not in (BACK + 'departure', BACK + 'arrival')), *((c, '質問の') for c in extra if c not in held)):
@@ -215,6 +218,45 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
     return out
 
 
+def spots(bundle, now):
+    """Charts cut out around each point where the flight stays with no forecast nearby: [chart]. One picture serves two visits to the same point."""
+    out, held = [], {}
+    nwp = AIRINFO + 'data/pict/nwp/'
+    for role, place in point.alone(bundle):
+        where, name, since, until = (place['lat'], place['lon']), place['name'], epoch(place['at']), epoch(place['until'])
+        near = since - now < SOON_HOURS * H
+        middle, why = (since + until) / 2, '100km以内に予報のある空港がなく、地点の天気を図から読むため'
+        moments = [middle] if until - since < 3 * H else [since, middle, until]  # the three-hourly charts of a long stay
+
+        def add(kind, title, page, what, how, candidates=(), target=middle, nth=0, **more):
+            if candidates and abs(point.away_hours(candidates[0][2], since, until)) > point.USABLE_HOURS:
+                return  # not issued yet for that time, or too late
+            key = (where, kind, tuple(candidates[:1]))
+            if key in held:
+                roles = held[key]['spot']['roles']
+                return role in roles or roles.append(role)
+            held[key] = {'id': f"chart:spot-{role.replace('_', '-')}-{kind}" + (f'-{nth + 1}' if nth else ''), 'name': f'{name}　{title}', 'group': 'point', 'level': 'plan', 'page': page, 'what': what, 'how': how, 'why': why,
+                         'target': target, 'candidates': list(candidates), 'spot': {'kind': kind, 'name': name, 'lat': place['lat'], 'lon': place['lon'], 'roles': [role]}, 'verify': 24, **more}
+            out.append(held[key])
+
+        area = point.low_area(*where)
+        for n, t in enumerate(moments if area else []):
+            add('low', f'下層悪天予想図 {point.LOW[area][0]}', AIRINFO + 'data/awfo_low-level_sigwx.html', '印が地点。左は降水（緑が雨、紫が雪）・発雷・並の乱気流域、右は視程（薄い橙が5km未満、濃い橙が1km未満）・雲の範囲・0℃線。地上〜15,000ftの予想',
+                '波形の線が雲の範囲で、横線の上の数字が雲頂、下が雲底です（100ft単位。XXXは15,000ftより上）。印を囲む範囲の数字を読みます。',
+                issues(lambda b, o: f'{AIRINFO}data/pict/low-level_sigwx/{area}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], t, 4), t, n, verify=4, area=area)
+        for n, t in enumerate(moments if point.shows(point.ELEMENTS, point.ELEMENTS_FRAME, *where) else []):
+            add('elements', '国内悪天12時間予想図', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '印が地点。左上はジェット軸・鉛直シアー・積乱雲（CB）の可能域、右上は前線と700hPaの湿り（波形の線の内側）、左下は0℃線と着氷域、右下は雲量の指数',
+                '右下の数字が、下層・中層・上層（400hPa）の雲の組み合わせを表します。印に最も近い数字を読みます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], t), t, n)
+        found = [c for sheet, offsets in (('fxfe502', [12, 24]), ('fxfe504', [36, 48])) for c in issues(lambda b, o: f'{BOSAI}numericmap/data/nwpmap/{sheet}_{hour(b)}.pdf', now, 12, 4 * H, offsets, middle)]
+        point.shows(point.SURFACE, point.SURFACE_FRAME, *where) and add('surface', '地上気圧・降水量・風の予想図', BOSAI + 'numericmap/#type=nwp', '印が地点。実線は気圧、破線は前12時間の降水量（mm）、矢羽は地上（海上）の風の予想',
+            '印に近い矢羽の軸の向きが風の吹いてくる方向で、短い羽根が5kt、長い羽根が10kt、三角の旗が50ktです。矢羽の間は、周りの矢羽と等圧線の間隔から読みます。',
+            sorted(found, key=lambda c: (abs(c[2] - middle), -c[1])), width=point.SURFACE_WIDTH)
+        for kind, title, page, what, how in (('satellite', '気象衛星ひまわり 赤外画像', 'map.html#contents=himawari', '地点の周りの、今の雲。白いほど雲頂が高く冷たい', '地点の雲が白く厚いか、灰色の低い雲か、雲がないかを見ます。低い雲や霧は写りにくい画像です。'),
+                                                    ('radar', 'レーダー 降水の強さ', 'nowc/', '地点の周りの、今の降水の強さ', '地点へ近づく降水がないかを見ます。陸から遠い海上の弱い雨は、写らないことがあります。')) if near else ():
+            add(kind, title, BOSAI + page, what, how, target=now, tiles=kind)
+    return out
+
+
 def settle(chart, modified, base, valid):
     """The times a downloaded file really shows, or None when it is another issue than expected."""
     kind = chart['verify']
@@ -227,10 +269,10 @@ def settle(chart, modified, base, valid):
     return (base, valid) if modified and base <= modified < base + kind * H else None
 
 
-def to_png(raw, path):
+def to_png(raw, path, width=1800):
     """Store PNG as it is; render a PDF chart at a size that keeps the figures readable."""
     if raw.startswith(b'%PDF'):
-        done = subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to', '1800', '-', str(path.with_suffix(''))], input=raw, capture_output=True, timeout=60)
+        done = subprocess.run(['pdftoppm', '-png', '-singlefile', '-scale-to', str(width), '-', str(path.with_suffix(''))], input=raw, capture_output=True, timeout=60)
         if done.returncode or not path.exists():
             raise ValueError('PDF変換に失敗しました')
     elif raw.startswith(b'\x89PNG'):
@@ -251,21 +293,33 @@ def tile_chart(chart, bundle, path, get):
         t = max(times, key=lambda x: x['validtime'])
         layers = [('image/png', mapsvg.GSI), ('image/png', f"{BOSAI}jmatile/data/nowc/{t['basetime']}/none/{t['validtime']}/surf/hrpns/{{z}}/{{x}}/{{y}}.png")]
         zooms = (5, 8)
-    svg, used = mapsvg.route_map(bundle, 1200, 900, layers, lambda url: get(url)[0], zooms, dark=chart['tiles'] == 'satellite')
+    where = chart.get('spot')
+    reach = {'satellite': 4, 'radar': 1.6}[chart['tiles']]
+    box = where and (where['lat'] - reach, where['lon'] - reach * 1.6, where['lat'] + reach, where['lon'] + reach * 1.6)
+    svg, used = mapsvg.route_map(bundle, 1200, 900, layers, lambda url: get(url)[0], zooms, dark=chart['tiles'] == 'satellite', box=box)
     if layers[-1][1] not in used:
         raise ValueError('画像のタイルを取得できません')
     mapsvg.to_png(svg, path)
     valid = dt.datetime.strptime(t['validtime'], '%Y%m%d%H%M%S').replace(tzinfo=dt.timezone.utc).timestamp()
-    return valid, valid, mapsvg.GSI in used
+    reading = None
+    if where and chart['tiles'] == 'radar':
+        try:
+            reading = point.read_radar(where, layers[-1][1], lambda url: get(url)[0])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:  # the picture itself is good
+            logging.warning('radar at %s failed: %s', chart['id'], type(exc).__name__)
+    return valid, valid, mapsvg.GSI in used, reading
 
 
 def fetch_one(chart, bundle, folder, name, get):
     entry = {k: chart[k] for k in ('id', 'name', 'group', 'level', 'page', 'what', 'how', 'why')}
     entry.update(available=False, credit=f"出典：気象庁ホームページ（{chart['page']}）")
     base = valid = None
+    if where := chart.get('spot'):
+        entry['spot'] = where
     try:
         if 'tiles' in chart:
-            base, valid, gsi = tile_chart(chart, bundle, folder / name, get)
+            base, valid, gsi, reading = tile_chart(chart, bundle, folder / name, get)
+            entry['reading'] = reading
             entry.update(available=True, credit=f"気象庁ホームページ（{chart['page']}）の画像に経路を重ねて作成" + ('。背景：国土地理院 淡色地図' if gsi else ''))
         else:
             for url, issued, shown in chart['candidates'][:6]:
@@ -277,21 +331,35 @@ def fetch_one(chart, bundle, folder, name, get):
                     raise
                 times = settle(chart, modified, issued, shown)
                 if times:
-                    to_png(raw, folder / name)
                     base, valid = times
+                    if where:
+                        entry['reading'] = cut_out(chart, raw, folder / name, valid - base)
+                        entry['credit'] = f"気象庁ホームページ（{chart['page']}）の図を地点の周りで切り抜き、印を重ねて作成"
+                    else:
+                        to_png(raw, folder / name)
                     entry['available'] = True
                     if chart['id'] == 'chart:discussion':
                         entry['text'] = pdf_text(raw)
                     break
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as exc:
         logging.warning('chart %s failed: %s', chart['id'], type(exc).__name__)
         entry['available'] = False
     if entry['available']:
         entry.update(file=name, issued_jst=taf.label(base) if base else None, valid_jst=taf.label(valid) if valid else None,
-                     target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
+                     valid=valid, target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
     else:
         entry['note'] = '取得できませんでした。提供元のページで確認してください。'
     return entry
+
+
+def cut_out(chart, raw, path, ahead):
+    """Keep the surroundings of the point, marked, and return what the code can read there."""
+    whole = path.with_name(path.stem + '-whole.png')
+    try:
+        to_png(raw, whole, chart.get('width', 1800))
+        return point.CUT[chart['spot']['kind']](whole, chart['spot'], path, chart.get('area'), ahead)
+    finally:
+        whole.unlink(missing_ok=True)
 
 
 def pdf_text(raw):
