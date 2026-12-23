@@ -252,6 +252,17 @@ class EndToEnd(unittest.TestCase):
         left = {p.name for p in folder.iterdir()}
         self.assertFalse([n for n in left if n.startswith(('slide', 'captions', 'narration', 'speech', 'video.part'))], left)
 
+    def test_no_video_from_a_document_with_the_american_categories(self):
+        did = self.made()
+        path = self.app.documents.root / did / 'document.json'
+        document = documents.read_json(path)
+        for f in document['facts']:
+            if 'worst_at_time' in f:
+                del f['worst_at_time']['severity']
+        documents.write_json(path, document)
+        code, raw, _ = self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'short'})
+        self.assertEqual((code, '作り直して' in raw.decode()), (400, True))
+
     def test_every_slide_is_valid_svg(self):
         import xml.etree.ElementTree as ET
         did = self.made()

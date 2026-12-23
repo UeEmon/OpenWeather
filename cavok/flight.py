@@ -222,9 +222,9 @@ def metar_fact(code, data):
     fact = {'id': f'metar:{code}', 'type': 'METAR', 'station': code}
     if not item:
         return {**fact, 'available': False, 'raw': None, 'note': '実況を取得できていません。' if data is None else '過去2時間の報告がありません（補完しません）。'}
-    keys = ('wdir', 'wspd', 'wgst', 'visib', 'wxString', 'clouds', 'temp', 'dewp', 'altim', 'fltCat')
+    keys = ('wdir', 'wspd', 'wgst', 'visib', 'wxString', 'clouds', 'temp', 'dewp', 'altim')
     return {**fact, 'available': True, 'raw': item['rawOb'], 'time_jst': jst(item['obsTimeIso']), 'stale': data.get('stale', False),
-            'decoded': {k: item[k] for k in keys if item.get(k) not in (None, '')}}
+            'decoded': {**{k: item[k] for k in keys if item.get(k) not in (None, '')}, 'category': taf.observed(item)}}
 
 
 def taf_facts(role, code, when, data):
@@ -240,7 +240,7 @@ def taf_facts(role, code, when, data):
     times = [when] if isinstance(when, str) else when
     judgements = [(t, taf.judge(item, t)) for t in times]
     usable = [(t, j) for t, j in judgements if j['available']]
-    when, result = max(usable, key=lambda x: taf.RANK.get(x[1]['worst_at_time']['category'], -1)) if usable else judgements[0]
+    when, result = max(usable, key=lambda x: -1 if x[1]['worst_at_time']['severity'] is None else x[1]['worst_at_time']['severity']) if usable else judgements[0]
     if usable and len(usable) < len(times):
         result['limits'].append('経由地にいる時間の一部は、TAFの有効期間の外です。')
     if result['available']:
@@ -327,6 +327,9 @@ def model_fact(role, place, get=None):
     return {**fact, 'available': True, 'hours': hours} if usable else {**fact, 'available': False, 'note': '地点の数値予報を取得できていません。'}
 
 
+LIMITS = '視程5,000m未満か、シーリング1,000ft（300m）未満をIMCとする'
+
+
 def add(points, level, place, title, detail, refs, rule):
     points.append({'level': level, 'place': place, 'title': title, 'detail': detail, 'refs': refs, 'rule': rule})
 
@@ -337,19 +340,18 @@ def airport_points(points, place, name, judged):
         return add(points, 'unknown', place, f'{name}の予報を判定できていません', judged['note'], refs, 'データなし')
     now, overall = judged['worst_at_time'], judged['worst_overall']
     text = lambda w: f"視程{w['visibility']}・シーリング{w['ceiling']}" + (f"・{' '.join(w['weather'])}" if w['weather'] else '')
-    rule = 'TAFのBECMG・FMは全て、TEMPO・PROBは予定時刻と直前・直後のもの。区分は米国FAAの表示区分'
-    bad, low = ('IFR', 'LIFR'), taf.RANK
+    rule = 'TAFのBECMG・FMは全て、TEMPO・PROBは予定時刻と直前・直後のもの。' + LIMITS
     storm = any('TS' in w for w in now['weather']) or now['cb']
     if storm:
         add(points, 'warning', place, f'{name}の予定時刻に雷か積乱雲の予報', text(now), refs, rule)
-    if now['category'] in bad:
-        add(points, 'warning', place, f"{name}は予定時刻に最悪{now['category']}", text(now), refs, rule)
-    elif now['category'] == 'MVFR':
-        add(points, 'caution', place, f'{name}は予定時刻に最悪MVFR', text(now), refs, rule)
+    if now['category'] == 'IMC':
+        add(points, 'warning', place, f'{name}は予定時刻に最悪IMC', text(now), refs, rule)
+    elif now['severity'] == 1:
+        add(points, 'caution', place, f'{name}は予定時刻にVMCでも、視程か雲が低め', text(now), refs, rule + '。視程8,000m以下かシーリング3,000ft以下で注意')
     elif now['category'] is None:
-        add(points, 'unknown', place, f'{name}は予定時刻の区分が不明', text(now), refs, rule)
-    if overall['category'] and now['category'] and low[overall['category']] > low[now['category']]:
-        add(points, 'caution', place, f"{name}は前後の時間に{overall['category']}まで悪化", text(overall), refs, rule)
+        add(points, 'unknown', place, f'{name}は予定時刻にVMCかIMCか不明', text(now), refs, rule)
+    if overall['category'] and now['category'] and overall['severity'] > now['severity']:
+        add(points, 'caution', place, f'{name}は前後の時間に' + (f"{now['category']}のままさらに悪化" if overall['category'] == now['category'] else 'IMCまで悪化'), text(overall), refs, rule)
     if any('wind_shear' in s for s in judged['at_time']):
         add(points, 'warning', place, f'{name}に低層ウインドシアーの予報', '、'.join(s['text'] for s in judged['at_time']), refs, 'TAFのWS')
     for limit in judged['limits']:
@@ -359,8 +361,8 @@ def airport_points(points, place, name, judged):
 def metar_points(points, place, name, metar):
     if not metar['available']:
         return add(points, 'unknown', place, f'{name}の実況がありません', metar['note'], [metar['id']], 'データなし')
-    if metar['decoded'].get('fltCat') in ('IFR', 'LIFR'):
-        add(points, 'caution', place, f"{name}は現在{metar['decoded']['fltCat']}", metar['raw'], [metar['id']], '実況。区分は米国FAAの表示区分')
+    if metar['decoded'].get('category') == 'IMC':
+        add(points, 'caution', place, f'{name}は現在IMC', metar['raw'], [metar['id']], '実況。' + LIMITS)
     if re.search(r'\bWS (R\d|ALL RWY)', metar['raw']):
         add(points, 'warning', place, f'{name}で低層ウインドシアーの報告', metar['raw'], [metar['id']], 'METARのWS')
 

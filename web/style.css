@@ -63,7 +63,7 @@ details>summary::-webkit-details-marker{display:none}
 .airport>*+*{margin-top:10px}
 .reading{display:grid;grid-template-columns:7.5em minmax(0,1fr)}.reading>*{border-top:1px solid var(--line);padding:9px 0;margin:0}.reading dt{font-weight:600}.reading ul{margin:0;padding:0;list-style:none;font-size:.88rem;line-height:1.6}.reading li+li{margin-top:5px}.reading p+ul,.reading .cites+ul{margin-top:8px;color:var(--soft)}
 .cat{display:inline-block;color:#fff;font-weight:700;font-size:.84rem;padding:1px 8px;border-radius:4px;background:var(--soft)}
-.cat.VFR{background:var(--vfr)}.cat.MVFR{background:var(--mvfr)}.cat.IFR{background:var(--ifr)}.cat.LIFR{background:var(--lifr)}
+.cat.VMC,.cat.VFR{background:var(--vfr)}.cat.MVFR{background:var(--mvfr)}.cat.IMC,.cat.IFR{background:var(--ifr)}.cat.LIFR{background:var(--lifr)}
 .now{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.now>div{background:var(--wash);border-radius:4px;padding:8px 10px;font-size:.86rem;line-height:1.55}.now>div>span:first-child{display:block;color:var(--soft);font-size:.78rem;font-weight:600}
 .line{position:relative;padding:22px 0 20px}
 .line .track{display:flex;gap:2px;height:30px}
@@ -71,7 +71,7 @@ details>summary::-webkit-details-marker{display:none}
 .line .temp{position:relative;height:18px;margin-top:3px}.line .temp span{position:absolute;top:0;height:16px;border-radius:3px;font-size:.68rem;font-weight:700;line-height:14px;padding-left:4px;overflow:hidden;white-space:nowrap;background:#fff;border:1.5px dashed var(--soft);color:var(--ink)}
 .line .at{position:absolute;top:0;bottom:18px;width:0;border-left:3px solid #ffb000}.line .at b{position:absolute;bottom:100%;transform:translate(-50%,20px);font-size:.75rem;white-space:nowrap;background:var(--paper);padding:0 4px;margin-left:-1px}
 .line .ends{display:flex;justify-content:space-between;font-size:.75rem;color:var(--soft);line-height:1.4;padding-top:4px}
-.VFR-b{background:var(--vfr)!important}.MVFR-b{background:var(--mvfr)!important}.IFR-b{background:var(--ifr)!important}.LIFR-b{background:var(--lifr)!important}
+.VMC-b,.VFR-b{background:var(--vfr)!important}.MVFR-b{background:var(--mvfr)!important}.IMC-b,.IFR-b{background:var(--ifr)!important}.LIFR-b{background:var(--lifr)!important}
 .changes{font-size:.9rem}.changes li{display:grid;grid-template-columns:9.5em 1fr;gap:8px;padding:5px 0;border-top:1px solid var(--line)}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .upper{min-width:680px;width:100%;height:auto;display:block}
