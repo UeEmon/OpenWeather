@@ -152,3 +152,4 @@ input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;bor
 .told{padding:16px 0;border-top:1px solid var(--line)}.told>*+*{margin-top:8px}.words{white-space:pre-wrap;overflow-wrap:anywhere}.told .credit,#with span{overflow-wrap:anywhere}#with{font-size:.82rem;color:var(--soft)}#with input{flex:none}
 .foot{max-width:1240px;margin:auto;padding:0 16px 32px;font-size:.88rem}.foot a{display:inline-block;padding:10px 0;margin-right:24px}
 @media(max-width:1039px){body:has(.open-ask) .foot{padding-bottom:88px}}
+label.button{position:relative;font-size:1rem}label.button:focus-within{outline:3px solid #ffb000;outline-offset:2px}

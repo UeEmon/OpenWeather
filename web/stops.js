@@ -3,8 +3,8 @@ import {el} from './common.js';
 const LIMIT = 5, POINT = 'point';
 
 /* The places a way goes by: an aerodrome to land at, or a point by latitude and longitude to stay over or only to pass.
-   groups(): the choices of aerodromes; places(): what is known of them; changed(): called after every change; explain: with the note on how to use it. */
-export function stopList(root, position, groups, places, changed, explain = true) {
+   groups(): the choices of aerodromes; places(): what is known of them; changed(): called after every change; spots(): the operator's own names for places; explain: with the note on how to use it. */
+export function stopList(root, position, groups, places, changed, spots, explain = true) {
   const list = el('ol', {class: 'stops'}), add = el('button', {type: 'button', class: 'button', onclick: () => { row(); renumber(); }}, '経由地を加える');
   const hint = el('p', {class: 'muted'}, '飛行場か、緯度・経度の地点を加えられます。とどまる時間を入れると、その間の天気も資料に入ります。到着予定は、とどまる時間を含めて入れてください。出発地に戻る飛行は、到着地を出発地と同じにします。');
   let rows = [];
@@ -14,7 +14,9 @@ export function stopList(root, position, groups, places, changed, explain = true
   function row(kept = {}) {
     const kind = el('select', {}), name = el('input', {type: 'text', maxlength: '20', placeholder: '例 訓練海域', value: kept.place ? '' : kept.name || ''});
     const place = el('input', {type: 'text', placeholder: '例 38.5, 139.2', value: kept.place || kept.lat === undefined ? '' : `${kept.lat}, ${kept.lon}`});
-    const minutes = el('input', {type: 'number', inputmode: 'numeric', min: '0', max: '600', step: '1', value: String(kept.hold_min ?? 30)}), title = el('b', {}), point = el('div', {class: 'fields wide'}, el('label', {}, '名前（任意）', name), el('label', {}, '緯度, 経度', place));
+    const own = spots(), known = el('select', {onchange: event => { const s = own[+event.target.value]; if (!event.target.value) return; if (s.code in places()) item.refresh(s.code); if (kind.value === POINT) { name.value = s.name; place.value = `${s.lat}, ${s.lon}`; } }},
+      el('option', {value: ''}, '選んでください'), own.map((s, i) => el('option', {value: String(i)}, s.name)));
+    const minutes = el('input', {type: 'number', inputmode: 'numeric', min: '0', max: '600', step: '1', value: String(kept.hold_min ?? 30)}), title = el('b', {}), point = el('div', {class: 'fields wide'}, own.length > 0 && el('label', {class: 'wide'}, '登録した地点', known), el('label', {}, '名前（任意）', name), el('label', {}, '緯度, 経度', place));
     const time = el('span', {});
     const button = (text, act) => el('button', {type: 'button', class: 'button plain', onclick: () => { act(); renumber(); changed(); }}, text);
     const up = button('前へ', () => { const i = rows.indexOf(item); rows.splice(i - 1, 0, ...rows.splice(i, 1)); });

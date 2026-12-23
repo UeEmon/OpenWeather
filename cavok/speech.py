@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import wave
 
-from . import providers
+from . import providers, spots
 
 RATE = 24000
 SILENT_CHARS_PER_SECOND = 7.0
@@ -69,11 +69,12 @@ def synthesize(engine, text):
     return to_pcm(providers.speak(engine, spoken(text)))
 
 
-def keeping(folder, synth=synthesize):
+def keeping(folder, synth=synthesize, readings=None):
     """synth that keeps finished speech in the folder, so another try after a limit asks only for the rest."""
     def speak(engine, text):
         if engine == 'none':
             return synth(engine, text)
+        text = spots.read_aloud(text, readings)
         chosen = (engine, providers.TTS_MODELS.get(engine), providers.TTS_VOICES.get(engine), text)
         kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
         if not kept.exists():
