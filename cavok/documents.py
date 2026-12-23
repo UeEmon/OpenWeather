@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, flight, mapsvg, providers, video
+from . import analysis, charts, flight, mapsvg, providers, script, video
 from .flight import RequestError
 from .taf import JST
 
@@ -25,7 +25,7 @@ DOCUMENT_ID = re.compile(r'^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$')
 FILE_NAME = re.compile(r'^[A-Za-z0-9-]+\.png$')
 STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'analysing': '図と電文を解析',
          'checking': '別のAIが事実確認', 'revising': '指摘を直す', 'done': '完成', 'failed': '失敗'}
-VIDEO_STEPS = {'queued': '順番待ち', 'speaking': '音声を作成', 'rendering': '動画を作成', 'done': '完成', 'failed': '失敗'}
+VIDEO_STEPS = {'queued': '順番待ち', 'writing': '原稿を作成', 'speaking': '音声を作成', 'rendering': '図を作成', 'encoding': '動画に仕上げ', 'done': '完成', 'failed': '失敗'}
 
 
 def now_jst():
@@ -42,6 +42,7 @@ def options():
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
             'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none'])},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none'])},
+            'length': {'choices': script.LENGTHS, 'default': 'standard'},
             'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
 
 
@@ -136,15 +137,19 @@ class Documents:
         status = self.status(did)
         if status['step'] != 'done':
             raise RequestError('資料が完成してから、動画を作れます。')
-        if (status.get('video') or {}).get('step') in ('queued', 'speaking', 'rendering'):
+        if (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('この資料の動画は、いま作成しています。')
+        body = dict(body) if isinstance(body, dict) else body
+        length = (body.pop('length', None) if isinstance(body, dict) else None) or 'standard'
+        if length not in script.LENGTHS:
+            raise RequestError('動画の長さの指定が不正です。')
         voice = choose(body, ('voice',))['voice']
-        self.enqueue(('video', did, voice))
+        self.enqueue(('video', did, (voice, length)))
         return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], 'voice': voice})
 
     def remove(self, did):
         status = self.status(did)
-        if status['step'] not in ('done', 'failed') or (status.get('video') or {}).get('step') in ('queued', 'speaking', 'rendering'):
+        if status['step'] not in ('done', 'failed') or (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('作成中の資料は消せません。')
         shutil.rmtree(self.root / did)
 
@@ -178,13 +183,14 @@ class Documents:
             'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
         self.status(did, step='done', finished_at=now_jst())
 
-    def film(self, did, voice):
+    def film(self, did, wanted):
+        voice, length = wanted
         update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'voice': voice, **more})
-        folder = self.root / did
-        update('speaking')
-        seconds = video.make(read_json(folder / 'document.json'), folder, voice,
-                             lambda step, n, total: update(step, progress=[n, total]))
-        update('done', seconds=round(seconds), created_at=now_jst())
+        folder, ai = self.root / did, self.status(did)['ai']
+        usable = lambda name: name if name in providers.available() else 'none'
+        made = video.make(read_json(folder / 'document.json'), folder, voice, length, usable(ai['writer']), usable(ai['checker']),
+                          lambda step, *done: update(step, progress=list(done) or None))
+        update('done', created_at=now_jst(), **made)
 
     def prune(self):
         for path in sorted((p for p in self.root.iterdir() if DOCUMENT_ID.match(p.name)), reverse=True)[KEEP:]:
@@ -193,14 +199,14 @@ class Documents:
     def work(self, stop):
         while not stop.is_set():
             try:
-                kind, did, voice = self.jobs.get(timeout=1)
+                kind, did, wanted = self.jobs.get(timeout=1)
             except queue.Empty:
                 continue
             try:
-                self.build(did) if kind == 'document' else self.film(did, voice)
+                self.build(did) if kind == 'document' else self.film(did, wanted)
             except Exception as exc:  # keep the worker alive and tell the operator
                 logging.exception('job failed %s %s', kind, did)
-                reason = str(exc)[:300] if isinstance(exc, RequestError) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
+                reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
                 if kind == 'document':
                     self.status(did, step='failed', error=reason)
                 else:

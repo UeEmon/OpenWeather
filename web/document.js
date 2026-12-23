@@ -153,19 +153,26 @@ function checksNote() {
 }
 
 function film(video) {
-  const box = el('div', {class: 'stack', id: 'video'}), voice = el('select', {'aria-label': '音声', style: 'width:auto;margin:0'});
+  const box = el('div', {class: 'stack', id: 'video'}), pick = name => el('select', {'aria-label': name, style: 'width:auto;margin:0'}), voice = pick('音声'), length = pick('長さ');
   const make = el('button', {class: 'button', onclick: async () => {
     make.disabled = true;
-    try { await api(`documents/${id}/video`, {voice: voice.value || 'none'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
+    try { await api(`documents/${id}/video`, {voice: voice.value || 'none', length: length.value || 'standard'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
   }}, video?.step === 'done' ? '動画を作り直す' : 'ブリーフィング動画を作る');
   if (video && !['done', 'failed'].includes(video.step)) {
     box.append(el('p', {class: 'working', role: 'status'}, `動画: ${video.label}${video.progress ? `（${video.progress[0]}/${video.progress[1]}）` : ''}`));
     return box;
   }
   if (video?.step === 'failed') box.append(failure(video.error));
-  if (video?.step === 'done') box.append(el('video', {controls: true, playsInline: true, preload: 'metadata', src: `${base}video.mp4?${encodeURIComponent(video.created_at)}`}));
-  box.append(el('div', {class: 'row'}, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
-  api('options').then(o => voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))));
+  if (video?.step === 'done') {
+    const player = el('video', {controls: true, playsInline: true, preload: 'metadata', src: `${base}video.mp4?${encodeURIComponent(video.created_at)}`}), list = video.chapters || [];
+    const time = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    box.append(player);
+    if (video.note) box.append(el('p', {class: 'muted'}, video.note));
+    if (list.length) box.append(el('ol', {class: 'chapters'}, list.map(c => el('li', {}, el('button', {type: 'button', onclick: () => { player.currentTime = c.start + 0.05; player.play(); }}, el('span', {}, time(c.start)), c.title)))),
+      el('details', {}, el('summary', {}, '読み原稿を見る'), list.map(c => [el('h4', {}, c.title), el('p', {}, c.text)]), el('p', {class: 'muted'}, `原稿: ${video.script_by}`)));
+  }
+  box.append(el('div', {class: 'row'}, length, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
+  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))); });
   return box;
 }
 
