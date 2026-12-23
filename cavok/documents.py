@@ -113,8 +113,14 @@ class Documents:
             return status
 
     def list(self):
+        """The newest first."""
         found = (read_json(p / 'status.json') for p in sorted(self.root.iterdir(), reverse=True) if DOCUMENT_ID.match(p.name))
         return [s for s in found if s]
+
+    @staticmethod
+    def open_to(status, user):
+        """A document or a plan belongs to who made it. Administrators see all, also those from before there were users."""
+        return user['role'] == 'admin' or status.get('owner') == user['id']
 
     def read(self, did):
         folder = self.folder(did)
@@ -140,8 +146,8 @@ class Documents:
         req = flight.validate(body)
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
-        status = self.status(did, id=did, step='queued', created_at=now_jst(), request=req, ai=ai,
-                             **({} if owner is None else {'owner': owner}), **({'plan': plan} if plan else {}))
+        status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai,
+                             **({'plan': plan} if plan else {}))
         try:
             self.enqueue(('document', did, None))
         except RequestError:
@@ -225,8 +231,12 @@ class Documents:
         update('done', created_at=now_jst(), **made)
 
     def prune(self):
-        for path in sorted((p for p in self.root.iterdir() if DOCUMENT_ID.match(p.name)), reverse=True)[KEEP:]:
-            shutil.rmtree(path, ignore_errors=True)
+        """Each person keeps the newest ones, so nobody's work pushes out somebody else's."""
+        kept = {}
+        for item in self.list():
+            kept[item.get('owner')] = count = kept.get(item.get('owner'), 0) + 1
+            if count > KEEP:
+                shutil.rmtree(self.root / item['id'], ignore_errors=True)
 
     def work(self, stop):
         while not stop.is_set():

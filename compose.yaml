@@ -1,5 +1,5 @@
 # On your own computer: docker compose up -d --build, then http://localhost:3000
-# There is no login here, so the port stays on this computer. The public server puts a password in front of it.
+# The first person to open it becomes the administrator, so the port stays on this computer.
 services:
   cavok:
     build: .
@@ -11,6 +11,10 @@ services:
       CAVOK_WRITER: "${CAVOK_WRITER:-}"
       CAVOK_CHECKER: "${CAVOK_CHECKER:-}"
       CAVOK_VOICE: "${CAVOK_VOICE:-}"
+      # Mail for sign-up and password reset; without it only the administrator can use CAVOK.
+      CAVOK_SMTP_URL: "${CAVOK_SMTP_URL:-}"
+      CAVOK_MAIL_FROM: "${CAVOK_MAIL_FROM:-}"
+      CAVOK_URL: "${CAVOK_URL:-http://localhost:3000}"
     ports:
       - "127.0.0.1:3000:8080"
     volumes:

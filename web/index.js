@@ -21,7 +21,7 @@ const flown = r => [
 function row(item) {
   const busy = !['done', 'failed'].includes(item.step), count = item.progress?.[1] ? `（${item.progress[0]}/${item.progress[1]}）` : '';
   return el('li', {}, el('a', {href: 'document.html?id=' + item.id}, flown(item.request),
-    el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`)));
+    el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`), item.by && el('span', {class: 'muted'}, `　${item.by}`)));
 }
 
 const plans = planList($('#plans'), $('#next'), flown);

@@ -81,12 +81,13 @@ class EndToEnd(unittest.TestCase):
         self.addCleanup(self.web.server_close)
         self.addCleanup(self.web.shutdown)
         threading.Thread(target=self.web.serve_forever, daemon=True).start()
+        self.cookie = 'cavok=' + self.app.users.setup({'email': 'admin@example.com', 'password': 'a long password'})
 
     def call(self, path, body=None, **headers):
         link = http.client.HTTPConnection('127.0.0.1', self.web.server_port, timeout=20)
         self.addCleanup(link.close)
         raw = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
-        link.request('GET' if body is None else 'POST', path, raw, {'Content-Type': 'application/json', **headers})
+        link.request('GET' if body is None else 'POST', path, raw, {'Content-Type': 'application/json', 'Cookie': self.cookie, **headers})
         answer = link.getresponse()
         return answer.status, answer.read(), answer.headers
 

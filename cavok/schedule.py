@@ -47,9 +47,10 @@ def briefing_time(value, req, now):
 
 
 class Schedule:
-    def __init__(self, path, made, check=latest.check):
-        """made: the Documents. check(did, document, store): what is new since a document."""
+    def __init__(self, path, made, check=latest.check, may=lambda owner: True):
+        """made: the Documents. check(did, document, store): what is new since a document. may(owner): False while that person is stopped."""
         self.path, self.documents, self.check = Path(path), made, check
+        self.may = may
         self.lock = threading.RLock()
         self.plans = read_json(self.path) or {}
 
@@ -70,8 +71,8 @@ class Schedule:
         ai = documents.choose(body.get('ai'), ('writer', 'checker'))
         req = flight.validate({k: v for k, v in body.items() if k != 'ai'})
         with self.lock:
-            if len(self.plans) >= MAX_PLANS:
-                raise RequestError(f'飛行予定は{MAX_PLANS}件までです。終わったものを消してください。')
+            if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:
+                raise RequestError(f'飛行予定は1人{MAX_PLANS}件までです。終わったものを消してください。')
             pid = secrets.token_hex(6)
             self.plans[pid] = {'id': pid, 'body': {**body, 'ai': ai}, 'request': req, 'brief_at': briefing_time(wanted, req, now), 'created_at': iso(now),
                                **({} if owner is None else {'owner': owner}), **self.blank()}
@@ -157,11 +158,11 @@ class Schedule:
                 self.settle(plan)
             starts = self.starts()
             for plan in sorted(self.plans.values(), key=lambda p: p['brief_at']):
-                if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now:
+                if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now and self.may(plan.get('owner')):
                     self.begin(plan, now)
             if before != list(self.plans.values()):
                 self.save()
-            watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.watching(p, now)]
+            watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.may(p.get('owner')) and self.watching(p, now)]
         for pid, did, brief_at in watched:  # outside the lock: this asks the network
             document = (self.documents.read(did) or {}).get('document')
             if not document:

@@ -1,23 +1,28 @@
 """HTTP server: the screens in web/ and their API.
 
-It has no login of its own. The proxy in front asks for a password on every
-address, because the reports may not be republished and AI calls cost money.
+Everything under /api/ needs a login, because the reports may not be republished
+and AI calls cost money. The files in web/ hold no data and are open. /setup makes
+the first administrator: a public server keeps that address behind the proxy's password.
 """
 import json
 import logging
 import mimetypes
 import re
 import urllib.parse
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, mapsvg, places, providers, routes, swim
+from . import documents, forecaster, mail, mapsvg, places, providers, routes, swim, users
+from .guard import Busy
 from .library import LIMIT
 from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html'}
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/login': 'login.html', '/setup': 'login.html'}
+ADMIN = re.compile(r'/api/(keys|users|library|sources/.+|users/.+|library/.+/delete)')  # changes that touch everybody
+ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
 
@@ -29,6 +34,17 @@ def handler(app):
             path, query = url.path, urllib.parse.parse_qs(url.query)
             if path == '/health':
                 return self.json(200, {'status': 'alive'})
+            self.user = app.users.who(self.token())
+            if path == '/api/me':
+                return self.json(200, {**self.me(), 'mail': mail.ready()})
+            if path == '/api/puzzle':
+                return self.json(200, app.users.puzzle.new())
+            if path.startswith('/api/') and not self.user:
+                return self.stranger()
+            if path in ('/api/keys', '/api/users') and self.user['role'] != 'admin':
+                return self.refuse()
+            if path == '/api/users':
+                return self.json(200, app.users.overview())
             if path == '/api/stations':
                 return self.json(200, {'kinds': KINDS, 'places': {c: {k: p[k] for k in ('name', 'kind', 'jma', 'lat', 'lon')} for c, p in PLACES.items()}})
             if path == '/api/place':
@@ -59,19 +75,19 @@ def handler(app):
                 target = app.atlas.file(m[1])
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
             if path == '/api/documents':
-                return self.json(200, {'documents': app.documents.list()})
+                return self.json(200, {'documents': self.documents()})
             if path == '/api/plans':
-                return self.json(200, {'plans': app.schedule.list()})
-            if (m := re.fullmatch(r'/api/documents/([^/]+)/news', path)) and app.documents.folder(m[1]):
+                return self.json(200, {'plans': self.plans()})
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/news', path)) and self.mine(m[1]):
                 try:
                     return self.json(200, app.schedule.news(m[1]))
                 except ValueError as exc:
                     return self.json(400, {'error': str(exc)})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
-                found = app.documents.read(m[1])
+                found = app.documents.read(m[1]) if self.mine(m[1]) else None
                 return self.json(200, found) if found else self.missing()
             if m := re.fullmatch(r'/api/documents/([^/]+)/([^/]+)', path):
-                target = app.documents.file(m[1], m[2])
+                target = app.documents.file(m[1], m[2]) if self.mine(m[1]) else None
                 return self.file(target, 'private, max-age=86400' if target.suffix == '.png' else 'no-store') if target else self.missing()
             if path.startswith('/api/'):
                 return self.missing()
@@ -79,6 +95,9 @@ def handler(app):
             target = WEB / name
             if not re.fullmatch(r'[a-z0-9-]+\.[a-z0-9]+', name) or not target.is_file():
                 return self.missing()
+            if target.suffix == '.html' and not self.user and path not in ('/login', '/setup'):
+                to = '/setup' if app.users.empty() else '/login?next=' + urllib.parse.quote(self.path, safe='')
+                return self.start(303, 'text/plain', 'no-store', 0, Location=to)
             return self.file(target, 'no-cache')
 
         def do_POST(self):
@@ -86,7 +105,14 @@ def handler(app):
             origin = self.headers.get('Origin')
             if origin and urllib.parse.urlsplit(origin).netloc.lower() != self.headers.get('Host', '').lower():
                 return self.json(403, {'error': '別のサイトからの操作は受け付けません。'})
+            self.user = app.users.who(self.token())
             try:
+                if path in ACCOUNT:
+                    return self.account(path)
+                if not self.user:
+                    return self.stranger()
+                if ADMIN.fullmatch(path) and self.user['role'] != 'admin':
+                    return self.refuse()
                 if path == '/api/library':
                     return self.upload()
                 if path == '/api/swim':
@@ -95,14 +121,22 @@ def handler(app):
                     return self.json(415, {'error': 'JSONで送ってください。'})
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/documents':
-                    return self.json(202, app.documents.submit(body))
+                    return self.json(202, app.documents.submit(body, self.user['id']))
                 if path == '/api/plans':
-                    return self.json(201, app.schedule.add(body))
-                if m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path):
+                    return self.json(201, app.schedule.add(body, self.user['id']))
+                if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and any(p['id'] == m[1] for p in self.plans()):
                     return self.json(200, {'plan': app.schedule.act(m[1], m[2], body)})
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
+                if path == '/api/users':
+                    app.users.set_approval(body)
+                    logging.info('approval of new users changed by %s: %s', self.user['id'], body['approval'])
+                    return self.json(200, app.users.overview())
+                if m := re.fullmatch(r'/api/users/(\d{1,9})', path):
+                    app.users.change(int(m[1]), body, self.user)
+                    logging.info('user %s changed by %s: %s', m[1], self.user['id'], body)
+                    return self.json(200, app.users.overview())
                 if path == '/api/keys':
                     status = providers.save_keys(body)
                     logging.info('API keys changed: %s', ', '.join(sorted(body)))
@@ -113,18 +147,84 @@ def handler(app):
                 if m := re.fullmatch(r'/api/library/([a-z0-9-]+)/delete', path):
                     app.library.remove(m[1])
                     return self.json(200, {'sources': app.library.status()})
-                if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and app.documents.folder(m[1]):
+                if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and self.mine(m[1]):
                     if m[2] == 'ask':
                         question = body.get('question') if isinstance(body, dict) else None
                         return self.stream(forecaster.answer(app.documents, m[1], question))
                     if m[2] == 'video':
                         return self.json(202, app.documents.submit_video(m[1], body))
                     app.documents.remove(m[1])
-                    return self.json(200, {'documents': app.documents.list()})
+                    return self.json(200, {'documents': self.documents()})
                 return self.missing()
+            except Busy as exc:
+                return self.json(429, {'error': str(exc)})
             except ValueError as exc:  # includes RequestError
                 message = 'JSONの形式が不正です。' if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)) else str(exc)
                 return self.json(400, {'error': message})
+
+        def token(self):
+            try:
+                jar = SimpleCookie(self.headers.get('Cookie', ''))
+            except CookieError:
+                return None
+            return jar[self.cookie()].value if self.cookie() in jar else None
+
+        def cookie(self):
+            """__Host-: the browser then takes it only over HTTPS and from this very host, not from a neighbour's name."""
+            return '__Host-cavok' if self.headers.get('X-Forwarded-Proto') == 'https' else 'cavok'
+
+        def me(self):
+            return {'state': 'ok' if self.user else 'setup' if app.users.empty() else 'login', 'user': self.user}
+
+        def stranger(self):
+            return self.json(401, {'error': 'ログインしてください。'})
+
+        def refuse(self):
+            return self.json(403, {'error': '管理者だけができる操作です。'})
+
+        def account(self, path):
+            """Sign-up, login, logout and passwords."""
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+                return self.json(415, {'error': 'JSONで送ってください。'})
+            body = json.loads(self.body(JSON_LIMIT))
+            if not isinstance(body, dict):
+                raise ValueError('JSONの形式が不正です。')
+            address = self.headers.get('X-Forwarded-For', self.client_address[0]).split(',')[-1].strip()  # what the proxy itself saw
+            token = None
+            if path in ('/api/register', '/api/reset'):
+                app.users.ask(path[5:], body, address)
+                return self.json(202, {'sent': True})
+            if path == '/setup':
+                token = app.users.setup(body)
+            elif path == '/api/login':
+                token = app.users.login(body, address)
+            elif path == '/api/finish':
+                token, state = app.users.finish(body)
+                if not token:
+                    return self.json(200, {'state': state})
+            elif path == '/api/logout':
+                app.users.logout(self.token())
+            elif not self.user:
+                return self.stranger()
+            else:
+                token = app.users.change_password(self.user, body, address)
+            self.user, name = app.users.who(token), self.cookie()
+            secure = '; Secure' if name.startswith('__Host-') else ''
+            return self.json(200, self.me(), **{'Set-Cookie': f'{name}={token or ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age={users.SESSION_SECONDS if token else 0}{secure}'})
+
+        def mine(self, did):
+            return bool(app.documents.folder(did)) and app.documents.open_to(app.documents.status(did), self.user)
+
+        def signed(self, items):
+            """What this person may see; an administrator also sees who made it."""
+            names = app.users.names() if self.user['role'] == 'admin' else {}
+            return [{**i, 'by': names.get(i.get('owner')) if i.get('owner') != self.user['id'] else None} for i in items if app.documents.open_to(i, self.user)]
+
+        def documents(self):
+            return self.signed(app.documents.list())
+
+        def plans(self):
+            return self.signed(app.schedule.list())
 
         def tile(self, z, x, y):
             """The background map of the plan screen. Only around Japan, so this is not an open relay."""
@@ -173,9 +273,9 @@ def handler(app):
                 self.send_header(key, value)
             self.end_headers()
 
-        def json(self, code, data):
+        def json(self, code, data, **more):
             raw = json.dumps(data, ensure_ascii=False).encode()
-            self.start(code, 'application/json; charset=utf-8', 'no-store', len(raw))
+            self.start(code, 'application/json; charset=utf-8', 'no-store', len(raw), **more)
             self.wfile.write(raw)
 
         def stream(self, events):

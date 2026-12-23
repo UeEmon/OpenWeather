@@ -115,7 +115,7 @@ class Atlas(unittest.TestCase):
         a = self.open()
         self.answers['fbjp.png'] = (png(), stamp(at(22, 2)))
         a.refresh('fbjp-latest', NOW)
-        web = server.serve(SimpleNamespace(atlas=a), 0)
+        web = server.serve(SimpleNamespace(atlas=a, users=SimpleNamespace(who=lambda token: {'id': 1, 'name': 'a@example.com', 'role': 'user'})), 0)
         threading.Thread(target=web.serve_forever, daemon=True).start()
         self.addCleanup(web.server_close)
         self.addCleanup(web.shutdown)

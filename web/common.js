@@ -14,9 +14,13 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+// The login ended while the screen was open.
+export const enter = () => { if (location.pathname !== '/login') location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search); };
+
 export async function api(path, body) {
   const response = await fetch('/api/' + path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) enter();
   if (!response.ok) throw Error(data.error || `通信できませんでした（${response.status}）。`);
   return data;
 }

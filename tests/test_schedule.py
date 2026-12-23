@@ -163,6 +163,7 @@ class Planned(unittest.TestCase):
 
     def test_plans_over_http(self):
         web = server.serve(self.app, 0)
+        cookie = 'cavok=' + self.app.users.setup({'email': 'admin@example.com', 'password': 'a long password'})
         self.addCleanup(web.server_close)
         self.addCleanup(web.shutdown)
         threading.Thread(target=web.serve_forever, daemon=True).start()
@@ -170,7 +171,7 @@ class Planned(unittest.TestCase):
         def call(path, body=None):
             link = http.client.HTTPConnection('127.0.0.1', web.server_port, timeout=20)
             self.addCleanup(link.close)
-            link.request('GET' if body is None else 'POST', path, body and json.dumps(body) or (None if body is None else '{}'), {'Content-Type': 'application/json'})
+            link.request('GET' if body is None else 'POST', path, body and json.dumps(body) or (None if body is None else '{}'), {'Content-Type': 'application/json', 'Cookie': cookie})
             answer = link.getresponse()
             return answer.status, json.loads(answer.read())
         with mock.patch('time.time', return_value=float(MORNING)):

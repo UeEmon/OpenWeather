@@ -11,16 +11,18 @@ from .documents import Documents
 from .library import Library
 from .schedule import Schedule
 from .store import Store
+from .users import Users
 
 
 class App:
     def __init__(self, data):
         self.store = Store(data / 'cavok.sqlite3')
+        self.users = Users(data / 'users.sqlite3')
         self.airways = data / 'airways'  # cycles of the AIP taken in on the settings screen
         self.library = Library(data / 'library.sqlite3')
         self.atlas = Atlas(data / 'atlas')
         self.documents = Documents(data / 'documents', self.store, self.library)
-        self.schedule = Schedule(data / 'plans.json', self.documents)
+        self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 
 
 def main():
