@@ -20,8 +20,8 @@ from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(keys|users|library|sources/.+|users/.+|library/.+/delete)')  # changes that touch everybody
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
+ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+/delete|feedback/.+/state)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -41,7 +41,7 @@ def handler(app):
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
                 return self.stranger()
-            if path in ('/api/keys', '/api/users') and self.user['role'] != 'admin':
+            if path == '/api/users' and self.user['role'] != 'admin':
                 return self.refuse()
             if path == '/api/users':
                 return self.json(200, app.users.overview())
@@ -61,9 +61,11 @@ def handler(app):
             if path == '/api/sources':
                 return self.json(200, app.store.status())
             if path == '/api/options':
-                return self.json(200, documents.options())
+                with providers.paid_by(self.user['id']):
+                    return self.json(200, documents.options())
             if path == '/api/keys':
-                return self.json(200, providers.key_status())
+                with providers.paid_by(self.user['id']):
+                    return self.json(200, providers.key_status())
             if path == '/api/library':
                 return self.json(200, {'sources': app.library.status()})
             if path == '/api/library/search':
@@ -74,6 +76,9 @@ def handler(app):
             if m := re.fullmatch(r'/api/atlas/([^/]+)', path):
                 target = app.atlas.file(m[1])
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
+            if path == '/api/feedback':
+                before = (query.get('before') or [''])[0]
+                return self.json(200, self.told(int(before) if re.fullmatch(r'\d{1,15}', before) else None))
             if path == '/api/documents':
                 return self.json(200, {'documents': self.documents()})
             if path == '/api/plans':
@@ -83,6 +88,8 @@ def handler(app):
                     return self.json(200, app.schedule.news(m[1]))
                 except ValueError as exc:
                     return self.json(400, {'error': str(exc)})
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
+                return self.json(200, {'rated': app.feedback.rated(self.user['id'], m[1])})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
                 found = app.documents.read(m[1]) if self.mine(m[1]) else None
                 return self.json(200, found) if found else self.missing()
@@ -124,8 +131,20 @@ def handler(app):
                     return self.json(202, app.documents.submit(body, self.user['id']))
                 if path == '/api/plans':
                     return self.json(201, app.schedule.add(body, self.user['id']))
-                if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and any(p['id'] == m[1] for p in self.plans()):
+                if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and (plan := next((p for p in self.plans() if p['id'] == m[1]), None)):
+                    if m[2] != 'delete' and (plan['owner'] or providers.FIRST) != self.user['id']:
+                        return self.json(403, {'error': '資料を作るとその人のAIの利用料がかかるため、予定を動かせるのは本人だけです。'})
                     return self.json(200, {'plan': app.schedule.act(m[1], m[2], body)})
+                if (path.startswith('/api/feedback') or path.endswith('/feedback')) and not isinstance(body, dict):
+                    raise ValueError('JSONの形式が不正です。')
+                if path == '/api/feedback':
+                    app.feedback.report(self.user['id'], body)
+                    return self.json(201, self.told())
+                if m := re.fullmatch(r'/api/feedback/(\d{1,15})/(state|delete)', path):
+                    app.feedback.handle(int(m[1]), body) if m[2] == 'state' else app.feedback.remove(int(m[1]), self.user)
+                    return self.json(200, self.told())
+                if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
+                    return self.json(200, {'rated': app.feedback.rate(self.user['id'], app.documents.read(m[1]), body)})
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
@@ -138,8 +157,9 @@ def handler(app):
                     logging.info('user %s changed by %s: %s', m[1], self.user['id'], body)
                     return self.json(200, app.users.overview())
                 if path == '/api/keys':
-                    status = providers.save_keys(body)
-                    logging.info('API keys changed: %s', ', '.join(sorted(body)))
+                    with providers.paid_by(self.user['id']):  # everybody's own; nobody can reach another person's
+                        status = providers.save_keys(body)
+                    logging.info('API keys changed by %s: %s', self.user['id'], ', '.join(sorted(body)))
                     return self.json(200, status)
                 if m := re.fullmatch(r'/api/sources/([a-z]+)', path):
                     app.store.change(m[1], body)
@@ -150,9 +170,10 @@ def handler(app):
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and self.mine(m[1]):
                     if m[2] == 'ask':
                         question = body.get('question') if isinstance(body, dict) else None
-                        return self.stream(forecaster.answer(app.documents, m[1], question))
+                        with providers.paid_by(self.user['id']):  # who asks pays
+                            return self.stream(forecaster.answer(app.documents, m[1], question))
                     if m[2] == 'video':
-                        return self.json(202, app.documents.submit_video(m[1], body))
+                        return self.json(202, app.documents.submit_video(m[1], body, self.user['id']))
                     app.documents.remove(m[1])
                     return self.json(200, {'documents': self.documents()})
                 return self.missing()
@@ -218,13 +239,21 @@ def handler(app):
         def signed(self, items):
             """What this person may see; an administrator also sees who made it."""
             names = app.users.names() if self.user['role'] == 'admin' else {}
-            return [{**i, 'by': names.get(i.get('owner')) if i.get('owner') != self.user['id'] else None} for i in items if app.documents.open_to(i, self.user)]
+            owner = lambda i: i.get('owner') or providers.FIRST
+            return [{**i, 'by': names.get(owner(i)) if owner(i) != self.user['id'] else None} for i in items if app.documents.open_to(i, self.user)]
 
         def documents(self):
             return self.signed(app.documents.list())
 
         def plans(self):
             return self.signed(app.schedule.list())
+
+        def told(self, before=None):
+            """Feedback, each with whether its document is still there."""
+            listed = app.feedback.list(self.user, app.users.names() if self.user['role'] == 'admin' else {}, before)
+            for item in listed['items']:
+                item['open_document'] = bool(item['document'] and self.mine(item['document']))
+            return listed
 
         def tile(self, z, x, y):
             """The background map of the plan screen. Only around Japan, so this is not an open relay."""

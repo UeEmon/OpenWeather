@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import documents, flight, latest
+from . import documents, flight, latest, providers
 from .documents import Busy, read_json, write_json
 from .flight import RequestError, epoch
 from .taf import JST
@@ -68,7 +68,8 @@ class Schedule:
             raise RequestError('飛行計画の形式が不正です。')
         body = dict(body)
         wanted = body.pop('brief_at', None)
-        ai = documents.choose(body.get('ai'), ('writer', 'checker'))
+        with providers.paid_by(owner):
+            ai = documents.choose(body.get('ai'), ('writer', 'checker'))
         req = flight.validate({k: v for k, v in body.items() if k != 'ai'})
         with self.lock:
             if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:

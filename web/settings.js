@@ -1,7 +1,7 @@
 import {$, el, api, local, link, failure, header} from './common.js';
 
 header('/settings');
-let admin = false;  // only an administrator sees the keys and changes what is collected
+let admin = false;  // only an administrator changes what is collected
 const STATES = {ok: '正常', stale: '古い', failing: '再試行中', missing: '未取得', off: '停止中', on_demand: '資料を作るときに取得', by_file: 'ファイルで入れたもの'};
 
 function keys(status) {
@@ -60,7 +60,6 @@ api('airways').then(held, () => {});
 
 api('me').then(async ({user}) => {
   admin = user?.role === 'admin';
-  $('#ai-keys').hidden = !admin;
-  if (admin) api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
+  api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
   sources(await api('sources'));
 }).catch(error => $('#sources').replaceChildren(failure(error)));
