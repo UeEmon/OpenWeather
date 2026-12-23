@@ -1,6 +1,7 @@
 import {$, el, api, local, link, failure, header, passage} from './common.js';
 
 header('/library');
+let admin = false;  // the library is shared, so only an administrator changes it
 const LEVELS = {standard: '標準', plan: '計画による', detail: '詳細'};
 
 function show({sources}) {
@@ -9,7 +10,7 @@ function show({sources}) {
     ...[...groups].map(([topic, items]) => el('details', {open: topic === '追加した資料'}, el('summary', {}, `${topic}（${items.length}）`),
       el('table', {}, el('tbody', {}, items.map(s => el('tr', {}, el('td', {}, link(s.url, s.title), el('div', {class: 'muted'}, s.publisher)),
         el('td', {}, s.passages ? `${s.passages}か所` : s.error ? `取得できません（${s.error}）` : '取得待ち', el('div', {class: 'muted'}, s.fetched_at && local(s.fetched_at)),
-          s.origin === 'own' && el('button', {class: 'button plain', onclick: async () => { if (confirm(`「${s.title}」を消しますか。`)) show(await api(`library/${s.id}/delete`, {})); }}, '消す')))))))));
+          admin && s.origin === 'own' && el('button', {class: 'button plain', onclick: async () => { if (confirm(`「${s.title}」を消しますか。`)) show(await api(`library/${s.id}/delete`, {})); }}, '消す')))))))));
 }
 
 $('#search').addEventListener('submit', async event => {
@@ -41,6 +42,6 @@ upload.addEventListener('submit', async event => {
   button.disabled = false;
 });
 
-api('library').then(show, error => $('#sources').replaceChildren(failure(error)));
+api('me').then(({user}) => { admin = user?.role === 'admin'; $('#own').hidden = !admin; return api('library'); }).then(show, error => $('#sources').replaceChildren(failure(error)));
 fetch('guide.json').then(r => r.json()).then(groups => $('#guide').replaceChildren(...groups.map(g => el('details', {}, el('summary', {}, g.label),
   g.items.map(i => el('div', {class: 'passage'}, el('b', {}, link(i.url, i.name)), el('span', {class: 'muted'}, `　${LEVELS[i.level]}　${i.provider}　${i.update}`), el('p', {}, i.use), el('p', {class: 'muted'}, i.how)))))));

@@ -1,6 +1,7 @@
 import {$, el, api, local, link, failure, header} from './common.js';
 
 header('/settings');
+let admin = false;  // only an administrator sees the keys and changes what is collected
 const STATES = {ok: '正常', stale: '古い', failing: '再試行中', missing: '未取得', off: '停止中', on_demand: '資料を作るときに取得', by_file: 'ファイルで入れたもの'};
 
 function keys(status) {
@@ -22,7 +23,8 @@ async function save(change) {
 function source(kind, s) {
   const said = el('div', {});
   const parts = [el('h3', {}, s.name), el('p', {}, `${STATES[s.state] || s.state}`, s.fetched_at && `　最後の取得 ${local(s.fetched_at)}`, s.error && `　エラー ${s.error}`)];
-  if (s.interval_seconds) {
+  if (s.interval_seconds && !admin) parts.push(el('p', {}, s.enabled ? `${s.interval_seconds / 60}分ごとに集めます。` : '集めていません。'));
+  if (s.interval_seconds && admin) {
     const on = el('input', {type: 'checkbox', checked: s.enabled});
     const minutes = el('input', {type: 'number', value: String(s.interval_seconds / 60), min: String(s.min_seconds / 60), max: String(s.max_seconds / 60), style: 'width:6em;margin:0', 'aria-label': `${s.name}の取得間隔（分）`});
     parts.push(el('div', {class: 'row'}, el('label', {class: 'check'}, on, '集める'), minutes, '分ごと', el('button', {class: 'button', onclick: async () => {
@@ -56,5 +58,9 @@ form.addEventListener('submit', async event => {
 const held = a => $('#cycle').replaceChildren(`今の航空路データ: ${a.from}から有効（次の版は${a.until}から）`);
 api('airways').then(held, () => {});
 
-api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
-api('sources').then(sources, error => $('#sources').replaceChildren(failure(error)));
+api('me').then(async ({user}) => {
+  admin = user?.role === 'admin';
+  $('#ai-keys').hidden = !admin;
+  if (admin) api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
+  sources(await api('sources'));
+}).catch(error => $('#sources').replaceChildren(failure(error)));

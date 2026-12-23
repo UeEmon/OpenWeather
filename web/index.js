@@ -19,7 +19,7 @@ function row(item) {
     el('b', {}, ['departure', 'arrival'].map(role => r.names?.[role] || known.places[r[role]]?.name || r[role]).join(r.return ? ' ⇄ ' : ' → ')),
     el('div', {}, `${r.return ? '往路 ' : ''}${clock(r.etd)}〜${clock(r.eta).split(' ')[1]}`, r.altitude_ft && `　${level(r.altitude_ft)}`, r.aircraft === 'helicopter' && '　ヘリコプター'),
     r.return && el('div', {}, `復路 ${clock(r.return.etd)}〜${clock(r.return.eta).split(' ')[1]}`),
-    el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`)));
+    el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`), item.by && el('span', {class: 'muted'}, `　${item.by}`)));
 }
 
 async function refresh() {

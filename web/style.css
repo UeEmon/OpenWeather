@@ -136,3 +136,8 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left
 /* stops and the way back */
 .stops{list-style:none;display:grid;gap:12px}.stops:empty{display:none}.stops>li{padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.stops .row b{margin-right:auto}.back{border-top:3px solid var(--line);padding-top:18px}
 @media(max-width:560px){.stops .fields,.stops>li{grid-template-columns:minmax(0,1fr)}}
+/* login and users */
+input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;border:1px solid #9fb2bc;border-radius:6px;background:#fff;font-weight:400;font-size:16px}
+.gate{max-width:480px}.trap{position:absolute;left:-9999px}
+.person{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--line)}
+.person b{overflow-wrap:anywhere}.person select{width:auto;margin:0}
