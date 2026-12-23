@@ -13,15 +13,15 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, mail, mapsvg, places, providers, routes, swim, users
+from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, swim, users
 from .guard import Busy
-from .library import LIMIT
+from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+/delete|feedback/.+/state)')  # changes that touch everybody
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
+ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|feedback/.+/state)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -41,7 +41,7 @@ def handler(app):
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
                 return self.stranger()
-            if path == '/api/users' and self.user['role'] != 'admin':
+            if (path in ('/api/users', '/api/laws') or re.fullmatch(r'/api/library/(?!search$).+', path)) and self.user['role'] != 'admin':
                 return self.refuse()
             if path == '/api/users':
                 return self.json(200, app.users.overview())
@@ -67,10 +67,20 @@ def handler(app):
                 with providers.paid_by(self.user['id']):
                     return self.json(200, providers.key_status())
             if path == '/api/library':
-                return self.json(200, {'sources': app.library.status()})
+                return self.json(200, {'sources': app.library.status(), 'topics': CHOICES})
+            if path == '/api/laws':
+                words = (query.get('q') or [''])[0].strip()[:100]
+                try:
+                    return self.json(200, {'laws': laws.find(law_title=words) if words else []})
+                except (OSError, ValueError, KeyError):
+                    return self.json(502, {'error': 'e-Gov法令検索につながりません。時間をおいて、もう一度お試しください。'})
             if path == '/api/library/search':
                 words = (query.get('q') or [''])[0].strip()[:200]
                 return self.json(200, {'found': app.library.search([words], 9, STATIONS) if words else []})
+            if m := re.fullmatch(r'/api/library/([a-z0-9-]+)', path):
+                start = (query.get('start') or ['0'])[0]
+                found = app.library.contents(m[1], int(start) if re.fullmatch(r'[0-9]{1,6}', start) else 0)
+                return self.json(200, found) if found else self.missing()
             if path == '/api/atlas':
                 return self.json(200, app.atlas.overview())
             if m := re.fullmatch(r'/api/atlas/([^/]+)', path):
@@ -164,8 +174,21 @@ def handler(app):
                 if m := re.fullmatch(r'/api/sources/([a-z]+)', path):
                     app.store.change(m[1], body)
                     return self.json(200, app.store.status())
-                if m := re.fullmatch(r'/api/library/([a-z0-9-]+)/delete', path):
-                    app.library.remove(m[1])
+                if path == '/api/library/again':
+                    app.library.again()
+                    return self.json(200, {'sources': app.library.status()})
+                if path == '/api/library/law':
+                    try:
+                        app.library.add_law(body.get('id') if isinstance(body, dict) else None)
+                    except (OSError, KeyError):
+                        return self.json(502, {'error': 'e-Gov法令検索につながりません。時間をおいて、もう一度お試しください。'})
+                    return self.json(201, {'sources': app.library.status()})
+                if m := re.fullmatch(r'/api/library/([a-z0-9-]+)/(change|again|delete)', path):
+                    if m[2] == 'change':
+                        app.library.change(m[1], body)
+                    else:
+                        {'again': app.library.again, 'delete': app.library.remove}[m[2]](m[1])
+                    logging.info('library %s: %s by %s', m[1], m[2], self.user['id'])
                     return self.json(200, {'sources': app.library.status()})
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and self.mine(m[1]):
                     if m[2] == 'ask':
@@ -275,8 +298,8 @@ def handler(app):
             return self.rfile.read(size)
 
         def upload(self):
-            name = urllib.parse.unquote(self.headers.get('X-Name', ''))
-            app.library.upload(name, self.body(min(LIMIT, 64 * 1024 * 1024)))
+            name, topic = (urllib.parse.unquote(self.headers.get(k, '')) for k in ('X-Name', 'X-Topic'))
+            app.library.upload(name, self.body(min(LIMIT, 64 * 1024 * 1024)), topic or CHOICES[-1], self.headers.get('X-Replace'))
             return self.json(201, {'sources': app.library.status()})
 
         def swim(self):

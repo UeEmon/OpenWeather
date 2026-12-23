@@ -83,7 +83,7 @@ details>summary::-webkit-details-marker{display:none}
 .credit{font-size:.74rem;color:var(--soft);line-height:1.5;overflow-wrap:anywhere}
 .passage{padding:14px 0;border-top:1px solid var(--line)}
 .passage blockquote{margin:6px 0 0;padding-left:12px;border-left:3px solid var(--line);font-size:.9rem;white-space:pre-line;overflow-wrap:anywhere}
-.passage summary{display:block}.passage summary::before{content:none}
+.passage summary{display:block}.passage summary::before,.passage[open]>summary::before{content:none}
 /* AI forecaster */
 .ask{background:var(--paper);border:1px solid var(--line);border-radius:6px;display:flex;flex-direction:column}
 .ask header{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}.ask header h2{font-size:1.1rem;margin-right:auto}
@@ -144,6 +144,8 @@ input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;bor
 /* planned briefings */
 .stack>.choice{margin-top:16px}#next a{display:block;padding:10px 14px;border-radius:6px;background:var(--accent-wash);font-weight:600}
 .plan-row{padding:14px 0}.plan-row>*+*{margin-top:6px}.plan-row .brief{font-weight:700;color:var(--accent)}.plan-row .button{padding:6px 14px}.plan-row .row input{flex:1 1 12em;width:auto;margin:0}.state.ready{color:var(--vfr)}.home>.stack>*+*{margin-top:20px}
+/* reference library */
+.source{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.source>.row{margin-top:8px;gap:8px}.source .button{padding:6px 14px}#contents .view{color:var(--ink);border:0;border-radius:0}
 /* feedback */
 .rate{margin-top:12px}.rate>*+*{margin-top:10px}.verdicts{display:flex;gap:8px}.verdicts button{min-height:44px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--soft);font-size:.82rem;cursor:pointer}.verdicts [aria-pressed=true]{border-color:var(--accent);background:var(--accent-wash);color:var(--accent);font-weight:700}
 .reasons{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 18px}.reasons legend{font-size:.88rem;font-weight:600;padding:0}.rate textarea{height:auto;resize:vertical}

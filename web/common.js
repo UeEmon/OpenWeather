@@ -36,7 +36,7 @@ export const icao = code => /^[A-Z]{4}$/.test(code || '') ? code : '';
 export const failure = error => el('p', {class: 'error', role: 'alert'}, error.message || String(error));
 
 export function passage(p) {
-  const place = [p.page && `p.${p.page}`, p.heading].filter(Boolean).join(' ');
+  const place = [p.page && `p.${p.page}`, p.heading, p.version].filter(Boolean).join(' ');
   return el('details', {class: 'passage', id: 'ref-' + p.id},
     el('summary', {}, el('b', {}, p.title), el('span', {class: 'muted'}, ` ${p.publisher}${place ? '　' + place : ''}`)),
     el('blockquote', {}, p.text), web(p.url) && el('p', {class: 'credit'}, link(p.url, '元の資料を開く')));

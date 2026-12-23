@@ -358,5 +358,16 @@
   "url": "https://www.faa.gov/sites/faa.gov/files/FAA-H-8083-28B.pdf",
   "lang": "en",
   "topic": "航空"
- }
+ },
+ {"id": "law-327ac0000000231", "title": "航空法", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327AC0000000231", "lang": "ja", "topic": "規則"},
+ {"id": "law-327co0000000421", "title": "航空法施行令", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327CO0000000421", "lang": "ja", "topic": "規則"},
+ {"id": "law-327m50000800056", "title": "航空法施行規則", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327M50000800056", "lang": "ja", "topic": "規則"},
+ {"id": "law-327ac0000000165", "title": "気象業務法", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327AC0000000165", "lang": "ja", "topic": "規則"},
+ {"id": "law-327co0000000471", "title": "気象業務法施行令", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327CO0000000471", "lang": "ja", "topic": "規則"},
+ {"id": "law-327m50000800101", "title": "気象業務法施行規則", "publisher": "e-Gov法令検索", "url": "https://laws.e-gov.go.jp/law/327M50000800101", "lang": "ja", "topic": "規則"},
+ {"id": "circular-om", "title": "運航規程審査要領", "publisher": "国土交通省", "url": "https://safetyp.cab.mlit.go.jp/wp-content/uploads/2022/03/%E3%80%90%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%AB%E3%80%91%E9%81%8B%E8%88%AA%E8%A6%8F%E7%A8%8B%E5%AF%A9%E6%9F%BB%E8%A6%81%E9%A0%98.pdf", "lang": "ja", "topic": "規則"},
+ {"id": "circular-om-detail", "title": "運航規程審査要領細則", "publisher": "国土交通省", "url": "https://safetyp.cab.mlit.go.jp/wp-content/uploads/2026/09/%E9%81%8B%E8%88%AA%E8%A6%8F%E7%A8%8B%E5%AF%A9%E6%9F%BB%E8%A6%81%E9%A0%98%E7%B4%B0%E5%89%87%EF%BC%88%E5%85%A8%E6%96%87%EF%BC%89.pdf", "lang": "ja", "topic": "規則"},
+ {"id": "circular-cat1", "title": "カテゴリーⅠ航行の承認基準及び審査要領", "publisher": "国土交通省", "url": "https://safetyp.cab.mlit.go.jp/wp-content/uploads/2024/04/%E3%82%AB%E3%83%86%E3%82%B4%E3%83%AA%E3%83%BC%E2%85%A0%E8%88%AA%E8%A1%8C%E3%81%AE%E6%89%BF%E8%AA%8D%E5%9F%BA%E6%BA%96%E5%8F%8A%E3%81%B3%E5%AF%A9%E6%9F%BB%E8%A6%81%E9%A0%98.pdf", "lang": "ja", "topic": "規則"},
+ {"id": "circular-cat2", "title": "カテゴリーⅡ航行の承認基準及び審査要領", "publisher": "国土交通省", "url": "https://safetyp.cab.mlit.go.jp/wp-content/uploads/2024/04/%E3%82%AB%E3%83%86%E3%82%B4%E3%83%AA%E3%83%BC%E2%85%A1%E8%88%AA%E8%A1%8C%E3%81%AE%E6%89%BF%E8%AA%8D%E5%9F%BA%E6%BA%96%E5%8F%8A%E3%81%B3%E5%AF%A9%E6%9F%BB%E8%A6%81%E9%A0%98.pdf", "lang": "ja", "topic": "規則"},
+ {"id": "circular-cat3", "title": "カテゴリーⅢ航行の許可基準及び審査要領", "publisher": "国土交通省", "url": "https://safetyp.cab.mlit.go.jp/wp-content/uploads/2024/04/%E3%82%AB%E3%83%86%E3%82%B4%E3%83%AA%E3%83%BC%E2%85%A2%E8%88%AA%E8%A1%8C%E3%81%AE%E8%A8%B1%E5%8F%AF%E5%9F%BA%E6%BA%96%E5%8F%8A%E3%81%B3%E5%AF%A9%E6%9F%BB%E8%A6%81%E9%A0%98.pdf", "lang": "ja", "topic": "規則"}
 ]

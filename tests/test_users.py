@@ -121,7 +121,8 @@ class SignUp(Site):
     def test_bots_are_refused(self):
         self.start()
         good = self.solved()
-        for bad in ({}, {**good, 'website': 'x'}, {**good, 'answer': 'no'}, {**good, 'challenge': '1.aa.bb'}, {**good, 'challenge': 'é'}, {**good, 'challenge': 5}):
+        wrong = next(str(n) for n in range(999) if hashlib.sha256(f"{good['challenge']}:{n}".encode()).digest()[0] >> 4)  # one in 16 is right by chance
+        for bad in ({}, {**good, 'website': 'x'}, {**good, 'answer': wrong}, {**good, 'challenge': '1.aa.bb'}, {**good, 'challenge': 'é'}, {**good, 'challenge': 5}):
             self.assertEqual(self.call('/api/register', {'email': ANN, **bad})[0], 400, bad)
         self.assertEqual(self.call('/api/register', {'email': ANN, **good})[0], 202)
         self.assertEqual(self.call('/api/register', {'email': BOB, **good})[0], 400)  # a puzzle counts once
@@ -201,8 +202,10 @@ class People(Site):
     def test_what_a_user_may_not_do(self):
         admin = self.start()
         _, ann = self.join(ANN, admin)
-        self.assertEqual(self.call('/api/users', cookie=ann)[0], 403)
-        for path in ('/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/sources/metar'):
+        for path in ('/api/users', '/api/laws?q=x', '/api/library/law-327ac0000000231'):
+            self.assertEqual(self.call(path, cookie=ann)[0], 403, path)
+        self.assertEqual(self.call('/api/library/search?q=x', cookie=ann)[0], 200)
+        for path in ('/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/library/own-1/change', '/api/library/law', '/api/library/again', '/api/sources/metar'):
             self.assertEqual(self.call(path, {}, ann)[0], 403, path)
         self.assertEqual(self.call('/api/swim', {}, ann)[0], 400)  # NOTAMs for the own flight are allowed
 
