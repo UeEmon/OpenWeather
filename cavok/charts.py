@@ -59,6 +59,13 @@ def http_get(url):
     return raw, modified
 
 
+def forget(seconds):
+    """Drop copies older than this, so that a new document gets the newest charts."""
+    with _lock:
+        for key in [k for k, v in _cache.items() if time.time() - v[0] > seconds]:
+            del _cache[key]
+
+
 def floor(t, hours):
     return int(t // (hours * H) * hours * H)
 
@@ -346,7 +353,7 @@ def fetch_one(chart, bundle, folder, name, get):
         entry['available'] = False
     if entry['available']:
         entry.update(file=name, issued_jst=taf.label(base) if base else None, valid_jst=taf.label(valid) if valid else None,
-                     valid=valid, target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
+                     issued=base, valid=valid, target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
     else:
         entry['note'] = '取得できませんでした。提供元のページで確認してください。'
     return entry

@@ -1,0 +1,221 @@
+"""Planned flights with the time of their briefing: each document is made just in time, from the newest weather.
+
+A plan's document is started so that it is ready a few minutes before the briefing.
+From then until the briefing, new reports and charts are looked for; the first ones
+that matter lead to one more document. After that the screen only tells the reader,
+because every document can cost AI calls.
+"""
+import datetime as dt
+import logging
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from . import documents, flight, latest
+from .documents import Busy, read_json, write_json
+from .flight import RequestError, epoch
+from .taf import JST
+
+MAX_PLANS = 30
+AHEAD = dt.timedelta(days=30)
+MARGIN = 300  # a document should be ready this long before its briefing
+NEED, NEED_WITHOUT_AI = (120, 480, 1200), (60, 120, 600)  # seconds to make one: least, with nothing known, most
+WATCH = 180  # how often to look for something new between the document and the briefing
+KEEP_AFTER = 6 * 3600  # a plan leaves the list this long after the last arrival
+TRIES = 3
+
+
+def iso(t):
+    return dt.datetime.fromtimestamp(t, JST).isoformat(timespec='seconds')
+
+
+def last(req, key):
+    """Departure or arrival of the last way."""
+    return epoch((req.get('return') or req)[key])
+
+
+def briefing_time(value, req, now):
+    when = flight.parse_time('ブリーフィング', value)
+    if when.timestamp() <= now:
+        raise RequestError('ブリーフィングの予定時刻が過ぎています。すぐに始めるときは「今すぐ」を選んでください。')
+    if when.timestamp() >= epoch(req['etd']):
+        raise RequestError('ブリーフィングの予定時刻は、出発予定より前にしてください。')
+    if when.timestamp() > now + AHEAD.total_seconds():
+        raise RequestError(f'ブリーフィングの予定時刻は、今から{AHEAD.days}日以内にしてください。')
+    return when.isoformat(timespec='minutes')
+
+
+class Schedule:
+    def __init__(self, path, made, check=latest.check):
+        """made: the Documents. check(did, document, store): what is new since a document."""
+        self.path, self.documents, self.check = Path(path), made, check
+        self.lock = threading.RLock()
+        self.plans = read_json(self.path) or {}
+
+    def save(self):
+        write_json(self.path, self.plans)
+
+    def get(self, pid):
+        if pid not in self.plans:
+            raise RequestError('この飛行予定はもうありません。')
+        return self.plans[pid]
+
+    def add(self, body, owner=None, now=None):
+        now = now or time.time()
+        if not isinstance(body, dict):
+            raise RequestError('飛行計画の形式が不正です。')
+        body = dict(body)
+        wanted = body.pop('brief_at', None)
+        ai = documents.choose(body.get('ai'), ('writer', 'checker'))
+        req = flight.validate({k: v for k, v in body.items() if k != 'ai'})
+        with self.lock:
+            if len(self.plans) >= MAX_PLANS:
+                raise RequestError(f'飛行予定は{MAX_PLANS}件までです。終わったものを消してください。')
+            pid = secrets.token_hex(6)
+            self.plans[pid] = {'id': pid, 'body': {**body, 'ai': ai}, 'request': req, 'brief_at': briefing_time(wanted, req, now), 'created_at': iso(now),
+                               **({} if owner is None else {'owner': owner}), **self.blank()}
+            self.save()
+            return self.view(self.plans[pid], self.starts())
+
+    @staticmethod
+    def blank():
+        """started: a document for this briefing time was asked for. building, document: ids of the one under way and the newest finished one."""
+        return {'started': False, 'building': None, 'document': None, 'again': False, 'tries': 0, 'news': None, 'error': None}
+
+    def act(self, pid, what, body, now=None):
+        now = now or time.time()
+        with self.lock:
+            plan = self.get(pid)
+            if what == 'delete':
+                del self.plans[pid]
+            elif what == 'time':
+                if plan['building']:
+                    raise RequestError('資料を作成しています。終わってから時刻を変えてください。')
+                plan['brief_at'] = briefing_time(body.get('brief_at') if isinstance(body, dict) else None, plan['request'], now)
+                plan.update(self.blank(), document=plan['document'])
+            elif not plan['building']:  # now; a second tap gives the one under way
+                due = self.starts().get(pid, float('inf')) <= now
+                self.make(plan)
+                plan['started'] = plan['started'] or due  # early in the day, the one for the briefing time is still made
+            self.save()
+            return None if what == 'delete' else self.view(plan, self.starts())
+
+    def make(self, plan):
+        plan['building'] = self.documents.submit(plan['body'], plan.get('owner'), plan['id'])['id']
+        plan['error'] = None
+
+    @staticmethod
+    def need(made, with_ai):
+        """Seconds one document takes: the slowest of the last five of this kind."""
+        least, usual, most = NEED if with_ai else NEED_WITHOUT_AI
+        took = [d['took'] for d in made if d.get('took') is not None and (d['ai']['writer'] != 'none') == with_ai][:5]
+        return min(most, max([least, *took])) if took else usual
+
+    def starts(self):
+        """{plan id: when its document has to be started}. One is made at a time, so briefings close together start earlier."""
+        waiting = [p for p in self.plans.values() if not p['started']]
+        made = self.documents.list() if waiting else []
+        needs, out, free = {ai: self.need(made, ai) for ai in (True, False)}, {}, float('inf')
+        for plan in sorted(waiting, key=lambda p: epoch(p['brief_at']), reverse=True):
+            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none']
+        return out
+
+    def view(self, plan, starts):
+        """The plan for the screen, with the state of its document."""
+        status = self.documents.status(plan['building']) if plan['building'] else {}
+        return {**{k: plan.get(k) for k in ('id', 'request', 'brief_at', 'started', 'building', 'document', 'news', 'error', 'owner')},
+                'starts_at': iso(starts[plan['id']]) if plan['id'] in starts else None,
+                'making': {k: status.get(k) for k in ('step', 'label', 'progress', 'early')} if status else None}
+
+    def list(self):
+        with self.lock:
+            starts = self.starts()
+            return [self.view(p, starts) for p in sorted(self.plans.values(), key=lambda p: p['brief_at'])]
+
+    def news(self, did):
+        """For the screen of a document: what came after it, and whether its plan has a newer one."""
+        found = self.documents.read(did)
+        if not found or not found['document']:
+            raise RequestError('資料が完成してから確かめられます。')
+        with self.lock:
+            plan = self.plans.get(found.get('plan')) or {}
+            newer = {'plan': plan.get('id'), 'newer': plan.get('document') if (plan.get('document') or '') > did else None,
+                     'building': plan.get('building') if (plan.get('building') or '') > did else None}
+        if time.time() > last(found['request'], 'eta'):
+            return {**newer, 'over': True, 'at': None, 'changes': [], 'missed': []}
+        return {**newer, 'over': False, **self.check(did, found['document'], self.documents.store)}
+
+    # the clock
+
+    def tick(self, now=None):
+        now = now or time.time()
+        with self.lock:
+            before = [dict(p) for p in self.plans.values()]
+            self.plans = {k: p for k, p in self.plans.items() if now < last(p['request'], 'eta') + KEEP_AFTER}
+            for plan in self.plans.values():
+                self.settle(plan)
+            starts = self.starts()
+            for plan in sorted(self.plans.values(), key=lambda p: p['brief_at']):
+                if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now:
+                    self.begin(plan, now)
+            if before != list(self.plans.values()):
+                self.save()
+            watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.watching(p, now)]
+        for pid, did, brief_at in watched:  # outside the lock: this asks the network
+            document = (self.documents.read(did) or {}).get('document')
+            if not document:
+                continue
+            news = self.check(did, document, self.documents.store)
+            with self.lock:
+                plan = self.plans.get(pid)
+                if not plan or (plan['document'], plan['brief_at'], plan['building']) != (did, brief_at, None):
+                    continue  # changed on the screen in the meantime
+                plan['news'] = news
+                if not plan['again'] and any(c['major'] for c in news['changes']):
+                    try:
+                        self.make(plan)
+                        plan['again'] = True
+                    except Busy:
+                        pass  # the next look tries again
+                    except RequestError as exc:
+                        plan.update(again=True, error=str(exc))
+                self.save()
+
+    def settle(self, plan):
+        """Take over the result of the document under way."""
+        if plan['document'] and not self.documents.folder(plan['document']):
+            plan.update(document=None, news=None)  # deleted on the screen, or the oldest of too many
+        if not plan['building']:
+            return
+        status = self.documents.status(plan['building']) if self.documents.folder(plan['building']) else {'step': 'failed', 'error': '資料が見つかりません。'}
+        if status.get('step') == 'done':
+            plan.update(document=plan['building'], building=None, tries=0, news=None, error=None)
+        elif status.get('step') == 'failed':
+            plan.update(building=None, error=status.get('error'))
+            if plan['started'] and not plan['again'] and plan['tries'] < TRIES - 1:
+                plan.update(started=False, tries=plan['tries'] + 1)  # a restart or a short fault: try again
+
+    def begin(self, plan, now):
+        if now >= last(plan['request'], 'etd'):
+            plan.update(started=True, error='予定の時刻に資料を作れませんでした。サーバーが止まっていた可能性があります。')
+            return
+        try:
+            self.make(plan)
+            plan['started'] = True
+        except Busy:
+            pass  # the next tick tries again
+        except RequestError as exc:  # such as a key that was taken away
+            plan.update(started=True, error=str(exc))
+
+    def watching(self, plan, now):
+        if plan['building'] or not plan['document'] or not plan['started'] or now > epoch(plan['brief_at']):
+            return False
+        return not plan['news'] or now - epoch(plan['news']['at']) >= WATCH
+
+    def loop(self, stop):
+        while not stop.wait(5):
+            try:
+                self.tick()
+            except Exception:
+                logging.exception('schedule loop')

@@ -155,16 +155,22 @@ function section(u, altitude, ends) {
   return el('div', {class: 'scroll', tabindex: '0'}, svg);
 }
 
+// The plan of this document in the form that starts a new one.
+function planned() {
+  const q = doc.request, end = role => q.sites?.[q[role]] || q[role];
+  const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: q.waypoints, altitude_ft: q.altitude_ft, ai};
+  if (q.alternate) body.alternate = end('alternate');
+  if (q.return) body.return = {...q.return};
+  return body;
+}
+
 // Other airways or altitudes, when the forecast on the planned route is bad. Choosing one starts a new document.
 function detour(d, back) {
   if (!d) return null;
   const signed = (n, unit) => `${n > 0 ? '＋' : n < 0 ? '−' : '±'}${Math.abs(n)}${unit}`, said = el('div', {});
   async function again(r, button) {
     button.disabled = true;
-    const q = doc.request, end = role => q.sites?.[q[role]] || q[role];
-    const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: q.waypoints, altitude_ft: q.altitude_ft, ai};
-    if (q.alternate) body.alternate = end('alternate');
-    if (q.return) body.return = {...q.return};
+    const body = planned();
     Object.assign(back ? body.return : body, {waypoints: r.waypoints}, r.altitude_ft && {altitude_ft: r.altitude_ft});
     try { location.href = 'document.html?id=' + (await api('documents', body)).id; } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
   }
@@ -315,6 +321,47 @@ function ask(chat) {
   return panel;
 }
 
+// ---- newer weather ----
+const open = did => { location.href = 'document.html?id=' + did; };
+function renew(plan, words) {
+  const said = el('div', {}), button = el('button', {type: 'button', class: 'button', onclick: async () => {
+    button.disabled = true;
+    try { open(plan ? (await api(`plans/${plan}/now`, {})).plan.building : (await api('documents', planned())).id); } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
+  }}, words);
+  return [button, said];
+}
+
+function fresh(news) {
+  if (news.over) return el('p', {class: 'muted'}, '到着予定を過ぎた飛行です。新しい発表は確かめていません。');
+  const at = clock(news.at).split(' ')[1], missed = news.missed.length > 0 && el('p', {class: 'muted'}, `${news.missed.join('と')}の一部は、提供元につながらず確かめられていません。`);
+  const other = news.newer ? el('p', {}, el('a', {class: 'button main', href: 'document.html?id=' + news.newer}, 'この飛行の新しい資料を開く')) : news.building ? el('p', {}, el('a', {class: 'button', href: 'document.html?id=' + news.building}, '作り直している資料を開く')) : null;
+  if (!news.changes.length) return el('div', {class: 'stack'}, el('p', {class: 'muted'}, news.missed.length ? `${at}に確かめた範囲では、資料より新しい発表は見つかっていません。` : `${at}に確かめました。資料より新しい電文と気象図はありません（衛星とレーダーを除く）。`), missed, other);
+  return el('div', {class: 'notice stack'}, el('p', {}, el('b', {}, `資料を作ったあとに、新しい発表が${news.changes.length}件あります`), `（${at}確認）`),
+    el('details', {open: news.changes.length < 4}, el('summary', {}, '新しい発表を見る'), el('ul', {class: 'stack'}, news.changes.map(c => el('li', {}, el('b', {}, c.name), c.issued_jst && `　${c.issued_jst}発表`, c.raw && el('p', {class: 'raw'}, c.raw))))),
+    missed, other || renew(news.plan, '最新の資料で作り直す'));
+}
+
+async function follow() {
+  if (document.hidden) { document.addEventListener('visibilitychange', follow, {once: true}); return; }
+  try {
+    const news = await api(`documents/${id}/news`);
+    $('#news').replaceChildren(fresh(news));
+    if (!news.over) setTimeout(follow, 180000);
+  } catch (error) { $('#news').replaceChildren(failure(error)); setTimeout(follow, 180000); }
+}
+
+// The explanations come a few minutes after the data. A reader who has moved on is not thrown back to the top.
+async function wait() {
+  const status = await api('documents/' + id).catch(() => null), box = $('#news');
+  if (status?.step === 'done') {
+    if (scrollY < 200 && !$('.ask.open') && !$('.ask textarea')?.value && !$('.talk article')) return location.reload();
+    return box.replaceChildren(el('div', {class: 'notice stack'}, el('p', {}, '解析と解説ができました。'), el('button', {type: 'button', class: 'button main', onclick: () => location.reload()}, '解説を加えて表示する')));
+  }
+  if (status?.step === 'failed') return box.replaceChildren(failure(status.error));
+  if (status) $('.working', box)?.replaceChildren(status.label);
+  setTimeout(wait, 3000);
+}
+
 function render(status) {
   doc = status.document;
   ai = status.ai;
@@ -330,12 +377,13 @@ function render(status) {
       el('p', {}, `${doc.back ? '往路　' : ''}${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
       doc.route_text && r.waypoints.length > 0 && el('p', {class: 'muted'}, 'ルート ' + doc.route_text),
       doc.back && [el('p', {}, `復路　${clock(r.return.etd)} 出発　${clock(r.return.eta)} 到着${r.return.altitude_ft ? '　' + level(r.return.altitude_ft) : ''}　${doc.back.distance_nm}NM`), r.return.waypoints.length > 0 && el('p', {class: 'muted'}, '復路のルート ' + doc.back.route_text)],
-      el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`)),
+      el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`),
+      el('div', {id: 'news', class: 'no-print', 'aria-live': 'polite'}, status.step === 'failed' ? failure(status.error) : status.step !== 'done' ? el('div', {class: 'notice'}, el('p', {}, el('b', {}, '電文・気象図・規則による注意点を先に出しています。')), el('p', {class: 'working'}, status.label), el('p', {}, '解析と解説は、できたら加えます。')) : el('p', {class: 'working'}, '新しい発表を確かめています'))),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map(point)),
       left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote()),
-    el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
+    status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, 'VFR・MVFR・IFR・LIFRは米国FAAの表示区分です。日本のVMCや最低気象条件を満たすという意味ではありません。')),
     route(),
@@ -352,9 +400,10 @@ function render(status) {
 async function load() {
   try {
     const status = await api('documents/' + id);
-    if (status.step === 'done') {
+    if (status.document) {
       stations = (await api('stations')).places;
       render(status);
+      if (status.step === 'done') follow(); else if (status.step !== 'failed') wait();
       if (status.video && !['done', 'failed'].includes(status.video.step)) setTimeout(watch, 3000);
       return;
     }
