@@ -28,8 +28,8 @@ export function planList(root, next, flown) {
     const gone = el('button', {type: 'button', class: 'button plain', onclick: () => { if (gone.dataset.sure) act(gone, 'delete'); else { gone.dataset.sure = 'yes'; gone.textContent = '本当に消す'; } }}, '消す');
     return el('li', {class: 'plan-row'}, flown(p.request), el('p', {class: 'brief'}, `ブリーフィング ${clock(p.brief_at)}`), p.by && el('p', {class: 'muted'}, p.by), el('p', {class: 'state ' + look}, words), p.error && failure(p.error),
       el('div', {class: 'row'}, id && el('a', {class: 'button main', href: 'document.html?id=' + id}, p.document && !p.started ? '前の資料を開く' : p.document ? 'ブリーフィングを開く' : '作成中の資料を開く'),
-        !p.building && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, p.document ? '最新で作り直す' : '今すぐブリーフィング'),
-        !p.building && el('button', {type: 'button', class: 'button plain', onclick: () => { edit.hidden = !edit.hidden; }}, '時刻を変える'), gone), edit, said);
+        !p.building && !p.by && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, p.document ? '最新で作り直す' : '今すぐブリーフィング'),
+        !p.building && !p.by && el('button', {type: 'button', class: 'button plain', onclick: () => { edit.hidden = !edit.hidden; }}, '時刻を変える'), gone), edit, said);
   }
 
   async function refresh(force = false) {
