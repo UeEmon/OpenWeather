@@ -21,8 +21,25 @@ def clock(hour, minute):
     return f'{int(hour)}時' + (f'{int(minute)}分' if minute != '00' else '')
 
 
+TENS = ('', 'じゅう', 'にじゅう', 'さんじゅう', 'よんじゅう', 'ごじゅう', 'ろくじゅう', 'ななじゅう', 'はちじゅう', 'きゅうじゅう')
+ONES = ('', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう')
+
+
+def bearing(digits):
+    """A wind direction in words: 010 -> まるじゅう, 130 -> 130, and 0 -> 360."""
+    n = int(digits) % 360 or 360
+    return str(n) if n >= 100 else 'まる' + ('' if n >= 10 else 'まる') + TENS[n // 10] + ONES[n % 10]
+
+
+# A figure is a wind direction when it carries °, has three digits from 0, or follows 風向. Latitudes such as 北緯35° or 35°N are not.
+DIRECTION = re.compile(r'(?<![\d.,/緯経-])(?:(\d{1,3}) ?°(?! ?[NSEWC\d])|(\d{1,3}) ?°(?=\d+(?:kt|ノット))|(0\d\d) ?度|(?<=風向)(\d{1,3}) ?度|(?<=風向[はがを])(\d{1,3}) ?度)')
+FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3} ?[°度])')
+
+
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
+    text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
+    text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
     for written, read in READINGS:
         text = text.replace(written, read)
     text = re.sub(r'(?<![A-Za-z])(FL ?\d{2,3})/(?=(?:FL ?)?\d{2,3}(?!\d))', r'\1から', text)

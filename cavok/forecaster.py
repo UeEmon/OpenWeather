@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import analysis, charts, flight, providers
+from . import analysis, charts, flight, providers, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .library import tokens
@@ -150,6 +150,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
                 logging.warning('answer failed: %s', type(exc).__name__)
                 entry['error'] = providers.explain(exc) or f'AIの応答が途中で止まりました（{type(exc).__name__}）。'
                 yield {'type': 'error', 'text': entry['error']}
+        entry['answer'] = units.in_knots(entry['answer'])
         with documents.lock:
             write_json(folder / 'chat.json', [*(read_json(folder / 'chat.json') or []), entry])
         yield {'type': 'done', 'entry': entry}

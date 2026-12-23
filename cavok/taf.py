@@ -13,6 +13,8 @@ does not give, or that the provider could not decode, stays unknown.
 """
 import datetime as dt
 
+from . import units
+
 JST = dt.timezone(dt.timedelta(hours=9))
 RANK = {'VFR': 0, 'MVFR': 1, 'IFR': 2, 'LIFR': 3}
 PERMANENT = ('BECMG', 'FM')
@@ -103,11 +105,11 @@ def describe(state, full=True):
         parts.append('CB')
     if 'wind' in state:
         w = state['wind']
-        direction = f"{w['dir']:03d}°" if isinstance(w['dir'], int) else '風向不定'
-        parts.append(f"{direction}{w['speed_kt']}kt" + (f"(最大{w['gust_kt']}kt)" if w.get('gust_kt') else ''))
+        direction = units.bearing(w['dir']) if isinstance(w['dir'], int) else '風向不定'
+        parts.append(('静穏' if w['dir'] == 0 and not w['speed_kt'] else f"{direction}{w['speed_kt']}kt") + (f"(最大{w['gust_kt']}kt)" if w.get('gust_kt') else ''))
     if 'wind_shear' in state:
         s = state['wind_shear']
-        parts.append(f"WS {s['height_ft']}ft {s['dir']}°{s['speed_kt']}kt")
+        parts.append(f"WS {s['height_ft']}ft {units.bearing(s['dir']) if isinstance(s['dir'], int) else '風向不定'}{s['speed_kt']}kt")
     return ' '.join(parts)
 
 
