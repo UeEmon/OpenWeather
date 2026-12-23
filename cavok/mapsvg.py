@@ -112,10 +112,21 @@ def overlay(view, bundle, focus=None, size=17):
     return ''.join(out)
 
 
-def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None):
+def offered(view, lines, size=17):
+    """Other routes, each with a letter where it is farthest from the planned one."""
+    out = []
+    for letter, points, plan in lines:
+        path = ' '.join('%.1f,%.1f' % view.xy(*p) for p in points)
+        out.append(f'<polyline points="{path}" fill="none" stroke="#fff" stroke-width="7" stroke-opacity=".8"/><polyline points="{path}" fill="none" stroke="#0a7d6c" stroke-width="4" stroke-dasharray="12 7"/>')
+        x, y = view.xy(*max(points, key=lambda p: min(geo.distance_km(p, q) for q in plan)))
+        out.append(tag(x, y + size / 2, letter, size))
+    return ''.join(out)
+
+
+def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None, offers=()):
     """(svg, templates of the layers that had at least one tile)."""
     ends = [(a['lat'], a['lon']) for a in bundle['airports'].values()]
-    view = View(box or bounds(bundle['route'] + ends, 0.5, 4), width, height, zooms)
+    view = View(box or bounds(bundle['route'] + ends + [p for _, points, _ in offers for p in points], 0.5, 4), width, height, zooms)
     drawn, used = [], []
     for mime, template in layers:
         part = tiles(view, mime, template, get)
@@ -124,7 +135,7 @@ def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, f
             drawn.append(part)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="{FONT}" xml:lang="ja">'
             f'<rect width="{width}" height="{height}" fill="{"#17252e" if dark else "#d6e4ea"}"/>' + ''.join(drawn) + graticule(view, dark)
-            + overlay(view, bundle, focus) + '</svg>'), used
+            + offered(view, offers) + overlay(view, bundle, focus) + '</svg>'), used
 
 
 def to_png(svg, path):

@@ -6,13 +6,15 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
 from cavok import analysis, charts, documents, forecaster, script, server, taf, video
 from cavok.__main__ import App
-from tests.samples import PLAN, datasets, png
+from tests.samples import PLAN, at, datasets, iso, png
 from tests.test_charts import bundle, offline
+from tests.test_swim import one
 
 NO_KEYS = {k: '' for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY')}
 
@@ -105,6 +107,31 @@ class EndToEnd(unittest.TestCase):
         with mock.patch.object(self.app.atlas, 'tile', return_value=png()) as tile:
             self.assertEqual([self.call('/api/tile/' + t)[0] for t in ('6/56/25', '6/0/0', '9/440/200')], [200, 404, 404])
             tile.assert_called_once()
+
+    def test_files_from_swim_reach_the_document(self):
+        body = one(start=at(22, 0), end=at(23, 0)).encode()
+        files = lambda *listed: {'X-Files': urllib.parse.quote(json.dumps(listed)), 'Content-Type': 'application/octet-stream'}
+        with mock.patch('time.time', return_value=at(22, 4)):
+            code, raw, _ = self.call('/api/swim', body, **files(['ノータム.xml', len(body), at(22, 4) * 1000]))
+            self.assertEqual(code, 201, raw)
+            self.assertIn('NOTAM', json.loads(raw)['told'][0])
+            for bad in ([], [['a.xml', 5, 0]], ['x'], [['a.xml', -1, 0]]):
+                self.assertEqual(self.call('/api/swim', body, **files(*bad))[0], 400, bad)
+            did = self.made()
+        document = json.loads(self.call(f'/api/documents/{did}')[1])['document']
+        self.assertEqual([n['number'] for n in document['notams']], ['H1103/26'])
+        self.assertEqual(document['attention'][0]['title'], '滑走路の閉鎖のNOTAM')
+
+    def test_bad_weather_puts_other_routes_in_the_document(self):
+        ring = [{'lat': a, 'lon': o} for a, o in ((37, 138), (37, 142), (38, 142), (38, 138))]
+        sigmet = {'firId': 'RJJJ', 'seriesId': '1', 'rawSigmet': 'RJJJ SIGMET 1', 'hazard': 'TURB', 'base': 20000, 'top': 25000, 'coords': ring, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8)}
+        self.app.store.save('sigmet', {'sigmets': [sigmet]})
+        did = self.made()
+        document = json.loads(self.call(f'/api/documents/{did}')[1])['document']
+        self.assertIn('SIGMET', document['detour']['reasons'][0])
+        self.assertIn('detour', {f['id'] for f in document['facts']})
+        self.assertEqual(self.call(f'/api/documents/{did}/route.png')[0], 200)
+        script.chapters({**document, 'voice_credit': '', 'script_credit': ''}, 'short')
 
     def test_document_without_network_or_ai_says_what_is_missing(self):
         did = self.made()

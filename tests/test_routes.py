@@ -4,9 +4,8 @@ import re
 import unittest
 import urllib.parse
 
-from cavok import flight, mapsvg, routes, upper
+from cavok import aip, detour, flight, geo, mapsvg, routes, upper
 from tests.samples import PLAN, at, iso
-from tools import build_airways
 
 WEST = {**PLAN, 'arrival': 'RJFF', 'eta': iso(22, 7), 'altitude_ft': 28000}
 
@@ -160,6 +159,89 @@ class Text(unittest.TestCase):
         self.assertIn('>CC<', svg)
 
 
+class Detours(unittest.TestCase):
+    def setUp(self):
+        upper._cache.clear()
+
+    def find(self, get=fails, sigmets=(), **plan):
+        read = lambda kind: {'sigmet': {'sigmets': list(sigmets)}}.get(kind)
+        first = routes.answer(WEST, lambda kind: None, fails)['routes'][0]['waypoints'] if 'waypoints' not in plan else plan['waypoints']
+        bundle = flight.gather(read, flight.validate({**WEST, 'waypoints': first, **plan}), get)
+        return bundle, detour.find(bundle, read, get)
+
+    def spot(self):
+        way = routes.answer(WEST, lambda kind: None, fails)['routes'][0]['waypoints']
+        return geo.along([(35.55, 139.78), *map(routes.at, way), (33.58, 130.45)], .5)
+
+    def block(self, lat, lon, size=.3, base=20000, top=30000):
+        ring = [{'lat': lat + a * size, 'lon': lon + o * size} for a, o in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
+        return {'firId': 'RJJJ', 'rawSigmet': 'RJJJ SIGMET 1', 'hazard': 'TURB', 'base': base, 'top': top, 'coords': ring, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8)}
+
+    def test_good_weather_offers_nothing(self):
+        self.assertIsNone(self.find(wind(30, 270))[1])
+
+    def test_sigmet_on_the_route_gives_ways_around_and_above(self):
+        spot = self.spot()
+        bundle, found = self.find(wind(30, 270), [self.block(*spot)])
+        self.assertEqual(found['plan']['sigmets'], ['乱気流'])
+        self.assertIn('SIGMET', found['reasons'][0])
+        self.assertEqual({r['kind'] for r in found['routes']}, {'route', 'altitude'})
+        for r in found['routes']:
+            self.assertEqual(r['sigmets'], [])
+            self.assertGreaterEqual(r['altitude_ft'], 24000)
+            flight.validate({**WEST, 'waypoints': r['waypoints'], 'altitude_ft': r['altitude_ft']})
+            if r['kind'] == 'altitude':
+                self.assertGreater(r['altitude_ft'], 30000)
+            else:
+                line = geo.densify([(35.55, 139.78), *map(routes.at, r['waypoints']), (33.58, 130.45)])
+                self.assertFalse(any(abs(p[0] - spot[0]) < .3 and abs(p[1] - spot[1]) < .3 for p in line))
+        bundle['detour'] = found
+        self.assertEqual([l[0] for l in detour.lines(bundle)], ['ABC'[i] for i, r in enumerate(found['routes']) if r['kind'] == 'route'])
+        self.assertEqual(detour.point(found)['level'], 'warning')
+        self.assertEqual(len(detour.fact(found)['candidates']), len(found['routes']))
+        self.assertIsNone(self.find(wind(30, 270), [self.block(*spot, top=25000)])[1])
+
+    def test_without_wind_a_way_around_a_sigmet_is_still_offered(self):
+        found = self.find(sigmets=[self.block(*self.spot())])[1]
+        self.assertTrue(found['routes'])
+        self.assertTrue(all(detour.UNKNOWN in r['remaining'] for r in found['routes']))
+
+    def test_sigmet_over_the_destination_cannot_be_avoided(self):
+        found = self.find(wind(30, 270), [self.block(33.58, 130.45, 1, 0, 50000)])[1]
+        self.assertEqual(found['routes'], [])
+        self.assertIn('到着地がSIGMETの範囲の中', found['note'])
+
+    def test_strong_shear_is_avoided_by_altitude(self):
+        def get(url):  # calm below 30,000 ft and very strong above
+            data = json.loads(wind(20, 270)(url))
+            for one in data:
+                for key in one['hourly']:
+                    if key.startswith('wind_speed') and int(key.split('_')[-1][:-3]) <= 250:
+                        one['hourly'][key] = [200] * 6
+            return json.dumps(data).encode()
+        found = self.find(get, altitude_ft=32000)[1]
+        self.assertIn('シアー', found['reasons'][0])
+        self.assertTrue(found['routes'])
+        self.assertTrue(all(r['kind'] == 'altitude' and r['shear_kt'] < flight.SHEAR_STRONG for r in found['routes']))
+
+    def test_no_altitude_below_the_airway_or_the_limit(self):
+        segment = next(s for s in routes.AIRWAYS['segments'] if s[3] >= 15000)
+        points = [{'name': n, 'lat': routes.POINTS[n][0], 'lon': routes.POINTS[n][1], 'via': via} for n, via in ((segment[0], ''), (segment[1], segment[2]))]
+        self.assertGreaterEqual(detour.lowest(points), segment[3])
+        low = self.find(wind(10, 270, 90), altitude_ft=11000, waypoints=[])[1]
+        self.assertTrue(all(r['altitude_ft'] >= detour.LOWEST for r in low['routes']))
+
+    def test_a_flight_back_to_the_same_place_works(self):
+        found = self.find(wind(30, 270), [self.block(35, 136)], arrival='RJTT', waypoints=[{'lat': 35, 'lon': 136, 'name': 'A'}])[1]
+        self.assertTrue(all(r['kind'] == 'altitude' for r in found['routes']))
+
+    def test_plan_screen_adds_ways_around(self):
+        areas = [self.block(*self.spot(), .6)]
+        found = routes.answer(WEST, lambda kind: {'sigmets': areas}, wind(30, 270))['routes']
+        self.assertEqual(found[0]['sigmets'], [])
+        self.assertFalse(found[0]['direct'])
+
+
 class Build(unittest.TestCase):
     FIXES = [('AAA', (35.0, 139.0)), ('BBB', (35.0, 138.0)), ('CCC', (34.0, 138.0))]
 
@@ -167,13 +249,13 @@ class Build(unittest.TestCase):
         return {'DESIGNATOR': 'Y1', 'MEA': 'FL150', 'TRUE_TR': there, 'MAG_TR': there, 'R_TRUE_TR': back, 'R_MAG_TR': back, **change}, (35.0, 139.0), (35.0, 138.0)
 
     def segments(self, *lines):
-        return build_airways.build(self.FIXES, lines)[1]
+        return aip.build(self.FIXES, lines)[1]
 
     def test_direction_comes_from_the_published_track(self):
-        self.assertEqual(self.segments(self.line('270.3', '89.7')), [('BBB', 'AAA', 'Y1', 15000, False)])
-        self.assertEqual(self.segments(self.line('270.3')), [('AAA', 'BBB', 'Y1', 15000, True)])
-        self.assertEqual(self.segments(self.line('', '270.3')), [('AAA', 'BBB', 'Y1', 15000, True)])
-        self.assertEqual(self.segments(self.line('89.7', MEA='7000FT')), [('BBB', 'AAA', 'Y1', 7000, True)])
+        self.assertEqual(self.segments(self.line('270.3', '89.7')), [['BBB', 'AAA', 'Y1', 15000, False]])
+        self.assertEqual(self.segments(self.line('270.3')), [['AAA', 'BBB', 'Y1', 15000, True]])
+        self.assertEqual(self.segments(self.line('', '270.3')), [['AAA', 'BBB', 'Y1', 15000, True]])
+        self.assertEqual(self.segments(self.line('89.7', MEA='7000FT')), [['BBB', 'AAA', 'Y1', 7000, True]])
 
     def test_what_does_not_fit_stops_the_build(self):
         for bad in (self.line(), self.line('180'), self.line('270', MEA='?'), self.line('270', DESIGNATOR='<b>'), (self.line('270')[0], (35.0, 139.0), (35.0, 138.1))):

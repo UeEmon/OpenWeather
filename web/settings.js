@@ -1,7 +1,7 @@
 import {$, el, api, local, link, failure, header} from './common.js';
 
 header('/settings');
-const STATES = {ok: '正常', stale: '古い', failing: '再試行中', missing: '未取得', off: '停止中', on_demand: '資料を作るときに取得'};
+const STATES = {ok: '正常', stale: '古い', failing: '再試行中', missing: '未取得', off: '停止中', on_demand: '資料を作るときに取得', by_file: 'ファイルで入れたもの'};
 
 function keys(status) {
   const form = $('#keys');
@@ -22,7 +22,7 @@ async function save(change) {
 function source(kind, s) {
   const said = el('div', {});
   const parts = [el('h3', {}, s.name), el('p', {}, `${STATES[s.state] || s.state}`, s.fetched_at && `　最後の取得 ${local(s.fetched_at)}`, s.error && `　エラー ${s.error}`)];
-  if (s.state !== 'on_demand') {
+  if (s.interval_seconds) {
     const on = el('input', {type: 'checkbox', checked: s.enabled});
     const minutes = el('input', {type: 'number', value: String(s.interval_seconds / 60), min: String(s.min_seconds / 60), max: String(s.max_seconds / 60), style: 'width:6em;margin:0', 'aria-label': `${s.name}の取得間隔（分）`});
     parts.push(el('div', {class: 'row'}, el('label', {class: 'check'}, on, '集める'), minutes, '分ごと', el('button', {class: 'button', onclick: async () => {
@@ -33,6 +33,28 @@ function source(kind, s) {
   return el('div', {class: 'stack', style: 'border-top:1px solid var(--line);padding-top:14px'}, parts);
 }
 const sources = status => $('#sources').replaceChildren(...Object.entries(status).map(([k, s]) => source(k, s)));
+
+// Files saved on the SWIM screens, sent together because the airways come as four files.
+const form = $('#swim');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const files = [...form.elements.file.files], said = $('#swim-said'), button = $('button', form);
+  if (!files.length) return;
+  button.disabled = true;
+  said.replaceChildren(el('p', {class: 'working'}, '読み取っています'));
+  try {
+    const response = await fetch('/api/swim', {method: 'POST', headers: {'Content-Type': 'application/octet-stream', 'X-Files': encodeURIComponent(JSON.stringify(files.map(f => [f.name, f.size, f.lastModified])))}, body: new Blob(files)});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error);
+    form.reset();
+    said.replaceChildren(el('div', {class: 'stack', role: 'status'}, data.told.map(t => el('p', {}, t))));
+    sources(data.sources);
+    held(data.airways);
+  } catch (error) { said.replaceChildren(failure(error)); }
+  button.disabled = false;
+});
+const held = a => $('#cycle').replaceChildren(`今の航空路データ: ${a.from}から有効（次の版は${a.until}から）`);
+api('airways').then(held, () => {});
 
 api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
 api('sources').then(sources, error => $('#sources').replaceChildren(failure(error)));

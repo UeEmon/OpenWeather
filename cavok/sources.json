@@ -102,5 +102,39 @@
     "cache_seconds": 1800,
     "provider_update_schedule": "モデルごとに異なる。",
     "notes": "便を入力したときに経路上の地点だけを取得し、30分間使い回す。無料APIは非商用に限る。商用化するときは有料契約と接続先の確認が要る。"
+  },
+  "notam": {
+    "name": "NOTAM（SWIMで保存したファイル）",
+    "enabled": true,
+    "legal_review": "approved_with_conditions",
+    "reviewed_on": "2026-12-23",
+    "terms_urls": [
+      "https://top.swim.mlit.go.jp/swim/servicedetails/reference/S2019"
+    ],
+    "commercial_use": "allowed",
+    "on_demand": true,
+    "by_file": true,
+    "attribution": "国土交通省航空局 デジタルノータムリクエストサービス（SWIM）で保存したファイルを、CAVOKが飛行ごとに選んで表示。国が作成した資料ではありません。",
+    "license": "AISCが提供するコンテンツの二次利用について（2026-10-22）",
+    "collection_interval_seconds": 5400,
+    "provider_update_schedule": "随時。入れるたびに、前の保存分と入れ替わる。",
+    "notes": "最新であることは保証できない。保存した時刻を必ず表示する。外国のNOTAMは権利者の定めが別にある場合がある。"
+  },
+  "swim-weather": {
+    "name": "気象の電文（SWIM 気象情報配信）",
+    "enabled": true,
+    "legal_review": "needs_approval",
+    "reviewed_on": "2026-12-23",
+    "terms_urls": [
+      "https://top.swim.mlit.go.jp/swim/servicedetails/reference/P2003"
+    ],
+    "commercial_use": "conditions_of_approval",
+    "on_demand": true,
+    "by_file": true,
+    "attribution": "国土交通省航空局 気象情報配信サービス（SWIM）。承認を受けた航空運送事業者・航空機使用事業者だけが使えます。",
+    "license": "承認時の条件による",
+    "collection_interval_seconds": 1800,
+    "provider_update_schedule": "随時（配信）。",
+    "notes": "承認を受けるまでデータはない。受けたMETAR・TAF・SIGMETは、AWCのものより新しいときに使う。"
   }
 }

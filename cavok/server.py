@@ -11,7 +11,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, mapsvg, places, providers, routes
+from . import documents, forecaster, mapsvg, places, providers, routes, swim
 from .library import LIMIT
 from .places import KINDS, PLACES, STATIONS
 
@@ -38,6 +38,7 @@ def handler(app):
                 except (OSError, ValueError):
                     return self.json(502, {'error': '住所の検索につながりません。緯度と経度を入れてください。'})
             if path == '/api/airways':
+                routes.refresh(app.airways)
                 return self.json(200, routes.AIRWAYS)
             if m := re.fullmatch(r'/api/tile/([4-8])/(\d{1,3})/(\d{1,3})', path):
                 return self.tile(*map(int, m.groups()))
@@ -81,12 +82,15 @@ def handler(app):
             try:
                 if path == '/api/library':
                     return self.upload()
+                if path == '/api/swim':
+                    return self.swim()
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     return self.json(415, {'error': 'JSONで送ってください。'})
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body))
                 if path == '/api/routes':
+                    routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
                 if path == '/api/keys':
                     status = providers.save_keys(body)
@@ -134,6 +138,20 @@ def handler(app):
             name = urllib.parse.unquote(self.headers.get('X-Name', ''))
             app.library.upload(name, self.body(min(LIMIT, 64 * 1024 * 1024)))
             return self.json(201, {'sources': app.library.status()})
+
+        def swim(self):
+            """Several files in one body, one after another; X-Files lists [name, size, saved in ms]."""
+            try:
+                listed = [(str(name), int(size), int(saved) / 1000) for name, size, saved in json.loads(urllib.parse.unquote(self.headers.get('X-Files', '')))]
+            except (TypeError, ValueError):
+                listed = []
+            body, files, start = self.body(min(LIMIT, 64 * 1024 * 1024)), [], 0
+            for name, size, saved in listed:
+                files.append((name, body[start:start + size], saved))
+                start += size
+            if not files or any(size <= 0 for _, size, _ in listed) or start != len(body):
+                raise ValueError('ファイルの一覧が不正です。')
+            return self.json(201, {'told': swim.take(app.store, app.airways, files), 'sources': app.store.status(), 'airways': {k: routes.AIRWAYS[k] for k in ('from', 'until')}})
 
         def missing(self):
             return self.json(404, {'error': '見つかりません。'})
