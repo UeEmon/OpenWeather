@@ -97,6 +97,32 @@ class Requests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(list(providers.stream_text(name, 'system', [self.picture, 'question'])), ['一つ目、', '二つ目。'])
 
+    def test_the_tokens_used_are_told(self):
+        for name in providers.KEYS:
+            with self.subTest(name):
+                calls = []
+                with providers.metered(calls.append):
+                    providers.generate_json(name, 'system', ['x'], SCHEMA, 'fact_check')
+                    list(providers.stream_text(name, 'system', ['x']))
+                self.assertEqual([c['step'] for c in calls], ['fact_check', 'answer'])
+                for c in calls:
+                    self.assertEqual((c['input'], c['cached'], c['written'], c['output']), (321, 20, 300 if name == 'claude' else 0, 2))
+
+    def test_a_beginning_that_is_sent_again_is_marked(self):
+        data = providers.Repeated('data')
+        providers.generate_json('claude', 'system', [self.picture, data, 'task'], SCHEMA, model='another')
+        body = self.fake.requests[-1][1]
+        self.assertEqual([p.get('cache_control') for p in body['messages'][0]['content']], [None, {'type': 'ephemeral'}, None])
+        self.assertEqual(body['model'], 'another')
+        keys = []
+        for task in ('one', 'two'):
+            providers.generate_json('openai', 'system', [self.picture, data, task], SCHEMA)
+            keys.append(self.fake.requests[-1][1]['prompt_cache_key'])
+        self.assertEqual(*keys)
+        data.since -= providers.CACHE_SECONDS  # too late to be read again
+        providers.generate_json('claude', 'system', [data], SCHEMA)
+        self.assertNotIn('cache_control', str(self.fake.requests[-1][1]))
+
     def test_gemini_speech(self):
         self.assertEqual(providers.speak('gemini', '羽田は晴れです。'), WAV)
         path, body = self.fake.requests[-1]

@@ -7,11 +7,13 @@ change them in the environment when a provider retires or renames a model.
 import base64
 import contextlib
 import contextvars
+import hashlib
 import io
 import json
 import os
 import re
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -20,6 +22,8 @@ MODELS = {
     'openai': os.environ.get('OPENAI_MODEL', 'gpt-5.5'),
     'gemini': os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash'),
 }
+# The first draft of the video script. Code and a second AI check it, and the model above writes the next one when they object.
+SCRIPT_MODELS = {'claude': os.environ.get('CLAUDE_SCRIPT_MODEL') or 'claude-sonnet-5-6'}
 TTS_MODELS = {
     'openai': os.environ.get('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
     'gemini': os.environ.get('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
@@ -35,6 +39,7 @@ KEYS = {
 }
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
 RETRY_SECONDS = 10
+CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
 TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、落ち着いた明瞭な口調で、やや速めに読み上げてください。'
 
 
@@ -172,14 +177,64 @@ def need(provider):
         raise ProviderError(f'{LABELS[provider]}のAPIキーが設定されていません。')
 
 
+# What the calls really used. The services report it with each answer; nothing is estimated here.
+_meter = contextvars.ContextVar('meter', default=None)
+
+
+@contextlib.contextmanager
+def metered(tell):
+    """tell({'step', 'provider', 'model', 'input', 'cached', 'written', 'output'}) after every AI call inside that reported its tokens.
+
+    input is all that was sent: cached of it was read at a discount, written of it was stored for that at a surcharge. output includes the thinking.
+    """
+    before = _meter.set(tell)
+    try:
+        yield
+    finally:
+        _meter.reset(before)
+
+
+def note_usage(step, provider, model, usage):
+    tell = _meter.get()
+    if not tell or not usage:
+        return
+    n = lambda source, name: getattr(source, name, None) or 0
+    if provider == 'claude':
+        cached, written = n(usage, 'cache_read_input_tokens'), n(usage, 'cache_creation_input_tokens')
+        sent, out = n(usage, 'input_tokens') + cached + written, n(usage, 'output_tokens')
+    elif provider == 'openai':
+        cached, written = n(getattr(usage, 'input_tokens_details', None), 'cached_tokens'), 0
+        sent, out = n(usage, 'input_tokens'), n(usage, 'output_tokens')
+    else:
+        cached, written = n(usage, 'cached_content_token_count'), 0
+        sent, out = n(usage, 'prompt_token_count'), n(usage, 'candidates_token_count') + n(usage, 'thoughts_token_count')
+    tell({'step': step, 'provider': provider, 'model': model, 'input': sent, 'cached': cached, 'written': written, 'output': out})
+
+
+class Repeated(str):
+    """A text part that ends a beginning which is sent again soon: the system text and every part up to here stay the same.
+
+    Claude reads such a beginning at a twentieth of the price when it is marked, and storing it costs a quarter more. ChatGPT and Gemini
+    find it by themselves; the key only leads ChatGPT's requests to the same place.
+    """
+
+    def __new__(cls, text):
+        self = super().__new__(cls, text)
+        self.since = time.monotonic()
+        return self
+
+    def fresh(self):
+        return time.monotonic() - self.since < CACHE_SECONDS
+
+
 def encoded(path):
     return base64.standard_b64encode(Path(path).read_bytes()).decode()
 
 
-def claude_request(system, parts, effort):
+def claude_request(system, parts, effort, model=None):
     content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': encoded(p)}} if isinstance(p, Path)
-               else {'type': 'text', 'text': p} for p in parts]
-    return {'model': MODELS['claude'], 'max_tokens': 32000, 'betas': ['server-side-fallback-2026-07-01'], 'fallbacks': 'default',
+               else {'type': 'text', 'text': str(p), **({'cache_control': {'type': 'ephemeral'}} if isinstance(p, Repeated) and p.fresh() else {})} for p in parts]
+    return {'model': model or MODELS['claude'], 'max_tokens': 32000, 'betas': ['server-side-fallback-2026-07-01'], 'fallbacks': 'default',
             'system': system, 'messages': [{'role': 'user', 'content': content}], 'output_config': {'effort': effort}}
 
 
@@ -187,6 +242,11 @@ def openai_input(parts):
     content = [{'type': 'input_image', 'image_url': 'data:image/png;base64,' + encoded(p), 'detail': 'high'} if isinstance(p, Path)
                else {'type': 'input_text', 'text': p} for p in parts]
     return [{'role': 'user', 'content': content}]
+
+
+def openai_cache(system, parts):
+    kept = next((p for p in parts if isinstance(p, Repeated)), None)
+    return {} if kept is None else {'prompt_cache_key': hashlib.sha256((system + kept).encode()).hexdigest()[:32]}
 
 
 def gemini_input(parts):
@@ -203,22 +263,24 @@ def claude_finished(message):
         raise ProviderError('Claudeの応答が完了しませんでした。')
 
 
-def generate_json(provider, system, parts, schema, name='briefing', effort='medium'):
-    """(dict that matches schema, model), using the provider's structured-output mode."""
+def generate_json(provider, system, parts, schema, name='briefing', effort='medium', model=None):
+    """(dict that matches schema, model), using the provider's structured-output mode. model: another one than usual."""
     need(provider)
     if provider == 'claude':
         import anthropic
-        request = claude_request(system, parts, effort)
+        request = claude_request(system, parts, effort, model)
         request['output_config']['format'] = {'type': 'json_schema', 'schema': schema}
         with anthropic.Anthropic(api_key=api_key('claude')).beta.messages.stream(**request) as stream:
             message = stream.get_final_message()
+        note_usage(name, provider, message.model, message.usage)
         claude_finished(message)
         return json.loads(''.join(b.text for b in message.content if b.type == 'text')), message.model
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).responses.create(
-            model=MODELS['openai'], instructions=system, input=openai_input(parts),
+            model=model or MODELS['openai'], instructions=system, input=openai_input(parts), **openai_cache(system, parts),
             text={'format': {'type': 'json_schema', 'name': name, 'schema': schema, 'strict': True}})
+        note_usage(name, provider, response.model, response.usage)
         if response.status != 'completed' or not response.output_text:
             raise ProviderError('ChatGPTの応答が完了しませんでした。')
         return json.loads(response.output_text), response.model
@@ -226,39 +288,46 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
     from google.genai import types
     client = genai.Client(api_key=api_key('gemini'))  # kept in a name: the SDK closes a client that nobody holds
     response = client.models.generate_content(
-        model=MODELS['gemini'], contents=gemini_input(parts),
+        model=model or MODELS['gemini'], contents=gemini_input(parts),
         config=types.GenerateContentConfig(system_instruction=system, response_mime_type='application/json', response_json_schema=schema))
+    note_usage(name, provider, model or MODELS['gemini'], response.usage_metadata)
     if not response.text:
         raise ProviderError('Geminiの応答が空でした。')
-    return json.loads(response.text), MODELS['gemini']
+    return json.loads(response.text), model or MODELS['gemini']
 
 
-def stream_text(provider, system, parts, effort='medium'):
+def stream_text(provider, system, parts, effort='medium', name='answer'):
     """Yield the answer piece by piece. An answer that did not finish raises at the end."""
     need(provider)
     if provider == 'claude':
         import anthropic
         with anthropic.Anthropic(api_key=api_key('claude')).beta.messages.stream(**claude_request(system, parts, effort)) as stream:
             yield from stream.text_stream
-            claude_finished(stream.get_final_message())
+            message = stream.get_final_message()
+            note_usage(name, provider, message.model, message.usage)
+            claude_finished(message)
     elif provider == 'openai':
         import openai
         done = False
         for event in openai.OpenAI(api_key=api_key('openai')).responses.create(model=MODELS['openai'], instructions=system, input=openai_input(parts), stream=True):
             if event.type == 'response.output_text.delta':
                 yield event.delta
-            done = done or event.type == 'response.completed'
+            if event.type == 'response.completed':
+                done = True
+                note_usage(name, provider, event.response.model, event.response.usage)
         if not done:
             raise ProviderError('ChatGPTの応答が完了しませんでした。')
     else:
         from google import genai
         from google.genai import types
-        client, some = genai.Client(api_key=api_key('gemini')), False
+        client, some, usage = genai.Client(api_key=api_key('gemini')), False, None
         for chunk in client.models.generate_content_stream(model=MODELS['gemini'], contents=gemini_input(parts),
                                                            config=types.GenerateContentConfig(system_instruction=system)):
+            usage = chunk.usage_metadata or usage  # each piece carries the count so far
             if chunk.text:
                 some = True
                 yield chunk.text
+        note_usage(name, provider, MODELS['gemini'], usage)
         if not some:
             raise ProviderError('Geminiの応答が空でした。')
 
@@ -295,6 +364,7 @@ def speak(provider, text):
                 response_modalities=['AUDIO'],
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=TTS_VOICES['gemini'])))))
+        note_usage('speech', provider, TTS_MODELS['gemini'], response.usage_metadata)
         content = response.candidates[0].content if response.candidates else None
         part = next((p.inline_data for p in (content and content.parts) or [] if p.inline_data and p.inline_data.data), None)
         if not part:

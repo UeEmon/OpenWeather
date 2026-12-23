@@ -53,14 +53,15 @@ class FakeAI:
 
             def claude(self, parts):
                 message = {'id': 'msg_1', 'type': 'message', 'role': 'assistant', 'model': body_model(outer), 'content': [], 'stop_reason': None,
-                           'stop_sequence': None, 'usage': {'input_tokens': 1, 'output_tokens': 1}}
+                           'stop_sequence': None, 'usage': {'input_tokens': 1, 'cache_read_input_tokens': 20, 'cache_creation_input_tokens': 300, 'output_tokens': 1}}
                 self.events([{'type': 'message_start', 'message': message}, {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'text', 'text': ''}},
                              *({'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'text_delta', 'text': p}} for p in parts),
                              {'type': 'content_block_stop', 'index': 0},
                              {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn', 'stop_sequence': None}, 'usage': {'output_tokens': 2}}, {'type': 'message_stop'}])
 
             def openai(self, text):
-                base = {'id': 'r', 'object': 'response', 'created_at': 0, 'model': body_model(outer), 'status': 'completed', 'parallel_tool_calls': True, 'tool_choice': 'auto', 'tools': [], 'output': []}
+                base = {'id': 'r', 'object': 'response', 'created_at': 0, 'model': body_model(outer), 'status': 'completed', 'parallel_tool_calls': True, 'tool_choice': 'auto', 'tools': [], 'output': [],
+                        'usage': {'input_tokens': 321, 'input_tokens_details': {'cached_tokens': 20}, 'output_tokens': 2, 'output_tokens_details': {'reasoning_tokens': 1}, 'total_tokens': 323}}
                 if text is None:
                     deltas = [{'type': 'response.output_text.delta', 'delta': p, 'item_id': 'i', 'output_index': 0, 'content_index': 0, 'sequence_number': n, 'logprobs': []} for n, p in enumerate(pieces)]
                     return self.events([*deltas, {'type': 'response.completed', 'response': base, 'sequence_number': 9}])
@@ -68,7 +69,8 @@ class FakeAI:
                 self.answer(json.dumps(base).encode())
 
             def gemini(self, parts):
-                chunk = lambda p: {'candidates': [{'content': {'role': 'model', 'parts': [{'text': p}]}, 'finishReason': 'STOP'}]}
+                chunk = lambda p: {'candidates': [{'content': {'role': 'model', 'parts': [{'text': p}]}, 'finishReason': 'STOP'}],
+                                   'usageMetadata': {'promptTokenCount': 321, 'cachedContentTokenCount': 20, 'candidatesTokenCount': 1, 'thoughtsTokenCount': 1}}
                 if 'stream' in self.path:
                     raw = ''.join(f'data: {json.dumps(chunk(p))}\r\n\r\n' for p in parts).encode()
                     return self.answer(raw, 'text/event-stream')

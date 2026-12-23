@@ -112,6 +112,20 @@ class Documents:
                 write_json(path, status)
             return status
 
+    def used(self, did, call):
+        """Add what one AI call used to the document's record: {'step/model': {calls, input, cached, written, output}}."""
+        with self.lock:
+            path = self.root / did / 'status.json'
+            status = read_json(path)
+            if not status:
+                return  # deleted in the meantime
+            total = status.setdefault('usage', {}).setdefault(f"{call['step']}/{call['model']}", {'calls': 0})
+            total['calls'] += 1
+            for k in ('input', 'cached', 'written', 'output'):
+                total[k] = total.get(k, 0) + call[k]
+            write_json(path, status)
+        logging.info('AI used %s %s', did, json.dumps(call))
+
     def list(self):
         """The newest first."""
         found = (read_json(p / 'status.json') for p in sorted(self.root.iterdir(), reverse=True) if DOCUMENT_ID.match(p.name))
@@ -186,7 +200,7 @@ class Documents:
         self.status(did, step='collecting')
         collector.freshen(self.store, FRESH_SECONDS)
         charts.forget(FRESH_SECONDS)
-        notams = self.store.read('notam')
+        notams, forecasts = self.store.read('notam'), (self.store.read('taf') or {}).get('forecasts') or {}
         bundle = flight.gather(self.store.read, status['request'])
         routes.refresh(self.root.parent / 'airways')
         for ending, words, way in flight.ways(status['request']):
@@ -207,7 +221,7 @@ class Documents:
             write_json(folder / 'document.json', {
                 **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
                 'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
-                'notam_at': notams and notams['fetched_at'], 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
+                'notam_at': notams and notams['fetched_at'], 'tafs': {f['station']: forecasts[f['station']] for f in bundle['facts'] if f['type'] == 'TAF' and f['station'] in forecasts}, 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
 
         keep([], None, [], [])  # everything but the explanations can be briefed from now on
         self.status(did, step='grounding', progress=None, early=True)
@@ -254,7 +268,7 @@ class Documents:
             except queue.Empty:
                 continue
             try:
-                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[2]):
+                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[2]), providers.metered(lambda call: self.used(did, call)):
                     self.build(did) if kind == 'document' else self.film(did, wanted)
             except Exception as exc:  # keep the worker alive and tell the operator
                 logging.exception('job failed %s %s', kind, did)

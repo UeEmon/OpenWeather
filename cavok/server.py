@@ -218,7 +218,7 @@ def handler(app):
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and self.mine(m[1]):
                     if m[2] == 'ask':
                         question = body.get('question') if isinstance(body, dict) else None
-                        with providers.paid_by(self.user['id']):  # who asks pays
+                        with providers.paid_by(self.user['id']), providers.metered(lambda call: app.documents.used(m[1], call)):  # who asks pays
                             return self.stream(forecaster.answer(app.documents, m[1], question))
                     if m[2] == 'video':
                         return self.json(202, app.documents.submit_video(m[1], body, self.user['id']))

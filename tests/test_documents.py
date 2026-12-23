@@ -22,7 +22,7 @@ NO_KEYS = {k: '' for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_
 
 def written(b, shown, **change):
     """A document text that follows every rule."""
-    point = {'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
+    point = {'number': 1, 'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
     return {'headline': '見出し', 'summary': ['要点'], 'points': [point], 'charts': [{'id': c['id'], 'finding': '見える', 'impact': '影響'} for c in shown if c['available']],
             'airports': [], 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
 
@@ -66,6 +66,48 @@ class Analysis(unittest.TestCase):
     def test_text_that_breaks_the_rules_twice_is_not_used(self):
         with self.assertRaises(analysis.AnalysisError):
             analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, []), 'm'))
+
+
+    def test_only_the_named_parts_are_written_again(self):
+        first = written(self.bundle, self.charts, summary=['一', '二'])
+        first['points'].append({**first['points'][0], 'number': 2, 'level': 'info', 'title': '二つ目', 'attention_ids': []})
+        empty = {**{k: '' for k in ('title', 'when', 'analysis', 'impact', 'check')}, 'attention_ids': [], 'facts': [], 'charts': [], 'docs': []}
+        change = {'headline': '', 'summary': [], 'points': [{**empty, 'number': 1, 'level': 'warning', 'analysis': '直した解析'}], 'charts': [], 'airports': [],
+                  'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}}
+        joined = analysis.merge(first, change)
+        self.assertEqual(joined, {**first, 'points': [{**first['points'][0], 'analysis': '直した解析'}, first['points'][1]]})
+        gone = analysis.merge(first, {**change, 'points': [{**empty, 'number': 2, 'level': 'info'}]})
+        self.assertEqual([p['title'] for p in gone['points']], ['題'])
+        added = analysis.merge(first, {**change, 'points': [{**empty, 'number': 3, 'level': 'warning', 'title': '新しい'}]})
+        self.assertEqual([(p['number'], p['title']) for p in added['points']], [(1, '題'), (2, '新しい'), (3, '二つ目')])
+
+    def test_a_revision_that_breaks_the_rules_leaves_the_first_text(self):
+        texts, doubts = iter([written(self.bundle, self.charts), written(self.bundle, self.charts, headline='RJOOへ')]), [{'where': '見出し', 'problem': '時刻が違う'}]
+        generate = lambda provider, *rest: (({'issues': doubts} if provider == 'gemini' else next(texts)), 'm')
+        with self.assertLogs(level='WARNING'):
+            result, checks = analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate)
+        self.assertEqual((result['headline'], [c['issues'] for c in checks]), ('見出し', [doubts]))
+
+    def test_every_broken_rule_is_named_at_once(self):
+        with self.assertRaises(analysis.AnalysisError) as caught:
+            analysis.verify(written(self.bundle, [], headline='RJOOへ', summary=['气象']), self.bundle, self.charts)
+        self.assertEqual(len(caught.exception.found), 3)
+
+    def test_what_both_ais_get_again_is_marked_only_when_there_is_a_checker(self):
+        marked = lambda parts: [isinstance(p, providers.Repeated) for p in parts]
+        _, _, calls = self.run_with([[{'where': '見出し', 'problem': 'x'}], []])
+        self.assertEqual([marked(parts)[-2:] for _, parts in calls], [[True, False]] * 4)
+        self.assertEqual(calls[0][1][:-1], calls[2][1][:-1])  # the revision begins as the first draft did
+        alone = []
+        analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda p, s, parts, *r: (alone.append(parts), (written(self.bundle, self.charts), 'm'))[1])
+        self.assertFalse(any(marked(alone[0])))
+
+    def test_tables_hold_every_value(self):
+        rows = [{'a': i, 'b': None if i else 'x'} for i in range(3)]
+        made = analysis.table({'levels': rows})['levels']
+        self.assertEqual([dict(zip(made['columns'], row)) for row in made['rows']], rows)
+        for uneven in (rows[:2], [*rows, {'a': 9}], [*rows, {'a': 9, 'b': [1]}], [1, 2, 3], []):  # nothing to gain, or not the same fields
+            self.assertEqual(analysis.table(uneven), uneven)
 
 
 class EndToEnd(unittest.TestCase):
@@ -233,7 +275,7 @@ class EndToEnd(unittest.TestCase):
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             entry = list(forecaster.answer(self.app.documents, did, 'ベース北の霧は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))[-1]['entry']
         self.assertEqual([(d['title'], d['heading']) for d in entry['docs']], [('地点の呼称', '北基地')])
-        self.assertIn('"name": "北基地"', sent['text'])
+        self.assertIn('"name":"北基地"', sent['text'])
         self.assertNotIn('遠い島', sent['text'])
         for s in json.loads(self.call('/api/spots')[1])['spots']:
             self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)

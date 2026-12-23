@@ -15,8 +15,8 @@ class Script(unittest.TestCase):
     def write(self, texts, issues=()):
         self.calls, texts, issues = [], iter(texts), iter(issues)
 
-        def generate(provider, system, parts, schema, name):
-            self.calls.append((provider, parts))
+        def generate(provider, system, parts, schema, name, model=None):
+            self.calls.append((provider, parts, model))
             answer = next(texts if name == 'video_script' else issues)
             if isinstance(answer, Exception):
                 raise answer
@@ -37,6 +37,7 @@ class Script(unittest.TestCase):
             text, about, _ = self.write([wrong, '{{overview_1}}に出ます。'], [[]])
             self.assertEqual((text, about['note']), ('13:50に出ます。', None), wrong)
             self.assertIn('指摘', self.calls[1][1][1])
+            self.assertEqual([c[2] for c in self.calls if c[0] == 'claude'], [providers.SCRIPT_MODELS['claude'], None])  # the usual model puts it right
 
     def test_the_data_is_read_when_the_ai_fails(self):
         for texts, issues in ((['{{overview_1}}に出ます。'] * 2, [['原因を足している']] * 2), ([providers.ProviderError('AIの上限です。')], [])):

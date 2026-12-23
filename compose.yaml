@@ -11,6 +11,8 @@ services:
       CAVOK_WRITER: "${CAVOK_WRITER:-}"
       CAVOK_CHECKER: "${CAVOK_CHECKER:-}"
       CAVOK_VOICE: "${CAVOK_VOICE:-}"
+      # The first draft of the video script; empty means claude-sonnet-5-6, claude-opus-5-6 writes all of it with the usual model.
+      CLAUDE_SCRIPT_MODEL: "${CLAUDE_SCRIPT_MODEL:-}"
       # Mail for sign-up and password reset; without it only the administrator can use CAVOK.
       CAVOK_SMTP_URL: "${CAVOK_SMTP_URL:-}"
       CAVOK_MAIL_FROM: "${CAVOK_MAIL_FROM:-}"

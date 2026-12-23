@@ -247,9 +247,11 @@ def write(document, length, writer='none', checker='none', generate=providers.ge
     form = {'type': 'object', 'properties': {k: {'type': 'string'} for k in material}, 'required': list(material), 'additionalProperties': False}
     task, feedback, why, checked = json.dumps({'chapters': sent}, ensure_ascii=False), None, '', None
     try:
-        for _ in range(2):
+        for attempt in range(2):
+            # A cheaper model may write the first draft when another AI checks it; the usual one puts right what they find.
+            draft = providers.SCRIPT_MODELS.get(writer) if attempt == 0 and checker != 'none' else None
             parts = ['材料:\n' + task] + (['前回の原稿と指摘です。指摘に当たる所を直し、全ての章を書き直してください。\n' + json.dumps(feedback, ensure_ascii=False)] if feedback else []) + ['章ごとの読み原稿を書いてください。']
-            texts, model = generate(writer, SYSTEM, parts, form, 'video_script')
+            texts, model = generate(writer, SYSTEM, parts, form, 'video_script', **({'model': draft} if draft else {}))
             found, checked = problems(texts, material), None
             if not found and checker != 'none':
                 compare = [{'chapter': k, 'material': c['plain'] + c['notes'], 'script': fill(texts[k], values)} for k, (c, values) in material.items()]

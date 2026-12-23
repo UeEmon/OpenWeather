@@ -35,6 +35,7 @@ LIMIT = 8 * 1024 * 1024
 AREA_CODES = [c for c, p in PLACES.items() if c.isalpha() and p['kind'] == 'civil']
 GROUPS = {'point': '滞空する地点を読む', 'observe': '実況をつかむ', 'upper': '上空の構造を読む', 'hazard': '悪天域を高度つきで特定する', 'aerodrome': '空港の予報を時刻に当てはめる'}
 LEVELS = {'standard': '標準', 'plan': '計画による', 'detail': '詳細'}
+INK, MARGIN = bytes(v < 232 for v in range(256)), 8  # grey levels that count as drawn; pixels kept around the drawing
 _cache, _lock = {}, threading.Lock()
 
 
@@ -367,6 +368,41 @@ def cut_out(chart, raw, path, ahead):
         return point.CUT[chart['spot']['kind']](whole, chart['spot'], path, chart.get('area'), ahead)
     finally:
         whole.unlink(missing_ok=True)
+
+
+def for_ai(entry, folder, work):
+    """(picture for the AI, what to say about it): the chart without its blank margins, and of the cross-section only the half for the flight's time.
+
+    Nothing is made smaller. The screen keeps the whole chart, and so does the AI when anything about it is unexpected.
+    """
+    whole = folder / entry['file']
+    try:
+        width, height = point.size_of(whole)
+        ink = point.cropped(whole, (0, 0, width, height), ['rawvideo'], 'gray').translate(INK)
+        rows = [ink[i:i + width] for i in range(0, width * height, width)]
+        if len(ink) != width * height or any(rows[y][x] for y in (0, -1) for x in (0, -1)):
+            return whole, ''  # a photograph or a map up to its edge
+        top, bottom, note = 0, height, ''
+        ahead = (entry['valid'] - entry['issued']) / H if entry['id'].startswith('chart:section') and entry.get('valid') and entry.get('issued') else None
+        if ahead in (6, 12):
+            blank = [y for y in range(height * 45 // 100, height * 55 // 100) if not any(rows[y])]
+            if not blank or blank[-1] - blank[0] + 1 != len(blank):
+                raise ValueError('断面図の段の境目が分かりません')
+            middle = blank[len(blank) // 2]
+            top, bottom, note = (0, middle, '渡す画像は、上段（6時間後）だけを切り出したものです。') if ahead == 6 else (middle, height, '渡す画像は、下段（12時間後）だけを切り出したものです。')
+        drawn = [y for y in range(top, bottom) if any(rows[y])]
+        left = min(len(rows[y]) - len(rows[y].lstrip(b'\0')) for y in drawn)
+        right = max(len(rows[y].rstrip(b'\0')) for y in drawn)
+        x, y = max(0, left - MARGIN), max(top, drawn[0] - MARGIN)
+        w, h = min(width, right + MARGIN) - x, min(bottom, drawn[-1] + 1 + MARGIN) - y
+        if w * h > width * height * 0.97:
+            return whole, ''
+        target = work / entry['file']
+        target.write_bytes(point.cropped(whole, (x, y, w, h), ['image2pipe', '-c:v', 'png'], 'rgb24'))
+        return target, note
+    except (OSError, ValueError, struct.error, subprocess.SubprocessError) as exc:
+        logging.warning('chart %s sent whole: %s', entry['id'], exc)
+        return whole, ''
 
 
 def pdf_text(raw):

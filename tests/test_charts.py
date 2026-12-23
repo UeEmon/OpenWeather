@@ -1,9 +1,10 @@
+import subprocess
 import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
 
-from cavok import charts, flight
+from cavok import charts, flight, point
 from tests.samples import PLAN, at, datasets, iso, png
 
 
@@ -13,6 +14,49 @@ def offline(url):
 
 def bundle(**plan):
     return flight.gather(datasets().get, flight.validate({**PLAN, **plan}), offline)
+
+
+class ForTheAI(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.work = Path(folder.name), Path(folder.name) / 'work'
+        self.work.mkdir()
+
+    def draw(self, name, *boxes, width=400, height=600):
+        """A white picture with a dark frame around each (x, y, w, h)."""
+        rows = [bytearray(b'\xff' * width) for _ in range(height)]
+        for x, y, w, h in boxes:
+            for i in range(y, y + h):
+                for j in range(x, x + w):
+                    if i in (y, y + h - 1) or j in (x, x + w - 1):
+                        rows[i][j] = 0
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{width}x{height}', '-i', '-', str(self.folder / name)], input=b''.join(rows), check=True)
+        return {'id': 'chart:' + name.split('.')[0], 'file': name, 'issued': at(22, 0), 'valid': at(22, 6)}
+
+    def test_blank_margins_are_cut_off_and_nothing_is_made_smaller(self):
+        entry = self.draw('a.png', (50, 100, 200, 300))
+        picture, note = charts.for_ai(entry, self.folder, self.work)
+        self.assertEqual((picture.parent, note), (self.work, ''))
+        self.assertEqual(point.size_of(picture), (200 + 2 * charts.MARGIN, 300 + 2 * charts.MARGIN))
+        ink = point.cropped(picture, (0, 0, *point.size_of(picture)), ['rawvideo'], 'gray').translate(charts.INK)
+        self.assertEqual(sum(ink), 2 * (200 + 300) - 4)  # the whole frame is still there
+
+    def test_only_the_half_of_the_cross_section_for_the_flight(self):
+        entry = self.draw('section.png', (20, 20, 360, 250), (40, 320, 300, 260))
+        for hours, size, word in ((6, (360, 250), '上段'), (12, (300, 260), '下段')):
+            picture, note = charts.for_ai({**entry, 'valid': at(22, hours)}, self.folder, self.work)
+            self.assertEqual(point.size_of(picture), tuple(v + 2 * charts.MARGIN for v in size))
+            self.assertIn(word, note)
+
+    def test_the_whole_chart_when_something_is_unexpected(self):
+        full, joined = self.draw('b.png', (0, 0, 400, 600)), self.draw('section.png', (20, 20, 360, 560))
+        self.assertEqual(charts.for_ai(full, self.folder, self.work), (self.folder / 'b.png', ''))
+        with self.assertLogs(level='WARNING'):  # no gap between the halves
+            self.assertEqual(charts.for_ai(joined, self.folder, self.work), (self.folder / 'section.png', ''))
+        (self.folder / 'c.png').write_bytes(b'not a picture')
+        with self.assertLogs(level='WARNING'):
+            self.assertEqual(charts.for_ai({'id': 'chart:c', 'file': 'c.png'}, self.folder, self.work)[0], self.folder / 'c.png')
 
 
 class Charts(unittest.TestCase):

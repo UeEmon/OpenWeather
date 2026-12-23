@@ -1,5 +1,6 @@
 """Planned briefings against a clock that the test moves, without the network."""
 import http.client
+import copy
 import json
 import os
 import tempfile
@@ -203,8 +204,46 @@ class Newer(unittest.TestCase):
         data['taf'] = {'forecasts': {'RJSK': {**data['taf']['forecasts']['RJSK'], 'rawTAF': 'TAF AMD RJSK'}}}
         data['notam'] = {'fetched_at': iso(22, 4), 'notams': []}
         found = latest.reports(document, data.get)
-        self.assertEqual({c['type'] for c in found}, {'METAR', 'TAF', 'NOTAM'})
-        self.assertTrue(all(c['major'] for c in found))
+        self.assertEqual({c['type']: c['major'] for c in found}, {'METAR': True, 'TAF': True, 'NOTAM': False})  # nothing is known of the old forecast; no NOTAM of this flight before or after
+
+    def test_a_forecast_that_says_the_same_for_this_flight_is_no_reason_to_write_again(self):
+        old = datasets()['taf']['forecasts']['RJSK']
+        document = {**self.document(), 'tafs': {'RJSK': old}}
+        self.assertEqual(latest.times_at(document, 'RJSK'), {at(22, 6)})
+
+        def major(change):
+            data, new = datasets(), {**copy.deepcopy(old), 'rawTAF': 'TAF AMD RJSK'}
+            for f in new['fcsts']:
+                change(f)
+            data['taf'] = {'forecasts': {'RJSK': new}}
+            found, = latest.reports(document, data.get)
+            self.assertEqual('note' in found, not found['major'])
+            return found['major']
+
+        def wind(**values):
+            return lambda f: f.update(values) if f.get('wspd') is not None else None
+        self.assertFalse(major(lambda f: None))
+        self.assertFalse(major(lambda f: f.update(wspd=f['wspd'] + 3) if f.get('wspd') is not None else None))
+        self.assertFalse(major(lambda f: f.update(visib=0.5) if f['timeFrom'] >= at(22, 20) else None))  # long after the arrival
+        self.assertTrue(major(wind(wspd=30)))
+        self.assertTrue(major(lambda f: f.update(visib=0.5) if f.get('visib') is not None else None))
+        self.assertFalse(latest.same_weather(old, old, set()))
+
+    def test_a_sigmet_and_a_notam_count_when_they_touch_the_flight(self):
+        document, data = {**self.document(), 'notam_at': 'x', 'notams': []}, datasets()
+
+        def major(**change):
+            box = [{'lat': 35, 'lon': 139}, {'lat': 35, 'lon': 142}, {'lat': 41, 'lon': 142}, {'lat': 41, 'lon': 139}]
+            data['sigmet'] = {'sigmets': [{'rawSigmet': 'RJJJ SIGMET 1', 'coords': box, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8), 'firId': 'RJJJ', 'hazard': 'TURB', 'base': 20000, 'top': 30000, **change}]}
+            found, = latest.reports(document, data.get)
+            return found['major']
+        self.assertTrue(major())
+        self.assertFalse(major(base=32000, top=40000))
+        self.assertFalse(major(validFromIso=iso(22, 10), validToIso=iso(22, 14)))
+        listed = {'number': 'H1103/26', 'code': 'QMRLC', 'raw': 'RWY CLSD'}
+        for before, now, wanted in (([], [listed], True), ([listed], [listed], False), ([listed], [{**listed, 'raw': 'RWY OPEN'}], True)):
+            with mock.patch('cavok.notam.brief', return_value=(now, [], [])):
+                self.assertEqual(latest.notams_differ({**document, 'notams': before}, {}), wanted)
 
     def test_a_chart_with_a_later_issue(self):
         now = at(22, 4)

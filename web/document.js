@@ -8,7 +8,7 @@ const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '
 for (let i = 1; i <= 5; i++) { ROLES[`stop${i}`] = `経由${i}`; ROLES[`return_stop${i}`] = `復路経由${i}`; }
 const LETTERS = 'ABCDEF', OFFERS = 3;  // as on the map: the way back goes on with D
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
-let doc, facts, charts, passages, ai, step, stations = {};
+let doc, facts, charts, passages, ai, step, usage, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
 // Documents made before VMC and IMC were judged keep the American categories they were written with.
@@ -223,11 +223,22 @@ function chart(c) {
       el('p', {class: 'credit'}, link(c.page, '提供元で見る'), `　${c.credit}`)));
 }
 
+// The tokens the services reported for this document, its video and its questions.
+const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答'};
+function spent(used) {
+  const rows = Object.entries(used || {}).map(([key, u]) => [...key.split(/\/(.*)/), u]);
+  if (!rows.length) return null;
+  const n = v => v.toLocaleString('ja-JP'), again = rows.filter(([step]) => step === 'briefing_document').reduce((sum, [,, , u]) => sum + u.calls, 0) - 1;
+  return el('details', {}, el('summary', {}, 'AIの使用量'), again >= 0 && el('p', {}, again ? `指摘を受けた書き直し: ${again}回` : '指摘を受けた書き直し: なし'),
+    el('ul', {class: 'stack'}, rows.map(([step, model,, u]) => el('li', {}, `${WORK[step] || step}（${model}）${u.calls}回　入力 ${n(u.input)}${u.cached ? `（うち割引 ${n(u.cached)}）` : ''}、出力 ${n(u.output)}トークン`))),
+    el('p', {class: 'muted'}, '各社が回答と一緒に返した数です。料金は、AIの会社の画面で確かめてください。ChatGPTの音声は、数が返らないため入っていません。'));
+}
+
 function checksNote() {
   const last = doc.checks.at(-1), by = doc.result.by;
   if (!by) return null;
   return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
-    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), spent(usage));
 }
 
 function film(video) {
@@ -343,7 +354,7 @@ function fresh(news) {
   const other = news.newer ? el('p', {}, el('a', {class: 'button main', href: 'document.html?id=' + news.newer}, 'この飛行の新しい資料を開く')) : news.building ? el('p', {}, el('a', {class: 'button', href: 'document.html?id=' + news.building}, '作り直している資料を開く')) : null;
   if (!news.changes.length) return el('div', {class: 'stack'}, el('p', {class: 'muted'}, news.missed.length ? `${at}に確かめた範囲では、資料より新しい発表は見つかっていません。` : `${at}に確かめました。資料より新しい電文と気象図はありません（衛星とレーダーを除く）。`), missed, other);
   return el('div', {class: 'notice stack'}, el('p', {}, el('b', {}, `資料を作ったあとに、新しい発表が${news.changes.length}件あります`), `（${at}確認）`),
-    el('details', {open: news.changes.length < 4}, el('summary', {}, '新しい発表を見る'), el('ul', {class: 'stack'}, news.changes.map(c => el('li', {}, el('b', {}, c.name), c.issued_jst && `　${c.issued_jst}発表`, c.raw && el('p', {class: 'raw'}, c.raw))))),
+    el('details', {open: news.changes.length < 4}, el('summary', {}, '新しい発表を見る'), el('ul', {class: 'stack'}, news.changes.map(c => el('li', {}, el('b', {}, c.name), c.issued_jst && `　${c.issued_jst}発表`, c.raw && el('p', {class: 'raw'}, c.raw), c.note && el('p', {class: 'muted'}, c.note))))),
     missed, other || renew(news.plan, '最新の資料で作り直す'));
 }
 
@@ -372,6 +383,7 @@ function render(status) {
   doc = status.document;
   ai = status.ai;
   step = status.step;
+  usage = status.usage;
   facts = new Map(doc.facts.map(f => [f.id, f]));
   charts = new Map(doc.charts.map(c => [c.id, c]));
   passages = new Map(doc.library.map(p => [p.id, p]));
