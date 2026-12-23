@@ -80,7 +80,7 @@ async function start() {
   if (me.state === 'ok') return enter();
   if (me.state === 'login') return login();
   if (location.pathname !== '/setup') return location.replace('/setup');
-  show('最初の管理者を登録する', el('p', {}, 'まだ利用者がいません。ここで登録した人が、ほかの利用者の承認と停止、AIのキーの設定を行います。'),
+  show('最初の管理者を登録する', el('p', {}, 'まだ利用者がいません。ここで登録した人が、ほかの利用者の承認と停止を行います。'),
     form([email(), fresh()], '登録する', '保存しています', async data => { await post('/setup', data); enter(); }));
 }
 addEventListener('hashchange', start);

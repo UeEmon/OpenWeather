@@ -21,7 +21,7 @@ TOP, BOTTOM, LEFT, RIGHT = 128, 596, 44, 1236  # the part of a slide below the t
 CAPTION_COLUMNS = 76
 INK, MUTED, GRID, CARD, BACK, ACCENT = '#eef4f7', '#a9bcc7', '#2b4553', '#16303c', '#0c1f29', '#ffb000'
 LEVELS = {'warning': ('警戒', '#d8453b', '#fff'), 'caution': ('注意', '#f2b632', '#1c1400'), 'info': ('参考', '#5fb3c8', '#06222b')}
-CATEGORIES = {'VFR': '#1f8a4c', 'MVFR': '#2f6fd0', 'IFR': '#c9372c', 'LIFR': '#9c35a0'}
+CATEGORIES = {'VMC': '#1f8a4c', 'IMC': '#c9372c'}
 ASS = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1280
@@ -141,7 +141,7 @@ def overview(s, document, chapter):
         s.text(LEFT + 16, y + 30, ROLES[role], 16, MUTED)
         s.text(LEFT + 66, y + 31, airport['name'], 23, bold=True, em=15)
         when = when_of(document, role)[11:16]
-        s.text(LEFT + 16, y + 59, f'{when}　' + (f"参考 {near['name']}（約{near['km']}km）の予報" if near else '予定時刻の予報') + 'の最悪', 15, MUTED, em=28)
+        s.text(LEFT + 16, y + 59, f'{when}　' + (f"参考 {near['name']}（約{near['km']}km）の予報" if near else '予定時刻の予報') + 'の最低', 15, MUTED, em=28)
         s.badge(LEFT + 510, y + 20, judged['worst_at_time']['category'] if judged['available'] else None)
         y += 84
     if y + 86 < BOTTOM:

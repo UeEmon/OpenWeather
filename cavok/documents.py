@@ -140,9 +140,10 @@ class Documents:
             raise Busy('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
 
     def submit(self, body, owner=None, plan=None):
-        """plan: the id of the planned flight this document is made for."""
+        """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for."""
         body = dict(body) if isinstance(body, dict) else body
-        ai = choose(body.pop('ai', None) if isinstance(body, dict) else None, ('writer', 'checker'))
+        with providers.paid_by(owner):
+            ai = choose(body.pop('ai', None) if isinstance(body, dict) else None, ('writer', 'checker'))
         req = flight.validate(body)
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
@@ -155,18 +156,23 @@ class Documents:
             raise
         return status
 
-    def submit_video(self, did, body):
+    def submit_video(self, did, body, by=None):
+        """by: who asked for it, and pays for it."""
         status = self.status(did)
         if status['step'] != 'done':
             raise RequestError('資料が完成してから、動画を作れます。')
         if (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('この資料の動画は、いま作成しています。')
+        facts = (read_json(self.folder(did) / 'document.json') or {}).get('facts', [])
+        if any('worst_at_time' in f and 'severity' not in f['worst_at_time'] for f in facts):
+            raise RequestError('この資料は、気象状態をVMC・IMCに直す前のものです。資料を作り直してから、動画を作ってください。')
         body = dict(body) if isinstance(body, dict) else body
         length = (body.pop('length', None) if isinstance(body, dict) else None) or 'standard'
         if length not in script.LENGTHS:
             raise RequestError('動画の長さの指定が不正です。')
-        voice = choose(body, ('voice',))['voice']
-        self.enqueue(('video', did, (voice, length)))
+        with providers.paid_by(by):
+            voice = choose(body, ('voice',))['voice']
+        self.enqueue(('video', did, (voice, length, by)))
         return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], 'voice': voice})
 
     def remove(self, did):
@@ -222,7 +228,7 @@ class Documents:
         self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began))
 
     def film(self, did, wanted):
-        voice, length = wanted
+        voice, length, _ = wanted
         update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'voice': voice, **more})
         folder, ai = self.root / did, self.status(did)['ai']
         usable = lambda name: name if name in providers.available() else 'none'
@@ -245,7 +251,8 @@ class Documents:
             except queue.Empty:
                 continue
             try:
-                self.build(did) if kind == 'document' else self.film(did, wanted)
+                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[2]):
+                    self.build(did) if kind == 'document' else self.film(did, wanted)
             except Exception as exc:  # keep the worker alive and tell the operator
                 logging.exception('job failed %s %s', kind, did)
                 reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'

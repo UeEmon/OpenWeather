@@ -5,9 +5,10 @@ import signal
 import threading
 from pathlib import Path
 
-from . import collector, providers, routes, server
+from . import collector, routes, server
 from .atlas import Atlas
 from .documents import Documents
+from .feedback import Feedback
 from .library import Library
 from .schedule import Schedule
 from .store import Store
@@ -18,6 +19,7 @@ class App:
     def __init__(self, data):
         self.store = Store(data / 'cavok.sqlite3')
         self.users = Users(data / 'users.sqlite3')
+        self.feedback = Feedback(data / 'feedback.sqlite3')
         self.airways = data / 'airways'  # cycles of the AIP taken in on the settings screen
         self.library = Library(data / 'library.sqlite3')
         self.atlas = Atlas(data / 'atlas')
@@ -40,7 +42,7 @@ def main():
     signal.signal(signal.SIGINT, leave)
     for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop)):
         threading.Thread(target=work, daemon=True).start()
-    logging.info('CAVOK on port %s, AI keys: %s', port, ', '.join(providers.available()) or 'none')
+    logging.info('CAVOK on port %s', port)
     web.serve_forever()
 
 

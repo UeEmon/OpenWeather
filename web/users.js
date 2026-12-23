@@ -38,7 +38,7 @@ function people(data, me) {
     !mail.ready && el('p', {class: 'error'}, 'メールの送信が未設定のため、新しい登録とパスワードの決め直しは止まっています。サーバーの設定（CAVOK_SMTP_URL など）が必要です。') || '',
     mail.error ? el('p', {class: 'error'}, `最後のメールを送れませんでした（${mail.error}、${local(mail.at * 1000)}）。`) : '',
     el('label', {class: 'check'}, el('input', {type: 'checkbox', checked: data.approval, onchange: e => send('users', {approval: e.target.checked},
-      e.target.checked ? null : '承認をなくすと、メールを受け取れる人は誰でも、登録してすぐにAIを使えます。よろしいですか。')}), '登録した人は、管理者が承認してから使える'),
+      e.target.checked ? null : '承認をなくすと、メールを受け取れる人は誰でも、登録してすぐにCAVOKを使えます。よろしいですか。')}), '登録した人は、管理者が承認してから使える'),
     el('ul', {}, data.users.map(row)), said);
   said.id = 'users-said';
 }

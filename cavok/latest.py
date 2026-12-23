@@ -36,7 +36,7 @@ def reports(document, read):
         if way:
             plan = document['request'] if way is document else document['request']['return']
             new += flight.sigmet_facts(read('sigmet'), way['route'], flight.epoch(plan['etd']), flight.epoch(plan['eta']), plan.get('altitude_ft'))
-    category = lambda facts, i: next(((f.get('decoded') or {}).get('fltCat') for f in facts if f['id'] == i), None)
+    category = lambda facts, i: next(((f.get('decoded') or {}).get('category') for f in facts if f['id'] == i), None)
     out = [{**c, 'major': c['type'] != 'METAR' or category(old, c['id']) != category(new, c['id'])} for c in changed(old, new)]
     for c in out:
         c['name'] = f"{c['type']} {c['station'] or ''}".strip()

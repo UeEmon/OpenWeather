@@ -10,7 +10,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, charts, documents, forecaster, script, server, taf, video
+from cavok import analysis, charts, documents, forecaster, providers, script, server, taf, video
 from cavok.__main__ import App
 from tests.samples import PLAN, at, datasets, iso, png
 from tests.test_charts import bundle, offline
@@ -40,6 +40,7 @@ class Analysis(unittest.TestCase):
     def test_rules_refuse_gaps_and_strange_airports(self):
         good = written(self.bundle, self.charts)
         self.assertTrue(analysis.verify(good, self.bundle, self.charts))
+        self.assertEqual(analysis.verify({**good, 'headline': '最大風速25m/s'}, self.bundle, self.charts)['headline'], '最大風速49kt')
         for change in ({'headline': ' '}, {'charts': []}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
             with self.assertRaises(analysis.AnalysisError, msg=change):
                 analysis.verify({**good, **change}, self.bundle, self.charts)
@@ -189,17 +190,18 @@ class EndToEnd(unittest.TestCase):
 
         def stream(provider, system, parts):
             sent['parts'] = parts
-            yield '雷は [chart:aerodrome-RJSK] '
+            yield '風は10m'
+            yield '/s、雷は [chart:aerodrome-RJSK] '
             raise RuntimeError('cut')
         choice = {'charts': ['chart:aerodrome-RJSK', 'chart:none'], 'queries': ['雷'], 'airports': ['RJSS', 'RJTT']}
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}):
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             events = list(forecaster.answer(self.app.documents, did, '雷は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))
         order = [e['type'] for e in events if e['type'] != 'step']
-        self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'error', 'done'])
+        self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'text', 'error', 'done'])
         entry = events[-1]['entry']
         self.assertEqual({c['id'] for c in entry['charts']}, {'chart:aerodrome-RJSK', 'chart:aerodrome-RJSS'})
         self.assertEqual(entry['changes'][0]['id'], 'metar:RJSK')
-        self.assertTrue(entry['answer'] and entry['error'])  # what arrived is kept
+        self.assertTrue(entry['answer'].startswith('風は19kt') and entry['error'])  # what arrived is kept
         self.assertTrue(any(isinstance(p, Path) for p in sent['parts']))
         self.assertTrue(forecaster.busy.acquire(blocking=False))
         forecaster.busy.release()
@@ -208,7 +210,7 @@ class EndToEnd(unittest.TestCase):
         did = self.made()
         self.app.library.upload('運航規程', '霧のときの着陸は、滑走路視距離を確かめてから行う。'.encode() * 5, '規則')
         ask = lambda rules: list(forecaster.answer(self.app.documents, did, '霧は?', lambda *a: ({'charts': [], 'queries': ['霧'], 'rules': rules, 'airports': []}, 'm'), lambda *a: iter(['答え']), lambda url: (png(), 1766360000)))
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}):
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             titles = [[d['title'] for d in ask(rules)[-1]['entry']['docs']] for rules in ([], ['着陸 滑走路視距離'])]
         self.assertEqual(titles, [[], ['運航規程']])
 
@@ -268,6 +270,17 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater((folder / 'video.mp4').stat().st_size, 10000)
         left = {p.name for p in folder.iterdir()}
         self.assertFalse([n for n in left if n.startswith(('slide', 'captions', 'narration', 'speech', 'video.part'))], left)
+
+    def test_no_video_from_a_document_with_the_american_categories(self):
+        did = self.made()
+        path = self.app.documents.root / did / 'document.json'
+        document = documents.read_json(path)
+        for f in document['facts']:
+            if 'worst_at_time' in f:
+                del f['worst_at_time']['severity']
+        documents.write_json(path, document)
+        code, raw, _ = self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'short'})
+        self.assertEqual((code, '作り直して' in raw.decode()), (400, True))
 
     def test_every_slide_is_valid_svg(self):
         import xml.etree.ElementTree as ET

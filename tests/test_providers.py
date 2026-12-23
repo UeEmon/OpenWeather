@@ -1,3 +1,4 @@
+import contextvars
 import importlib.util
 import os
 import tempfile
@@ -20,6 +21,28 @@ class Keys(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.folder = Path(folder.name)
+        me = providers.paid_by(1)
+        me.__enter__()
+        self.addCleanup(me.__exit__, None, None, None)
+
+    def test_everybody_has_their_own_keys(self):
+        providers.save_keys({'claude': 'sk-first-1111'})
+        with providers.paid_by(2):
+            self.assertEqual(providers.available(), [])  # neither the first administrator's nor the environment's
+            providers.save_keys({'claude': 'sk-second-2222'})
+            self.assertEqual(providers.api_key('claude'), 'sk-second-2222')
+        with providers.paid_by(3):
+            self.assertEqual(providers.available(), [])
+        with providers.paid_by(None):  # work from before there were users
+            self.assertEqual(providers.api_key('claude'), 'sk-first-1111')
+        self.assertEqual(providers.api_key('claude'), 'sk-first-1111')
+        self.assertEqual((self.folder / 'settings/keys-2.json').stat().st_mode & 0o777, 0o600)
+
+    def test_work_for_nobody_gets_no_key(self):
+        with mock.patch.object(providers, '_person', contextvars.ContextVar('nobody', default=None)):
+            self.assertEqual(providers.available(), [])
+            with self.assertRaises(ValueError):
+                providers.save_keys({'claude': 'sk-secret-1234'})
 
     def test_saved_key_is_private_and_never_returned(self):
         status = providers.save_keys({'claude': 'sk-secret-1234'})
@@ -48,6 +71,9 @@ class Requests(unittest.TestCase):
 
     def setUp(self):
         self.fake = FakeAI()
+        me = providers.paid_by(1)
+        me.__enter__()
+        self.addCleanup(me.__exit__, None, None, None)
         self.addCleanup(self.fake.close)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

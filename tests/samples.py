@@ -11,8 +11,8 @@ def png(width=8, height=8):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
 
 
-def metar(code, lat, lon, category='VFR', raw=None):
-    return {'obsTime': at(22, 4), 'rawOb': raw or f'METAR {code} 220400Z 13006KT 9999 FEW030', 'obsTimeIso': iso(22, 4), 'fltCat': category, 'wdir': 130, 'wspd': 6, 'visib': '6+', 'lat': lat, 'lon': lon}
+def metar(code, lat, lon, visib='6+', raw=None):
+    return {'obsTime': at(22, 4), 'rawOb': raw or f'METAR {code} 220400Z 13006KT {"9999" if visib == "6+" else "0800"} FEW030', 'obsTimeIso': iso(22, 4), 'fltCat': 'VFR', 'clouds': [{'cover': 'FEW', 'base': 3000}], 'wdir': 130, 'wspd': 6, 'visib': visib, 'lat': lat, 'lon': lon}
 
 
 def datasets():

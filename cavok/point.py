@@ -13,7 +13,7 @@ import struct
 import subprocess
 from xml.sax.saxutils import escape
 
-from . import geo, mapsvg, taf
+from . import geo, mapsvg, taf, units
 from .flight import BACK, ORDER, ROLES, add, epoch
 
 H = 3600
@@ -302,7 +302,7 @@ def model_lines(hours):
     have = lambda key: [h[key] for h in hours if h.get(key) is not None]
     out, known = {}, [h for h in hours if h.get('wind_kt') is not None and h.get('wind_dir') is not None]
     if known:
-        wind = lambda h: f"{round(h['wind_dir'] / 10) * 10 % 360 or 360:03d}°から{round(h['wind_kt'])}kt"
+        wind = lambda h: f"{units.bearing(round(h['wind_dir'] / 10) * 10)}から{round(h['wind_kt'])}kt"
         words = list(dict.fromkeys(wind(h) for h in (known[0], known[-1])))
         out['wind'] = '海面・地面から10mの風は' + '、のち'.join(words) + (f"、最大瞬間は{round(max(have('gust_kt')))}kt" if have('gust_kt') else '')
     rain, codes = have('rain_mm'), list(dict.fromkeys(WMO[c] for c in have('code') if c in WMO))

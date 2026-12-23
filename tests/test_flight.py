@@ -72,7 +72,7 @@ class Gather(Bundles):
         self.assertEqual(sum(f['id'] == 'metar:RJSK' for f in b['facts']), 1)
 
     def test_place_without_reports_shows_the_nearest_ones_as_a_hint(self):
-        fog = {'RJTT': metar('RJTT', 35.55, 139.78, 'LIFR')}
+        fog = {'RJTT': metar('RJTT', 35.55, 139.78, 0.5)}
         b = self.bundle({'metar': {'latest': fog, 'stale': False}}, departure='RJTJ')  # Iruma, about 46 km from Haneda
         facts = {f['id']: f for f in b['facts']}
         self.assertFalse(facts['metar:RJTJ']['available'])
@@ -153,8 +153,8 @@ class Ways(Bundles):
         b = self.bundle(arrival='RJTT', waypoints=[near], eta=iso(22, 13))
         facts = {f['id']: f for f in b['facts']}
         judged, stop = facts['judge:stop1-near'], b['airports']['stop1']
-        rank = lambda t: taf.RANK[taf.judge(datasets()['taf']['forecasts']['RJSK'], t)['worst_at_time']['category']]
-        self.assertGreaterEqual(taf.RANK[judged['worst_at_time']['category']], max(rank(stop['at']), rank(stop['until'])))
+        rank = lambda t: taf.judge(datasets()['taf']['forecasts']['RJSK'], t)['worst_at_time']['severity']
+        self.assertGreaterEqual(judged['worst_at_time']['severity'], max(rank(stop['at']), rank(stop['until'])))
         self.assertFalse([p for p in b['attention'] if p['level'] == 'warning' and p['place'].startswith('経由')])
 
     def test_an_aerodrome_on_the_way_has_its_own_reports(self):
