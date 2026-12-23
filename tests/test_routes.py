@@ -135,10 +135,26 @@ class Routes(unittest.TestCase):
     def test_flight_back_to_the_same_place_starts_empty(self):
         answer = self.ask(arrival='RJTT')
         self.assertEqual([r['waypoints'] for r in answer['routes']], [[]])
-        self.assertIn('経由地点を加えて', answer['notes'][0])
+        self.assertIn('経由地を加えるか', answer['notes'][0])
         point = {'lat': 35, 'lon': 136, 'name': 'A'}
         self.assertGreater(self.ask(arrival='RJTT', waypoints=[point], evaluate=True)['routes'][0]['distance_nm'], 50)
         self.assertGreater(len(self.ask(wind(20, 270), arrival='RJTT', waypoints=[point], section=[0, 1])['routes']), 1)
+
+    def test_places_the_plan_names_stay_in_every_route(self):
+        stop = {'lat': 34.2, 'lon': 135.0, 'name': '監視点', 'hold_min': 45}
+        found = self.ask(waypoints=[stop])['routes']
+        self.assertGreaterEqual(len(found), 3)
+        for r in found:
+            self.assertEqual([p['name'] for p in r['waypoints'] if 'hold_min' in p], ['監視点'])
+            flight.validate({**WEST, 'waypoints': r['waypoints']})
+        whole = found[0]['waypoints']
+        for r in self.ask(waypoints=whole, section=[0, len(whole) + 1])['routes']:
+            self.assertIn('監視点', [p['name'] for p in r['waypoints']])
+        home = self.ask(arrival='RJTT', waypoints=[stop])['routes']
+        self.assertGreater(len(home), 1)
+        calm = wind(0, 270)
+        stay = [self.ask(calm, waypoints=[{**stop, 'hold_min': n}], evaluate=True)['routes'][0]['minutes'] for n in (0, 45)]
+        self.assertEqual(stay[1] - stay[0], 45)
 
     def test_helicopter_from_a_landing_site(self):
         found = self.ask(aircraft='helicopter', altitude_ft=None, departure={'name': '河川敷', 'lat': 35.7, 'lon': 139.6}, arrival='RJTI')['routes']
@@ -167,7 +183,7 @@ class Detours(unittest.TestCase):
         read = lambda kind: {'sigmet': {'sigmets': list(sigmets)}}.get(kind)
         first = routes.answer(WEST, lambda kind: None, fails)['routes'][0]['waypoints'] if 'waypoints' not in plan else plan['waypoints']
         bundle = flight.gather(read, flight.validate({**WEST, 'waypoints': first, **plan}), get)
-        return bundle, detour.find(bundle, read, get)
+        return bundle, detour.find(bundle, bundle['request'], read, get)
 
     def spot(self):
         way = routes.answer(WEST, lambda kind: None, fails)['routes'][0]['waypoints']
@@ -176,6 +192,20 @@ class Detours(unittest.TestCase):
     def block(self, lat, lon, size=.3, base=20000, top=30000):
         ring = [{'lat': lat + a * size, 'lon': lon + o * size} for a, o in ((-1, -1), (-1, 1), (1, 1), (1, -1))]
         return {'firId': 'RJJJ', 'rawSigmet': 'RJJJ SIGMET 1', 'hazard': 'TURB', 'base': base, 'top': top, 'coords': ring, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8)}
+
+    def test_the_way_back_gets_its_own_offers_and_keeps_its_stops(self):
+        stop = {'lat': 34.2, 'lon': 135.0, 'name': '監視点', 'hold_min': 20}
+        back = routes.answer({**WEST, 'departure': 'RJFF', 'arrival': 'RJTT', 'waypoints': [stop]}, lambda kind: None, fails)['routes'][0]['waypoints']
+        item = {**self.block(34.0, 133.0, .5), 'validFromIso': iso(22, 9), 'validToIso': iso(22, 13)}
+        read = {'sigmet': {'sigmets': [item]}}.get
+        bundle = flight.gather(read, flight.validate({**WEST, 'waypoints': [], 'return': {'etd': iso(22, 9), 'eta': iso(22, 12), 'waypoints': back}}), wind(30, 270))
+        out, home = (detour.find(bundle, way, read, wind(30, 270), ending) for ending, _, way in flight.ways(bundle['request']))
+        self.assertIsNone(out)  # the SIGMET starts after the way out
+        self.assertTrue(any(r['kind'] == 'route' for r in home['routes']))
+        self.assertTrue(all('監視点' in [p['name'] for p in r['waypoints']] for r in home['routes']))
+        bundle['detour'], bundle['back']['detour'] = out, home
+        self.assertTrue({l[0] for l in detour.lines(bundle)} <= set('DEF'))
+        self.assertEqual((detour.fact(home, '-return', '復路の')['id'], detour.point(home, '-return', '復路の')['place']), ('detour-return', '復路の経路'))
 
     def test_good_weather_offers_nothing(self):
         self.assertIsNone(self.find(wind(30, 270))[1])

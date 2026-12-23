@@ -52,7 +52,7 @@ def pick(provider, bundle, catalogue, question, history, generate):
                'airports': STATIONS, 'conversation': history, 'question': question}
     answer, _ = generate(provider, PICK_SYSTEM, [json.dumps(context, ensure_ascii=False)], form, 'chart_choice', 'low')
     return (list(dict.fromkeys(c for c in answer['charts'] if c in shown))[:MAX_CHARTS], [q for q in answer['queries'] if q.strip()][:6],
-            [a for a in dict.fromkeys(answer['airports']) if a in STATIONS and a not in bundle['request'].values()][:MAX_AIRPORTS])
+            [a for a in dict.fromkeys(answer['airports']) if a in STATIONS and a not in {p['icao'] for p in bundle['airports'].values()}][:MAX_AIRPORTS])
 
 
 def pick_without_ai(catalogue, question):

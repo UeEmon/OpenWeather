@@ -10,10 +10,11 @@ import re
 
 from . import providers
 from .analysis import foreign_kanji
-from .flight import ROLES, feet
+from .flight import ROLES, feet, ways, when_of
 
 LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（約3分）'}
 CHARS_PER_SECOND = 6.5
+PLACES_SHOWN = 3  # on one slide
 NUMBER = r'(?:FL)?[0-9０-９](?:[0-9０-９,.:/〜～+-]*[0-9０-９])?'
 UNIT = r'(?:hPa|kt/1,000ft|kt|ft|km|NM|海里|m(?![a-z])|℃|°|度|%|％|時間|時|分|秒|年|月|日|件|地点|枚)'
 FIGURE = re.compile(rf'\d+/\d+ \d+:\d+(?: JST)?|(?:{NUMBER}{UNIT}?)+')
@@ -78,6 +79,8 @@ def source(document, role):
 def airport_words(document, role):
     airport, (judged, near) = document['airports'][role], source(document, role)
     start = f"{ROLES[role]}の{airport['name']}は、"
+    if not judged['available'] and airport.get('kind') == 'point':
+        return [start + '近くに予報のある空港がないため、天気の予報を示せません。']
     if not judged['available']:
         return [start + '予報を取得できていないため、判定できていません。']
     if near:
@@ -93,14 +96,15 @@ def airport_words(document, role):
     return out
 
 
-def route_words(document):
-    upper = next((f for f in document['facts'] if f['id'] == 'upper'), {'available': False})
-    altitude, out = document['request'].get('altitude_ft'), []
+def route_words(document, ending=''):
+    words, way = next((words, way) for e, words, way in ways(document['request']) if e == ending)
+    upper = next((f for f in document['facts'] if f['id'] == 'upper' + ending), {'available': False})
+    altitude, out = way.get('altitude_ft'), []
     if upper['available']:
         cruise = [p['cruise'] for p in upper['points'] if p.get('cruise')]
         if cruise:
             low, high = min(c['temp_c'] for c in cruise), max(c['temp_c'] for c in cruise)
-            out.append(f"計画高度{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
+            out.append(f"{words}計画高度{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
         zero = [p['freezing_ft'] for p in upper['points'] if p['freezing_ft'] is not None]
         if zero:
             out.append(f'0℃の高さは、経路で最も低い所で約{round(min(zero), -2):,}ftです。')
@@ -109,10 +113,12 @@ def route_words(document):
         if strong and strong[0] >= 12:
             out.append(f"{feet(strong[1]['base_ft'])}から{feet(strong[1]['top_ft'])}で、鉛直シアーが最大{strong[0]:g}kt/1,000ftです。乱気流の可能性の目安を超えています。")
     else:
-        out.append('上空の風と気温の予報は、取得できていません。')
-    found = document.get('detour')
+        out.append(f'{words}上空の風と気温の予報は、取得できていません。')
+    found = (document['back'] if ending else document).get('detour')
     if found:
-        out.append(f"計画の経路は、{found['reasons'][0]}予報です。" + (f"代替の経路か高度の候補を{len(found['routes'])}件、資料に示しています。" if found['routes'] else '代替の候補は見つかっていません。'))
+        out.append(f"{words}計画の経路は、{found['reasons'][0]}予報です。" + (f"代替の経路か高度の候補を{len(found['routes'])}件、資料に示しています。" if found['routes'] else '代替の候補は見つかっていません。'))
+    if ending:
+        return out  # the reports below were told for both ways
     for kind, none in (('SIGMET', '経路の近くの国際SIGMETは、集めたデータにありません。発表がないことの保証ではありません。'), ('航空機からの報告', '')):
         found = [f for f in document['facts'] if f['type'] == kind and f.get('raw')]
         if found:
@@ -135,8 +141,11 @@ def chapters(document, length):
         out.append({'id': cid, 'kind': kind, 'title': title, 'seconds': seconds, 'plain': [p for p in plain if p], 'notes': [n for n in notes if n], **more})
 
     aircraft = 'ヘリコプターで' if req.get('aircraft') == 'helicopter' else ''
+    stays = [f"途中で、{a['name']}{'の上空に' if a['kind'] == 'point' else 'に着陸し、'}{clock(when_of(document, r))}から{clock(a['until'])}までとどまります。" for r, a in document['airports'].items() if 'until' in a and not r.startswith('return')]
+    if back := req.get('return'):
+        stays.append(f"復路は、{int(back['etd'][5:7])}月{int(back['etd'][8:10])}日の{clock(back['etd'])}に出発し、{clock(back['eta'])}に到着します。")
     add('overview', 'overview', '全体の見通し', 16 if short else 24,
-        [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", result['headline']],
+        [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", *stays, result['headline']],
         result['summary'])
     if not short:
         shown = [pictures[i] for i in ('chart:surface-now', 'chart:satellite', 'chart:radar') if i in pictures][:2]
@@ -153,9 +162,14 @@ def chapters(document, length):
             chart = next((pictures[c] for c in (*p['charts'], 'chart:radar', 'chart:surface-now') if c in pictures), None)
             add(f'point{n}', 'point', p['title'], 24, [whole(p)], [p['when'], p['impact'], p['check']], point=p, chart=chart, number=(n, len(points)))
     said = {a['role']: a['explanation'] for a in result['airports']}
-    add('airports', 'airports', '出発地・到着地の予報', 26 if short else 42, [w for r in document['airports'] for w in airport_words(document, r)],
-        [] if short else [f'{ROLES[r]}の{names[r]}: {t}' for r, t in said.items() if r in names])
-    add('route', 'route', '経路と上空', 18 if short else 28, route_words(document), [result['route']['explanation']] if result['route'] else [])
+    roles = list(document['airports'])
+    for n in range(0, len(roles), PLACES_SHOWN):
+        part = roles[n:n + PLACES_SHOWN]
+        title = '出発地・到着地の予報' if len(roles) <= PLACES_SHOWN else '各地の予報 ' + '・'.join(ROLES[r] for r in part)
+        add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, 26 if short else 42, [w for r in part for w in airport_words(document, r)],
+            [] if short else [f'{ROLES[r]}の{names[r]}: {said[r]}' for r in part if r in said], roles=part)
+    for ending, words, _ in ways(req):
+        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', 18 if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
     out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [CLOSING], 'notes': [], 'fixed': True})
     return out
 

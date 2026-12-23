@@ -158,10 +158,11 @@ class Documents:
         self.status(did, step='collecting')
         bundle = flight.gather(self.store.read, status['request'])
         routes.refresh(self.root.parent / 'airways')
-        bundle['detour'] = found = detour.find(bundle, self.store.read)
-        if found:
-            bundle['facts'].append(detour.fact(found))
-            bundle['attention'] = sorted([detour.point(found), *bundle['attention']], key=lambda p: flight.ORDER[p['level']])
+        for ending, words, way in flight.ways(status['request']):
+            (bundle['back'] if ending else bundle)['detour'] = found = detour.find(bundle, way, self.store.read, ending=ending)
+            if found:
+                bundle['facts'].append(detour.fact(found, ending, words))
+                bundle['attention'] = sorted([detour.point(found, ending, words), *bundle['attention']], key=lambda p: flight.ORDER[p['level']])
         self.status(did, step='charts', progress=[0, 0])
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))

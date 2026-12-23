@@ -16,7 +16,7 @@ from .library import LIMIT
 from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
-JSON_LIMIT = 16384
+JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html'}
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}

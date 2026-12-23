@@ -13,7 +13,7 @@ STEPS = (-4000, -2000, 2000, 4000)  # keeps the direction rule of the cruising l
 LOWEST, HIGHEST = 10000, 41000  # terrain is not in the data, so no lower altitude is offered below this
 ICY = 0.25  # of the route
 LONGEST = 1.5
-OFFERS, LETTERS = 3, 'ABC'
+OFFERS, LETTERS = 3, 'ABCDEF'  # the way back of a round trip goes on with D
 UNKNOWN = '上空の風の予報を使えず、シアー・着氷・時間は比べていない'
 
 
@@ -54,33 +54,34 @@ def other_altitudes(plan, req, line, sigmets, points, tas):
         if not (columns := pairs(points, altitude)):
             continue
         hits = routes.sigmet_hits(sigmets, line, req, altitude) if sigmets else []
-        out.append({**plan, **routes.measure(line, columns, altitude, tas), 'altitude_ft': altitude, 'kind': 'altitude',
+        out.append({**plan, **routes.measure(line, columns, altitude, tas, flight.held(req['waypoints'])), 'altitude_ft': altitude, 'kind': 'altitude',
                     'sigmets': None if sigmets is None else [flight.HAZARDS.get(f['hazard'], f['hazard'] or '悪天') for f in hits]})
     return out
 
 
-def find(bundle, read, get=None):
-    """{'reasons', 'plan', 'routes', 'note'} for a flight whose route meets bad weather, else None."""
-    req, sigmets = bundle['request'], read('sigmet')
+def find(bundle, req, read, get=None, ending=''):
+    """{'reasons', 'plan', 'routes', 'note'} for one way (req and ending from flight.ways) whose route meets bad weather, else None."""
+    sigmets = read('sigmet')
     tas, altitude = routes.speed(req), req.get('altitude_ft')
     start, end = ({k: flight.place_of(req, role)[k] for k in ('name', 'lat', 'lon')} for role in ('departure', 'arrival'))
     line = [routes.at(start), *map(routes.at, req['waypoints']), routes.at(end)]
     (plan,), _ = routes.assess([req['waypoints']], req, sigmets, tas, get)
-    samples, profile = routes.SAMPLES, next(f for f in bundle['facts'] if f['id'] == 'upper')
-    levels = profile['points'] if altitude and profile['available'] else []
+    samples, profile = routes.SAMPLES, next(f for f in bundle['facts'] if f['id'] == 'upper' + ending)
+    levels = [p for p in profile['points'] if 'hold' not in p] if altitude and profile['available'] else []  # those in equal steps
     if plan['minutes'] is None and (columns := pairs(levels, altitude)):
-        plan.update(routes.measure(line, columns, altitude, tas))
+        plan.update(routes.measure(line, columns, altitude, tas, flight.held(req['waypoints'])))
         samples = len(columns)
     why = reasons(plan, samples)
     if not why:
         return None
     found, hits = [], routes.sigmet_hits(sigmets, line, req, altitude) if sigmets else []
     areas = [f['coords'] for f in hits]
-    if geo.distance_km(line[0], line[-1]) >= 0.5:  # not for a flight back to the same place
+    stops = [p for p in req['waypoints'] if 'hold_min' in p]
+    if stops or geo.distance_km(line[0], line[-1]) >= 0.5:  # not for a flight back to the same place
         near = [f['coords'] for f in flight.sigmet_facts(sigmets, geo.densify(line), epoch(req['etd']), epoch(req['eta']), altitude)
                 if f.get('relation') in ('crosses', 'near') and f['in_time'] and f['at_altitude'] is not False] if sigmets else []
         ways = []
-        for way in (*routes.search(start, end, altitude, near), *routes.search(start, end, altitude)):
+        for way in (*routes.paths([start, *stops, end], altitude, near), *routes.paths([start, *stops, end], altitude)):
             if way[0] and way[0] != req['waypoints'] and way[0] not in ways and len(way[0]) <= flight.MAX_WAYPOINTS:
                 ways.append(way[0])
         if ways:
@@ -103,29 +104,32 @@ def find(bundle, read, get=None):
     for r in offers:
         r.update(remaining=reasons(r, count(r)) + ([UNKNOWN] if r['minutes'] is None else []), extra_nm=r['distance_nm'] - plan['distance_nm'],
                  extra_minutes=None if r['minutes'] is None or plan['minutes'] is None else r['minutes'] - plan['minutes'])
-    stuck = [name for name, p in (('出発地', line[0]), ('到着地', line[-1])) if any(len(a) >= 3 and geo.inside(p, a) for a in areas)]
+    stuck = [name for name, p in (('出発地', line[0]), *((f"経由地の{p['name']}", routes.at(p)) for p in stops), ('到着地', line[-1])) if any(len(a) >= 3 and geo.inside(p, a) for a in areas)]
     note = ('・'.join(stuck) + 'がSIGMETの範囲の中にあります。経路を変えても避けられないので、時刻や行き先の見直しも考えてください。' if stuck else
             '' if offers else '同じ基準で今より良い経路や高度は、データの中に見つかりませんでした。時刻の変更などを考えてください。')
     logging.info('detour: %s reasons, %s of %s candidates', len(why), len(offers), len(found))
     return {'reasons': why, 'plan': plan, 'routes': offers, 'note': note, 'areas': areas}
 
 
-def fact(found):
+def fact(found, ending='', words=''):
     """What the AI may say about it."""
     lines = [f"{'経路の変更' if r['kind'] == 'route' else '高度の変更'}: {r['text']} {flight.feet(r['altitude_ft']) if r['altitude_ft'] else ''} 計画より{r['extra_nm']:+d}NM"
              + (f"、{r['extra_minutes']:+d}分" if r['extra_minutes'] is not None else '') + (f"。残る点: {'、'.join(r['remaining'])}" if r['remaining'] else '。左の理由は当てはまらない') for r in found['routes']]
-    return {'id': 'detour', 'type': '代替の経路', 'available': bool(found['routes']), 'raw': None, 'reasons': found['reasons'], 'candidates': lines, 'note': found['note']}
+    return {'id': 'detour' + ending, 'type': words + '代替の経路', 'available': bool(found['routes']), 'raw': None, 'reasons': found['reasons'], 'candidates': lines, 'note': found['note']}
 
 
-def point(found):
+def point(found, ending='', words=''):
     """The attention point that sends the reader to the candidates."""
     detail = '、'.join(found['reasons']) + '。' + (f"代替の候補を{len(found['routes'])}件、「経路と上空」に示しました。" if found['routes'] else '') + found['note']
-    return {'level': 'warning' if found['plan']['sigmets'] or (found['plan']['shear_kt'] or 0) >= flight.SHEAR_STRONG else 'caution', 'place': '経路',
-            'title': '経路か高度の変更を検討する予報', 'detail': detail, 'refs': ['detour'], 'rule': 'SIGMETの範囲・時間・高度、鉛直シアー17kt/1,000ft、着氷しやすい区間が経路の4分の1以上'}
+    return {'level': 'warning' if found['plan']['sigmets'] or (found['plan']['shear_kt'] or 0) >= flight.SHEAR_STRONG else 'caution', 'place': words + '経路',
+            'title': words + '経路か高度の変更を検討する予報', 'detail': detail, 'refs': ['detour' + ending], 'rule': 'SIGMETの範囲・時間・高度、鉛直シアー17kt/1,000ft、着氷しやすい区間が経路の4分の1以上'}
 
 
 def lines(bundle):
     """[(letter, points, points of the plan)] of the offers that leave the planned track, for the map."""
-    found, ends = bundle.get('detour'), [bundle['corners'][0], bundle['corners'][-1]]
-    return [(LETTERS[i], geo.densify([tuple(ends[0]), *map(routes.at, r['waypoints']), tuple(ends[1])]), bundle['route'])
-            for i, r in enumerate(found['routes']) if r['kind'] == 'route'] if found else []
+    out = []
+    for first, way in ((0, bundle), (OFFERS, bundle.get('back') or {})):
+        for i, r in enumerate((way.get('detour') or {'routes': []})['routes']):
+            if r['kind'] == 'route':
+                out.append((LETTERS[first + i], geo.densify([tuple(way['corners'][0]), *map(routes.at, r['waypoints']), tuple(way['corners'][-1])]), way['route']))
+    return out

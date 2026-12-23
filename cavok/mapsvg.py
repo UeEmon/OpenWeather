@@ -97,16 +97,27 @@ def overlay(view, bundle, focus=None, size=17):
             pts = ' '.join('%.1f,%.1f' % view.xy(*p) for p in f['coords'])
             strong = f['id'] == focus
             out.append(f'<polygon points="{pts}" fill="#d7263d" fill-opacity="{0.35 if strong else 0.15}" stroke="#d7263d" stroke-width="{3 if strong else 2}"/>')
+    back = bundle.get('back')
+    if back:  # under the way out, and in another colour
+        line = ' '.join('%.1f,%.1f' % view.xy(*p) for p in back['route'])
+        out.append(f'<polyline points="{line}" fill="none" stroke="#0d2233" stroke-width="15" stroke-opacity=".7"/><polyline points="{line}" fill="none" stroke="#7fd0ff" stroke-width="12"/>')
     line = ' '.join('%.1f,%.1f' % view.xy(*p) for p in bundle['route'])
     out.append(f'<polyline points="{line}" fill="none" stroke="#0d2233" stroke-width="8" stroke-opacity=".7"/><polyline points="{line}" fill="none" stroke="#ffb000" stroke-width="4"/>')
-    points = bundle['request']['waypoints']
-    for w, following in zip(points, [*points[1:], None]):
+    points, returning = bundle['request']['waypoints'], (bundle['request'].get('return') or {'waypoints': []})['waypoints']
+    told = {(a['lat'], a['lon']) for a in bundle['airports'].values()}  # drawn below as places
+    for w, following in zip([*points, *returning], [*points[1:], None, *returning[1:], None]):
+        if (w['lat'], w['lon']) in told:
+            continue
+        told.add((w['lat'], w['lon']))
         x, y = view.xy(w['lat'], w['lon'])
-        if w.get('via') and following and following.get('via') == w['via']:  # only passed on the same airway: a small dot without a name
+        if 'hold_min' not in w and w.get('via') and following and following.get('via') == w['via']:  # only passed on the same airway: a small dot without a name
             out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="#ffb000" stroke="#0d2233" stroke-width="1"/>')
             continue
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="#ffb000" stroke="#0d2233" stroke-width="2"/>' + tag(x, y - 13, w['name'], size - 4))
     for role, a in bundle['airports'].items():
+        if (a['lat'], a['lon']) not in told:  # the way back ends where the flight began
+            continue
+        told.discard((a['lat'], a['lon']))
         x, y = view.xy(a['lat'], a['lon'])
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="{"#ccd6dd" if role == "alternate" else "#fff"}" stroke="#0d2233" stroke-width="3"/>' + tag(x, y - 16, places.label(a['icao'], a['name']), size))
     return ''.join(out)
@@ -127,7 +138,7 @@ def offered(view, lines, size=17):
 def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None, offers=()):
     """(svg, templates of the layers that had at least one tile)."""
     ends = [(a['lat'], a['lon']) for a in bundle['airports'].values()]
-    view = View(box or bounds(bundle['route'] + ends + [p for _, points, _ in offers for p in points], 0.5, 4), width, height, zooms)
+    view = View(box or bounds(bundle['route'] + (bundle.get('back') or {'route': []})['route'] + ends + [p for _, points, _ in offers for p in points], 0.5, 4), width, height, zooms)
     drawn, used = [], []
     for mime, template in layers:
         part = tiles(view, mime, template, get)

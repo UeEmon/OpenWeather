@@ -2,7 +2,7 @@ import {el, api, failure} from './common.js';
 
 // The route part of the plan: candidates along the airways, a map, and changes to a part of the chosen route.
 const RAD = Math.PI / 180, SVG = 'http://www.w3.org/2000/svg', LETTERS = 'ABCDEFGH';
-const TAP = 24, DRAG = 6, NEAR_KM = 150, ZOOMS = [4, 8], JAPAN = [20, 122, 46, 154];
+const TAP = 24, DRAG = 6, NEAR_KM = 150, ZOOMS = [4, 8], JAPAN = [20, 122, 46, 154], LATE = 10;
 const xOf = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
 const yOf = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
 const km = (a, b) => 12742 * Math.asin(Math.sqrt(Math.min(1, Math.sin((b.lat - a.lat) * RAD / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin((b.lon - a.lon) * RAD / 2) ** 2)));
@@ -17,10 +17,12 @@ function draw(tag, props, ...children) {
 
 const hours = m => m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${m}分`;
 const wind = kt => Math.abs(kt) < 3 ? '風の影響は小' : `${kt > 0 ? '追い風' : '向かい風'}${Math.abs(kt)}kt`;
-const numbers = r => [`${r.distance_nm}NM`, r.minutes !== null && `約${hours(r.minutes)}`, r.tailwind_kt !== null && wind(r.tailwind_kt)].filter(Boolean).join('　');
+const staying = r => r.waypoints.reduce((sum, p) => sum + (p.hold_min || 0), 0);
+const numbers = r => [`${r.distance_nm}NM`, r.minutes !== null && `約${hours(r.minutes)}${staying(r) ? `（経由地の${hours(staying(r))}を含む）` : ''}`, r.tailwind_kt !== null && wind(r.tailwind_kt)].filter(Boolean).join('　');
 
-function flags(r) {
+function flags(r, planned) {
   const out = [];
+  if (planned && r.minutes > planned + LATE) out.push(['caution', `予定は${hours(planned)}で、目安より短い`]);
   if (r.sigmets === null) out.push(['unknown', 'SIGMETは未取得']);
   else if (r.sigmets.length) out.push(['warning', `SIGMET ${[...new Set(r.sigmets)].join('・')}`]);
   if (r.shear_kt >= 12) out.push([r.shear_kt >= 17 ? 'warning' : 'caution', `鉛直シアー ${r.shear_kt}kt/1,000ft`]);
@@ -28,12 +30,12 @@ function flags(r) {
   return out.map(([level, text]) => el('span', {class: 'level ' + level}, text));
 }
 
-/* plan(): the plan without its waypoints, or an error when it is not complete; place(role): {name, lat, lon} of an end. */
-export function routePlanner(root, position, plan, place) {
+/* plan(): the plan with only the places it names as waypoints (those have hold_min and stay in every route), or an error when it is not complete; place(role): {name, lat, lon} of an end; id: for the names of this part's fields. */
+export function routePlanner(root, position, plan, place, id) {
   let network = null, found = [], areas = [], chosen = null, history = [], key = '', turn = 0, waiting = Promise.resolve(), view = null, offers = [];
   const message = el('div', {'aria-live': 'polite'}), list = el('div', {class: 'routes', role: 'radiogroup', 'aria-label': 'ルート候補'}), map = draw('svg', {class: 'map', role: 'img', 'aria-label': 'ルートの地図'});
   const line = el('ol', {class: 'legs'}), said = el('p', {class: 'muted', 'aria-live': 'polite'}), from = el('select', {'aria-label': '区間の始まり'}), to = el('select', {'aria-label': '区間の終わり'}), other = el('div', {class: 'routes'});
-  const names = el('datalist', {id: 'fixes'}), word = el('input', {type: 'text', list: 'fixes', autocomplete: 'off', autocapitalize: 'characters', placeholder: '例 HIKNE　または 37.95, 139.11, 新潟', maxlength: '60'});
+  const names = el('datalist', {id: 'fixes-' + id}), word = el('input', {type: 'text', list: 'fixes-' + id, autocomplete: 'off', autocapitalize: 'characters', placeholder: '例 HIKNE　または 37.95, 139.11, 新潟', maxlength: '60'});
   const undo = el('button', {type: 'button', class: 'button plain', onclick: () => { chosen = history.pop(); offers = []; said.textContent = '1つ前のルートに戻しました。'; show(); }}, '1つ戻す');
   const editor = el('details', {class: 'editor', ontoggle: () => { map.classList.toggle('editing', editor.open); paint(); }}, el('summary', {}, 'ルートの一部を変える'),
     el('div', {class: 'stack'}, said,
@@ -48,6 +50,7 @@ export function routePlanner(root, position, plan, place) {
   word.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); typed(); } };
 
   const ends = () => [place('departure'), place('arrival')];
+  const planned = () => { try { const p = plan(); return Math.round((Date.parse(p.eta) - Date.parse(p.etd)) / 60000) || null; } catch { return null; } };
   const whole = points => { const [a, b] = ends(); return [a, ...points, b]; };
   const airway = (a, b, wish) => {  // the airway open from a to the neighbouring b, the wished one first
     const all = network.segments.filter(([p, q, , , oneWay]) => p === a.name && q === b.name || !oneWay && p === b.name && q === a.name).map(s => s[2]);
@@ -98,9 +101,9 @@ export function routePlanner(root, position, plan, place) {
     } else for (const r of others) out.push(draw('polyline', {points: path(r.waypoints), class: 'other'}));
     out.push(draw('polyline', {points: path(chosen.waypoints), class: 'casing'}), draw('polyline', {points: path(chosen.waypoints), class: 'chosen'}));
     chosen.waypoints.forEach((p, i, all) => {
-      const [cx, cy] = at(p), passed = p.via && all[i + 1]?.via === p.via;
-      out.push(draw('circle', {cx, cy, r: passed ? 3 : 5, class: 'point'}));
-      if (!passed) out.push(tag(p, p.name));
+      const [cx, cy] = at(p), stop = p.hold_min !== undefined, passed = !stop && p.via && all[i + 1]?.via === p.via;
+      out.push(draw('circle', {cx, cy, r: stop ? 7 : passed ? 3 : 5, class: 'point'}));
+      if (!passed) out.push(tag(p, p.hold_min ? `${p.name} ${p.hold_min}分` : p.name, stop));
     });
     if (!editor.open) for (const r of others) {  // the letter where this route is farthest from the chosen one
       const base = whole(chosen.waypoints), far = p => Math.min(...base.map(q => km(p, q)));
@@ -190,8 +193,8 @@ export function routePlanner(root, position, plan, place) {
   // screen
 
   function card(r, title) {
-    return el('label', {class: 'route'}, el('input', {type: 'radio', name: 'route', checked: same(r.waypoints, chosen.waypoints), onchange: () => { chosen = r; history = []; offers = []; said.textContent = ''; show(); }}),
-      el('b', {}, title), r.text && el('span', {class: 'text'}, r.text), r.distance_nm !== undefined ? el('span', {}, numbers(r)) : el('span', {class: 'working'}, '計算しています'), r.distance_nm !== undefined && flags(r));
+    return el('label', {class: 'route'}, el('input', {type: 'radio', name: id, checked: same(r.waypoints, chosen.waypoints), onchange: () => { chosen = r; history = []; offers = []; said.textContent = ''; show(); }}),
+      el('b', {}, title), r.text && el('span', {class: 'text'}, r.text), r.distance_nm !== undefined ? el('span', {}, numbers(r)) : el('span', {class: 'working'}, '計算しています'), r.distance_nm !== undefined && flags(r, planned()));
   }
 
   function show() {
@@ -203,7 +206,7 @@ export function routePlanner(root, position, plan, place) {
     from.onchange = () => { if (+to.value <= +from.value) to.value = String(+from.value + 1); };
     to.onchange = () => { if (+to.value <= +from.value) from.value = String(+to.value - 1); };
     if (!offers.length) other.replaceChildren();
-    line.replaceChildren(...chosen.waypoints.map((p, i) => el('li', {}, el('span', {class: 'via'}, p.via || '直線'), el('b', {}, p.name), el('button', {type: 'button', 'aria-label': `${p.name}を外す`, onclick: () => remove(i)}, '外す'))));
+    line.replaceChildren(...chosen.waypoints.map((p, i) => el('li', {}, el('span', {class: 'via'}, p.via || '直線'), el('b', {}, p.name), p.hold_min !== undefined ? el('span', {class: 'muted'}, '経由地') : el('button', {type: 'button', 'aria-label': `${p.name}を外す`, onclick: () => remove(i)}, '外す'))));
     if (!chosen.waypoints.length) line.replaceChildren(el('li', {class: 'muted'}, '経由地点はありません。'));
     undo.hidden = !history.length;
     frame.hidden = editor.hidden = false;
@@ -214,13 +217,18 @@ export function routePlanner(root, position, plan, place) {
   async function search() {
     let body, fresh;
     const now = ++turn;
-    try { body = plan(); fresh = JSON.stringify([body.aircraft, body.departure, body.arrival]); } catch (error) {
+    try { body = plan(); fresh = JSON.stringify([body.aircraft, body.departure, body.arrival, body.waypoints.map(({hold_min, ...p}) => p)]); } catch (error) {
       found = []; chosen = view = null; key = ''; frame.hidden = editor.hidden = true; list.replaceChildren();
       message.replaceChildren(el('p', {class: 'muted'}, error.message));
       return;
     }
     const moved = fresh !== key;
     if (moved) { found = []; areas = []; chosen = view = null; history = []; offers = []; key = fresh; said.textContent = ''; list.replaceChildren(); frame.hidden = editor.hidden = true; }
+    else if (chosen) {  // only the time at a place may differ, so a changed route is kept
+      const stays = body.waypoints.map(p => p.hold_min), renewed = r => { let n = 0; return {...r, waypoints: r.waypoints.map(p => p.hold_min === undefined ? p : {...p, hold_min: stays[n++]})}; };
+      chosen = renewed(chosen);
+      history = history.map(renewed);
+    }
     message.replaceChildren(el('p', {class: 'working'}, 'ルート候補を探しています'));
     try {
       network ||= await api('airways');

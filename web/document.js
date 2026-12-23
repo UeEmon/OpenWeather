@@ -3,7 +3,9 @@ import {$, el, api, web, link, clock, level, failure, header, icao, passage} fro
 header('/');
 const id = new URLSearchParams(location.search).get('id') || '', base = `/api/documents/${id}/`;
 const page = $('#page'), viewer = $('#viewer');
-const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '参考'}, ROLES = {departure: '出発', arrival: '到着', alternate: '代替'};
+const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '参考'}, PLACED = {departure: '出発', arrival: '到着', alternate: '代替'}, ROLES = {...PLACED, return_departure: '復路出発', return_arrival: '復路到着'};
+for (let i = 1; i <= 5; i++) { ROLES[`stop${i}`] = `経由${i}`; ROLES[`return_stop${i}`] = `復路経由${i}`; }
+const LETTERS = 'ABCDEF', OFFERS = 3;  // as on the map: the way back goes on with D
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
 let doc, facts, charts, passages, ai, stations = {};
 
@@ -39,7 +41,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => f.station ? 'airport-' + f.station : f.id === 'upper' || /^(sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p) {
@@ -66,14 +68,22 @@ function nearby(a, role) {
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
 }
 
+// A point where the flight stays has no reports of its own, only those of an aerodrome nearby.
+function over(role) {
+  const a = doc.airports[role], said = doc.result.airports.find(x => x.role === role);
+  return el('article', {class: 'airport', id: 'airport-' + a.icao}, el('h3', {}, `${ROLES[role]}　${a.name}　${clock(a.at)}〜${clock(a.until).split(' ')[1]}の上空`), said && text(said.explanation),
+    nearby(a, role) || el('p', {class: 'muted'}, '100km以内の空港に、実況も予報もありません。気象図と「経路と上空」で確かめてください。'));
+}
+
 function airport(role) {
-  const a = doc.airports[role], metar = facts.get('metar:' + a.icao), tafFact = facts.get('taf:' + a.icao), j = facts.get('judge:' + role), climate = facts.get('climate:' + role);
-  const said = doc.result.airports.find(x => x.role === role), when = role === 'departure' ? doc.request.etd : doc.request.eta;
+  if (doc.airports[role].kind === 'point') return over(role);
+  const a = doc.airports[role], first = Object.keys(doc.airports).find(r => doc.airports[r].icao === a.icao) === role, metar = facts.get('metar:' + a.icao), tafFact = facts.get('taf:' + a.icao), j = facts.get('judge:' + role), climate = facts.get('climate:' + role);
+  const said = doc.result.airports.find(x => x.role === role), when = a.at || (role === 'departure' ? doc.request.etd : doc.request.eta);
   const worst = w => `視程${w.visibility} シーリング${w.ceiling}${w.weather.length ? ' ' + w.weather.join(' ') : ''}`;
   const cell = (name, value) => el('div', {}, el('span', {}, name), el('div', {}, value));
   const changes = j.available ? [...j.permanent_changes.map(c => [{...c, category: c.condition.category}, c.trend]), ...j.temporary_changes.map(c => [c, POSITIONS[c.position]])] : [];
-  return el('article', {class: 'airport', id: 'airport-' + a.icao},
-    el('h3', {}, `${ROLES[role]}　${a.name} ${icao(a.icao)}　${clock(when)}`),
+  return el('article', {class: 'airport', id: first ? 'airport-' + a.icao : null},
+    el('h3', {}, `${ROLES[role]}　${a.name} ${icao(a.icao)}　${clock(when)}${a.until ? `〜${clock(a.until).split(' ')[1]}` : ''}`),
     el('div', {class: 'now'},
       cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(metar.decoded.fltCat) : 'なし'),
       cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
@@ -96,10 +106,10 @@ function draw(tag, props, content) {
 }
 
 // Height against distance along the route: wind and temperature at each model level, shear layers and the 0 °C line.
-function section(u) {
-  const W = 960, H = 470, left = 74, right = 16, top = 34, bottom = 40, max = 42000, points = u.points;
+function section(u, altitude, ends) {
+  const W = Math.max(960, 170 + 88 * u.points.length), H = 470, left = 74, right = 16, top = 34, bottom = 40, max = 42000, points = u.points;
   const x = i => left + 40 + (W - left - right - 80) * i / (points.length - 1), y = ft => H - bottom - (H - top - bottom) * Math.min(ft, max) / max;
-  const svg = draw('svg', {viewBox: `0 0 ${W} ${H}`, class: 'upper', role: 'img', 'aria-label': '経路に沿った上空の風と気温', 'font-size': 12, 'font-family': 'inherit'});
+  const svg = draw('svg', {viewBox: `0 0 ${W} ${H}`, class: 'upper', style: `min-width:${Math.round(W * 0.71)}px`, role: 'img', 'aria-label': '経路に沿った上空の風と気温', 'font-size': 12, 'font-family': 'inherit'});
   const add = (...a) => svg.append(draw(...a)), half = (x(1) - x(0)) / 2;
   for (const ft of [10000, 20000, 30000, 40000]) { add('line', {x1: left, x2: W - right, y1: y(ft), y2: y(ft), stroke: '#d3dde2'}); add('text', {x: left - 8, y: y(ft) + 4, 'text-anchor': 'end', fill: '#4c626d'}, level(ft)); }
   const halo = {stroke: '#fff', 'stroke-width': 3, 'paint-order': 'stroke'};
@@ -110,7 +120,7 @@ function section(u) {
   }));
   const zero = points.map((p, i) => p.freezing_ft === null ? null : `${x(i)},${y(p.freezing_ft)}`).filter(Boolean);
   if (zero.length > 1) { add('polyline', {points: zero.join(' '), fill: 'none', stroke: '#1f5fbf', 'stroke-width': 2, 'stroke-dasharray': '7 4'}); add('text', {x: left + 4, y: +zero[0].split(',')[1] - 5, fill: '#1f5fbf', 'font-weight': 700}, '0℃'); }
-  if (doc.request.altitude_ft) { const at = y(doc.request.altitude_ft); add('line', {x1: left, x2: W - right, y1: at, y2: at, stroke: '#ffb000', 'stroke-width': 4}); add('text', {x: W - right, y: at - 6, 'text-anchor': 'end', 'font-weight': 700, fill: '#7a4b00'}, `計画高度 ${level(doc.request.altitude_ft)}`); }
+  if (altitude) { const at = y(altitude); add('line', {x1: left, x2: W - right, y1: at, y2: at, stroke: '#ffb000', 'stroke-width': 4}); add('text', {x: W - right, y: at - 6, 'text-anchor': 'end', 'font-weight': 700, fill: '#7a4b00'}, `計画高度 ${level(altitude)}`); }
   points.forEach((p, i) => {
     let last = Infinity;
     p.levels.filter(l => l.ft < max && y(l.ft) <= last - 27 && (last = y(l.ft))).forEach(l => {
@@ -122,29 +132,36 @@ function section(u) {
     });
     add('text', {x: x(i), y: H - 14, 'text-anchor': 'middle', fill: '#4c626d'}, p.time_jst.slice(6, 11));
   });
-  add('text', {x: left, y: 20, 'font-weight': 700, fill: '#12262f'}, doc.airports.departure.name);
-  add('text', {x: W - right, y: 20, 'text-anchor': 'end', 'font-weight': 700, fill: '#12262f'}, doc.airports.arrival.name);
+  add('text', {x: left, y: 20, 'font-weight': 700, fill: '#12262f'}, ends[0]);
+  add('text', {x: W - right, y: 20, 'text-anchor': 'end', 'font-weight': 700, fill: '#12262f'}, ends[1]);
+  points.forEach((p, i) => {  // the time over one point, between its first and last column
+    if (!p.hold || points[i - 1]?.hold === p.hold) return;
+    let last = i;
+    while (points[last + 1]?.hold === p.hold) last++;
+    add('line', {x1: x(i) - 20, x2: x(last) + 20, y1: 27, y2: 27, stroke: '#ffb000', 'stroke-width': 4});
+    add('text', {x: (x(i) + x(last)) / 2, y: 20, 'text-anchor': 'middle', 'font-weight': 700, fill: '#7a4b00'}, `${p.hold}の上空`);
+  });
   return el('div', {class: 'scroll', tabindex: '0'}, svg);
 }
 
 // Other airways or altitudes, when the forecast on the planned route is bad. Choosing one starts a new document.
-function detour() {
-  const d = doc.detour;
+function detour(d, back) {
   if (!d) return null;
   const signed = (n, unit) => `${n > 0 ? '＋' : n < 0 ? '−' : '±'}${Math.abs(n)}${unit}`, said = el('div', {});
   async function again(r, button) {
     button.disabled = true;
     const q = doc.request, end = role => q.sites?.[q[role]] || q[role];
-    const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: r.waypoints, ai};
+    const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: q.waypoints, altitude_ft: q.altitude_ft, ai};
     if (q.alternate) body.alternate = end('alternate');
-    if (r.altitude_ft) body.altitude_ft = r.altitude_ft;
+    if (q.return) body.return = {...q.return};
+    Object.assign(back ? body.return : body, {waypoints: r.waypoints}, r.altitude_ft && {altitude_ft: r.altitude_ft});
     try { location.href = 'document.html?id=' + (await api('documents', body)).id; } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
   }
-  return el('div', {class: 'stack', id: 'detour'}, el('h3', {}, '代替の経路'),
+  return el('div', {class: 'stack', id: back ? 'detour-return' : 'detour'}, el('h3', {}, `${back ? '復路の' : ''}代替の経路`),
     el('p', {}, el('span', {class: 'level ' + (d.plan.sigmets?.length ? 'warning' : 'caution')}, '変更を検討'), `計画の経路は、${d.reasons.join('、')}。`),
     d.routes.some(r => r.kind === 'route') && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '経路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '計画の経路と代替の経路'})}, el('img', {src: base + doc.route_map.file, alt: '計画の経路と代替の経路の地図'})),
-      el('figcaption', {}, el('p', {class: 'muted'}, '黄色の実線が計画、緑の破線が代替、赤い範囲がSIGMETです。'), el('p', {class: 'credit'}, doc.route_map.credit))),
-    d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${'ABC'[i]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
+      el('figcaption', {}, el('p', {class: 'muted'}, `${doc.back ? '黄色の実線が往路、水色の実線が復路' : '黄色の実線が計画'}、緑の破線が代替、赤い範囲がSIGMETです。`), el('p', {class: 'credit'}, doc.route_map.credit))),
+    d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${LETTERS[i + (back ? OFFERS : 0)]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
       el('p', {class: 'raw'}, r.text),
       el('p', {}, `${r.distance_nm}NM（計画より${signed(r.extra_nm, 'NM')}）`, r.minutes !== null && `　約${r.minutes}分${r.extra_minutes !== null ? `（${signed(r.extra_minutes, '分')}）` : ''}`),
       el('p', {}, r.remaining.length ? `残る点: ${r.remaining.join('、')}` : '計画の経路にある上の理由は、この候補では予測されていません。'),
@@ -154,15 +171,17 @@ function detour() {
 }
 
 function route() {
-  const r = doc.result.route, u = facts.get('upper');
+  const r = doc.result.route, q = doc.request, ends = ['departure', 'arrival'].map(role => doc.airports[role].name);
+  const ways = [{u: facts.get('upper'), altitude: q.altitude_ft, ends, found: doc.detour}, ...(doc.back ? [{u: facts.get('upper-return'), altitude: q.return.altitude_ft, ends: [...ends].reverse(), found: doc.back.detour, back: true}] : [])];
   const reports = doc.facts.filter(f => f.type === 'SIGMET' || f.type === '航空機からの報告');
-  return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && cites([...r.charts, ...r.facts, ...r.docs]), detour(),
-    u.available ? [section(u), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note),
+  return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && cites([...r.charts, ...r.facts, ...r.docs]),
+    doc.back && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '往路と復路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '往路と復路'})}, el('img', {src: base + doc.route_map.file, alt: '往路と復路の地図'})), el('figcaption', {}, el('p', {class: 'muted'}, '黄色が往路、水色が復路です。'), el('p', {class: 'credit'}, doc.route_map.credit))),
+    ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
     reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
 }
 
 function notams() {
-  const places = [...Object.keys(ROLES), 'route'], name = p => p === 'route' ? '経路と福岡FIR' : `${ROLES[p]}　${doc.airports[p].name}`;
+  const places = [...Object.keys(ROLES).filter(p => p in PLACED || doc.notams.some(n => n.place === p)), 'route'], name = p => p === 'route' ? '経路と福岡FIR' : `${ROLES[p]}　${doc.airports[p].name}`;
   return el('section', {class: 'sheet stack', id: 'notam'}, el('h2', {}, 'NOTAM'), el('p', {class: facts.get('notam').stale || !facts.get('notam').available ? 'notice' : 'muted'}, facts.get('notam').note),
     places.map(p => [p, doc.notams.filter(n => n.place === p)]).filter(([p, items]) => items.length || facts.get('notam').available && (p === 'route' || icao(doc.airports[p]?.icao))).map(([p, items]) => el('details', {open: items.some(n => n.level)},
       el('summary', {}, `${name(p)}（${items.length}件）`), items.length ? items.map(n => el('div', {class: 'offer'}, el('p', {}, n.level && el('span', {class: 'level ' + (n.level === 'warning' && n.schedule ? 'caution' : n.level)}, n.title), `${n.period}`), el('p', {class: 'raw'}, n.raw)))
@@ -235,7 +254,7 @@ const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model
 const changes = list => list?.length > 0 && el('div', {class: 'level caution', style: 'display:block;padding:8px 12px;font-weight:500'}, el('b', {}, '資料を作ったあとに新しい発表がありました'), list.map(c => el('p', {class: 'raw'}, c.raw)));
 const shots = list => list?.some(c => c.available) && el('div', {class: 'shots'}, list.filter(c => c.available).map(c => el('button', {type: 'button', onclick: () => zoom(c)}, el('img', {src: base + c.file, alt: ''}), el('span', {}, el('b', {}, c.name), el('br'), shown(c)))));
 const used = entry => entry.docs?.length > 0 && el('details', {}, el('summary', {}, `調べた参考資料 ${entry.docs.length}件`), entry.docs.map(passage));
-const prose = (value, extra) => value.split(/\n\s*\n/).map(part => el('p', {}, part.split(/(\[[a-z]+:[A-Za-z0-9-]+(?:\]|$)|\[upper\])/).map(bit => /^\[[a-z]+(:|\])/.test(bit) ? cite(bit.replace(/[[\]]/g, ''), extra) : bit)));
+const prose = (value, extra) => value.split(/\n\s*\n/).map(part => el('p', {}, part.split(/(\[[a-z]+:[A-Za-z0-9-]+(?:\]|$)|\[(?:upper|detour)(?:-return)?\])/).map(bit => /^\[[a-z]+(-return)?(:|\])/.test(bit) ? cite(bit.replace(/[[\]]/g, ''), extra) : bit)));
 
 function ask(chat) {
   const talk = el('div', {class: 'talk', 'aria-live': 'polite'}), input = el('textarea', {'aria-label': '質問', rows: '1', maxLength: 500, placeholder: '質問を入れる'}), send = el('button', {class: 'button main'}, '聞く');
@@ -296,9 +315,10 @@ function render(status) {
   const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
-    el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
-      el('p', {}, `${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
+    el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), doc.back ? ' ⇄ ' : ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
+      el('p', {}, `${doc.back ? '往路　' : ''}${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
       doc.route_text && r.waypoints.length > 0 && el('p', {class: 'muted'}, 'ルート ' + doc.route_text),
+      doc.back && [el('p', {}, `復路　${clock(r.return.etd)} 出発　${clock(r.return.eta)} 到着${r.return.altitude_ft ? '　' + level(r.return.altitude_ft) : ''}　${doc.back.distance_nm}NM`), r.return.waypoints.length > 0 && el('p', {class: 'muted'}, '復路のルート ' + doc.back.route_text)],
       el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`)),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
