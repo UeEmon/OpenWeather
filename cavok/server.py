@@ -76,6 +76,13 @@ def handler(app):
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
             if path == '/api/documents':
                 return self.json(200, {'documents': self.documents()})
+            if path == '/api/plans':
+                return self.json(200, {'plans': self.plans()})
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/news', path)) and self.mine(m[1]):
+                try:
+                    return self.json(200, app.schedule.news(m[1]))
+                except ValueError as exc:
+                    return self.json(400, {'error': str(exc)})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
                 found = app.documents.read(m[1]) if self.mine(m[1]) else None
                 return self.json(200, found) if found else self.missing()
@@ -115,6 +122,10 @@ def handler(app):
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body, self.user['id']))
+                if path == '/api/plans':
+                    return self.json(201, app.schedule.add(body, self.user['id']))
+                if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and any(p['id'] == m[1] for p in self.plans()):
+                    return self.json(200, {'plan': app.schedule.act(m[1], m[2], body)})
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
@@ -204,10 +215,16 @@ def handler(app):
         def mine(self, did):
             return bool(app.documents.folder(did)) and app.documents.open_to(app.documents.status(did), self.user)
 
-        def documents(self):
-            """An administrator also sees who made a document."""
+        def signed(self, items):
+            """What this person may see; an administrator also sees who made it."""
             names = app.users.names() if self.user['role'] == 'admin' else {}
-            return [{**d, 'by': names.get(d.get('owner')) if d.get('owner') != self.user['id'] else None} for d in app.documents.list(self.user)]
+            return [{**i, 'by': names.get(i.get('owner')) if i.get('owner') != self.user['id'] else None} for i in items if app.documents.open_to(i, self.user)]
+
+        def documents(self):
+            return self.signed(app.documents.list())
+
+        def plans(self):
+            return self.signed(app.schedule.list())
 
         def tile(self, z, x, y):
             """The background map of the plan screen. Only around Japan, so this is not an open relay."""

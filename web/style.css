@@ -141,3 +141,6 @@ input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;bor
 .gate{max-width:480px}.trap{position:absolute;left:-9999px}
 .person{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--line)}
 .person b{overflow-wrap:anywhere}.person select{width:auto;margin:0}
+/* planned briefings */
+.stack>.choice{margin-top:16px}#next a{display:block;padding:10px 14px;border-radius:6px;background:var(--accent-wash);font-weight:600}
+.plan-row{padding:14px 0}.plan-row>*+*{margin-top:6px}.plan-row .brief{font-weight:700;color:var(--accent)}.plan-row .button{padding:6px 14px}.plan-row .row input{flex:1 1 12em;width:auto;margin:0}.state.ready{color:var(--vfr)}.home>.stack>*+*{margin-top:20px}

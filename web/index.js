@@ -1,6 +1,7 @@
 import {$, el, api, clock, level, failure, header, icao} from './common.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
+import {planList} from './plans.js';
 
 header('/');
 const form = $('#plan'), list = $('#list');
@@ -12,23 +13,28 @@ function when(minutes) {  // a wall-clock value for Japan, whatever the phone's 
   return t.toISOString().slice(0, 16);
 }
 
+const flown = r => [
+  el('b', {}, ['departure', 'arrival'].map(role => r.names?.[role] || known.places[r[role]]?.name || r[role]).join(r.return ? ' ⇄ ' : ' → ')),
+  el('div', {}, `${r.return ? '往路 ' : ''}${clock(r.etd)}〜${clock(r.eta).split(' ')[1]}`, r.altitude_ft && `　${level(r.altitude_ft)}`, r.aircraft === 'helicopter' && '　ヘリコプター'),
+  r.return && el('div', {}, `復路 ${clock(r.return.etd)}〜${clock(r.return.eta).split(' ')[1]}`)];
+
 function row(item) {
-  const r = item.request, busy = !['done', 'failed'].includes(item.step);
-  const count = item.progress?.[1] ? `（${item.progress[0]}/${item.progress[1]}）` : '';
-  return el('li', {}, el('a', {href: 'document.html?id=' + item.id},
-    el('b', {}, ['departure', 'arrival'].map(role => r.names?.[role] || known.places[r[role]]?.name || r[role]).join(r.return ? ' ⇄ ' : ' → ')),
-    el('div', {}, `${r.return ? '往路 ' : ''}${clock(r.etd)}〜${clock(r.eta).split(' ')[1]}`, r.altitude_ft && `　${level(r.altitude_ft)}`, r.aircraft === 'helicopter' && '　ヘリコプター'),
-    r.return && el('div', {}, `復路 ${clock(r.return.etd)}〜${clock(r.return.eta).split(' ')[1]}`),
+  const busy = !['done', 'failed'].includes(item.step), count = item.progress?.[1] ? `（${item.progress[0]}/${item.progress[1]}）` : '';
+  return el('li', {}, el('a', {href: 'document.html?id=' + item.id}, flown(item.request),
     el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`), item.by && el('span', {class: 'muted'}, `　${item.by}`)));
 }
 
+const plans = planList($('#plans'), $('#next'), flown);
 async function refresh() {
   clearTimeout(timer);
+  let soon = false;
   try {
     const {documents} = await api('documents');
     list.replaceChildren(...(documents.length ? documents.map(row) : [el('li', {class: 'muted'}, 'まだありません。飛行計画から作ると、ここに並びます。')]));
-    if (documents.some(d => !['done', 'failed'].includes(d.step))) timer = setTimeout(refresh, 3000);
+    soon = documents.some(d => !['done', 'failed'].includes(d.step));
   } catch (error) { list.replaceChildren(failure(error)); }
+  await plans.refresh();
+  timer = setTimeout(refresh, soon ? 3000 : 20000);
 }
 
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* blocked storage */ } };
@@ -124,6 +130,20 @@ form.addEventListener('change', event => {
   if (form.elements.round.checked && (places || ['back_etd', 'back_eta', 'back_altitude'].includes(name))) routesBack.changed();
 });
 
+// The briefing is an hour before the departure until the user sets another time.
+let timed = false;
+function starting() {
+  const f = form.elements, later = f.start.value === 'later';
+  $('#later').hidden = !later;
+  f.brief_at.required = later;
+  $('button.main', form).textContent = later ? '飛行予定に加える' : '今すぐブリーフィング資料を作る';
+  if (!timed && f.etd.value) f.brief_at.value = wall(f.etd.value, -60);
+}
+form.addEventListener('change', event => {
+  if (event.target.name === 'brief_at') timed = Boolean(event.target.value);
+  if (['start', 'etd', 'brief_at'].includes(event.target.name)) starting();
+});
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('button.main', form), f = form.elements;
@@ -137,11 +157,14 @@ form.addEventListener('submit', async event => {
       const {etd, eta, altitude_ft} = flightBack();
       body.return = {etd, eta, altitude_ft, waypoints: await routesBack.waypoints()};
     }
-    const made = await api('documents', body);
+    const later = f.start.value === 'later', made = later ? await api('plans', {...body, brief_at: f.brief_at.value}) : await api('documents', body);
     store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
     if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
-    location.href = 'document.html?id=' + made.id;
+    if (!later) { location.href = 'document.html?id=' + made.id; return; }
+    timed = button.disabled = false;
+    $('#message').replaceChildren(el('p', {class: 'notice', role: 'status'}, `飛行予定に加えました。ブリーフィングは${clock(made.brief_at)}です。`, el('a', {href: '#planned'}, '飛行予定を見る')));
+    refresh();
   } catch (error) { $('#message').replaceChildren(failure(error)); button.disabled = false; }
 });
 
@@ -167,6 +190,7 @@ try {
   stops.fill(last.stops || []);
   backStops.fill(last.back_stops || []);
   round();
+  starting();
   for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) {
     $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
   }

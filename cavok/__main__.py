@@ -1,4 +1,4 @@
-"""python -m cavok: the web server, the collector, the reference library, the chart collection and the document worker in one process."""
+"""python -m cavok: the web server, the collector, the reference library, the chart collection, the document worker and the planned briefings in one process."""
 import logging
 import os
 import signal
@@ -9,6 +9,7 @@ from . import collector, providers, routes, server
 from .atlas import Atlas
 from .documents import Documents
 from .library import Library
+from .schedule import Schedule
 from .store import Store
 from .users import Users
 
@@ -21,6 +22,7 @@ class App:
         self.library = Library(data / 'library.sqlite3')
         self.atlas = Atlas(data / 'atlas')
         self.documents = Documents(data / 'documents', self.store, self.library)
+        self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 
 
 def main():
@@ -36,7 +38,7 @@ def main():
 
     signal.signal(signal.SIGTERM, leave)
     signal.signal(signal.SIGINT, leave)
-    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop)):
+    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop)):
         threading.Thread(target=work, daemon=True).start()
     logging.info('CAVOK on port %s, AI keys: %s', port, ', '.join(providers.available()) or 'none')
     web.serve_forever()

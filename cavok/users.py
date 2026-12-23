@@ -226,6 +226,11 @@ class Users:
                 db.execute('UPDATE user SET seen=? WHERE id=?', (now, row['id']))
         return {'id': row['id'], 'name': row['email'], 'role': row['role']} if row else None
 
+    def may(self, uid):
+        """Whether work planned by this person goes on. Plans from before there were users have no owner."""
+        with self.connect() as db:
+            return uid is None or bool(db.execute("SELECT 1 FROM user WHERE id=? AND state='active'", (uid,)).fetchone())
+
     def logout(self, token):
         with self.connect() as db:
             db.execute('DELETE FROM session WHERE token=?', (digest(token or ''),))

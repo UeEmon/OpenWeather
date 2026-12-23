@@ -13,6 +13,7 @@
 <main class="home">
 <section class="sheet stack">
 <h1>飛行計画から資料を作る</h1>
+<p id="next" hidden></p>
 <form id="plan" class="stack">
 <div class="fields">
 <fieldset class="choice wide"><legend>機体</legend><label><input type="radio" name="aircraft" value="airplane" checked>飛行機</label><label><input type="radio" name="aircraft" value="helicopter">ヘリコプター</label></fieldset>
@@ -53,14 +54,25 @@
 </div>
 </details>
 <p class="muted">注意点があるときは、詳細な図も自動で入ります。</p>
-<button class="button main">ブリーフィング資料を作る</button>
+<fieldset class="choice wide"><legend>ブリーフィング</legend><label><input type="radio" name="start" value="now" checked>今すぐ</label><label><input type="radio" name="start" value="later">時刻を決める</label></fieldset>
+<div class="stack" id="later" hidden>
+<label>ブリーフィングの予定時刻（日本時間）<input type="datetime-local" name="brief_at"></label>
+<p class="muted">この時刻に間に合うように、直前に最新の電文と気象図を集めて資料を作ります。できてから予定時刻までに新しい発表があれば、1回作り直します。</p>
+</div>
+<button class="button main">今すぐブリーフィング資料を作る</button>
 <div id="message"></div>
 </form>
+</section>
+<div class="stack">
+<section class="sheet" id="planned">
+<h2>飛行予定</h2>
+<ul class="flights" id="plans"></ul>
 </section>
 <section class="sheet">
 <h2>作った資料</h2>
 <ul class="flights" id="list"></ul>
 </section>
+</div>
 </main>
 <noscript>この画面にはJavaScriptが必要です。</noscript>
 </body>

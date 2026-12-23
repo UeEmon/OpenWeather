@@ -13,7 +13,7 @@ from unittest import mock
 
 from cavok import documents, guard, mail, server, users
 from cavok.__main__ import App
-from tests.samples import PLAN
+from tests.samples import PLAN, at, iso
 
 MAIL = {'CAVOK_SMTP_URL': 'smtp://us%40er:p%2Fw@mail.example:587', 'CAVOK_MAIL_FROM': 'CAVOK <noreply@example.com>', 'CAVOK_URL': 'https://cavok.example'}
 ADMIN, ANN, BOB, WORD = 'admin@example.com', 'ann@example.com', 'bob@example.com', 'a long password'
@@ -230,6 +230,32 @@ class People(Site):
             self.assertEqual([self.call(path, cookie=c)[0] for c in (ann, bob, admin)], [200, 404, 200], path)
         for what in ('ask', 'video', 'delete'):
             self.assertEqual(self.call(f'/api/documents/{did}/{what}', {}, bob)[0], 404, what)
+
+    def test_plans_belong_to_who_made_them(self):
+        admin = self.start()
+        (ann_id, ann), (_, bob) = self.join(ANN, admin), self.join(BOB, admin)
+        clock = mock.patch('cavok.schedule.time.time', return_value=at(22, 0))
+        clock.start()
+        self.addCleanup(clock.stop)
+        made = self.app.schedule.add({**PLAN, 'brief_at': iso(22, 4)}, ann_id, now=at(22, 0))
+        seen = lambda who: [(p['id'], p['by']) for p in self.call('/api/plans', cookie=who)[1]['plans']]
+        self.assertEqual([seen(ann), seen(bob), seen(admin)], [[(made['id'], None)], [], [(made['id'], ANN)]])
+        for what in ('now', 'time', 'delete'):
+            self.assertEqual(self.call(f"/api/plans/{made['id']}/{what}", {}, bob)[0], 404, what)
+        did = self.call(f"/api/plans/{made['id']}/now", {}, ann)[1]['plan']['building']
+        self.assertEqual(self.app.documents.status(did)['owner'], ann_id)
+        self.assertEqual([self.call(f'/api/documents/{did}/news', cookie=c)[0] for c in (ann, bob)], [400, 404])
+
+    def test_a_stopped_persons_plan_waits(self):
+        admin = self.start()
+        uid, _ = self.join(ANN, admin)
+        self.app.schedule.add({**PLAN, 'brief_at': iso(22, 4)}, uid, now=at(22, 0))
+        self.call(f'/api/users/{uid}', {'state': 'stopped'}, admin)
+        self.app.schedule.tick(at(22, 4) - 60)
+        self.assertEqual(self.app.documents.list(), [])
+        self.call(f'/api/users/{uid}', {'state': 'active'}, admin)
+        self.app.schedule.tick(at(22, 4) - 60)
+        self.assertEqual(len(self.app.documents.list()), 1)
 
     def test_each_person_keeps_the_newest(self):
         with mock.patch.object(documents, 'KEEP', 1):

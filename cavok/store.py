@@ -80,6 +80,18 @@ class Store:
             planned = dict(db.execute('SELECT kind, due FROM dataset'))
         return [k for k in SCHEDULED if self.setting(k)[0] and planned.get(k, 0) <= now]
 
+    def older(self, seconds, now=None):
+        """Datasets to ask for before their next turn: older than this and, after a failure, past the wait it asked for."""
+        now = time.time() if now is None else now
+        with self.connect() as db:
+            rows = {r[0]: r[1:] for r in db.execute('SELECT kind, fetched, failures, due FROM dataset')}
+        out = []
+        for kind in SCHEDULED:
+            fetched, failures, due = rows.get(kind, (None, 0, 0))
+            if self.setting(kind)[0] and now - (fetched or 0) > seconds and (not failures or due <= now):
+                out.append(kind)
+        return out
+
     def save(self, kind, payload, now=None):
         now = time.time() if now is None else now
         with self.connect() as db:

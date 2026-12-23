@@ -11,6 +11,7 @@ import logging
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .places import STATIONS
 from .store import SOURCES
@@ -130,6 +131,14 @@ def collect(store, kind, get=download):
         store.fail(kind, error, int(retry) if retry.isdigit() else 0)
         logging.warning('collection failed kind=%s error=%s', kind, error)
         return False
+
+
+def freshen(store, seconds):
+    """Ask at once for everything older than this. A slow answer must not hold up a briefing, so the wait is short."""
+    kinds = store.older(seconds)
+    if kinds:
+        with ThreadPoolExecutor(len(kinds)) as pool:
+            list(pool.map(lambda kind: collect(store, kind, lambda address: download(address, 8)), kinds))
 
 
 def loop(store, stop):
