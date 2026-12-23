@@ -20,8 +20,8 @@ from .places import KINDS, PLACES, STATIONS
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(keys|users|library|sources/.+|users/.+|library/.+/delete)')  # changes that touch everybody
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
+ADMIN = re.compile(r'/api/(keys|users|library|sources/.+|users/.+|library/.+/delete|feedback/.+/state)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -74,6 +74,9 @@ def handler(app):
             if m := re.fullmatch(r'/api/atlas/([^/]+)', path):
                 target = app.atlas.file(m[1])
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
+            if path == '/api/feedback':
+                before = (query.get('before') or [''])[0]
+                return self.json(200, self.told(int(before) if re.fullmatch(r'\d{1,15}', before) else None))
             if path == '/api/documents':
                 return self.json(200, {'documents': self.documents()})
             if path == '/api/plans':
@@ -83,6 +86,8 @@ def handler(app):
                     return self.json(200, app.schedule.news(m[1]))
                 except ValueError as exc:
                     return self.json(400, {'error': str(exc)})
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
+                return self.json(200, {'rated': app.feedback.rated(self.user['id'], m[1])})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
                 found = app.documents.read(m[1]) if self.mine(m[1]) else None
                 return self.json(200, found) if found else self.missing()
@@ -126,6 +131,16 @@ def handler(app):
                     return self.json(201, app.schedule.add(body, self.user['id']))
                 if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and any(p['id'] == m[1] for p in self.plans()):
                     return self.json(200, {'plan': app.schedule.act(m[1], m[2], body)})
+                if (path.startswith('/api/feedback') or path.endswith('/feedback')) and not isinstance(body, dict):
+                    raise ValueError('JSONの形式が不正です。')
+                if path == '/api/feedback':
+                    app.feedback.report(self.user['id'], body)
+                    return self.json(201, self.told())
+                if m := re.fullmatch(r'/api/feedback/(\d{1,15})/(state|delete)', path):
+                    app.feedback.handle(int(m[1]), body) if m[2] == 'state' else app.feedback.remove(int(m[1]), self.user)
+                    return self.json(200, self.told())
+                if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
+                    return self.json(200, {'rated': app.feedback.rate(self.user['id'], app.documents.read(m[1]), body)})
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
@@ -225,6 +240,13 @@ def handler(app):
 
         def plans(self):
             return self.signed(app.schedule.list())
+
+        def told(self, before=None):
+            """Feedback, each with whether its document is still there."""
+            listed = app.feedback.list(self.user, app.users.names() if self.user['role'] == 'admin' else {}, before)
+            for item in listed['items']:
+                item['open_document'] = bool(item['document'] and self.mine(item['document']))
+            return listed
 
         def tile(self, z, x, y):
             """The background map of the plan screen. Only around Japan, so this is not an open relay."""

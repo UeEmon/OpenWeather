@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12262f">
+<title>不具合・要望 | CAVOK</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="feedback.js"></script>
+</head>
+<body>
+<main class="stack">
+<h1>不具合・要望</h1>
+<section class="sheet stack"><h2>CAVOKについて送る</h2>
+<form id="report" class="stack">
+<fieldset class="choice"><legend>種類</legend><label><input type="radio" name="kind" value="fault" checked>不具合</label><label><input type="radio" name="kind" value="wish">改修の要望</label></fieldset>
+<label>件名<input type="text" name="title" maxlength="100" required></label>
+<label><span id="ask"></span><textarea name="comment" rows="5" maxlength="2000" required></textarea></label>
+<label class="check" id="with"><input type="checkbox" name="with" checked><span></span></label>
+<div class="row"><button class="button main">送る</button></div>
+<div id="said" aria-live="polite"></div>
+</form></section>
+<section class="sheet stack"><h2 id="heading">送ったもの</h2><div id="filters" class="fields"></div><ul id="list"></ul><div id="more"></div></section>
+</main>
+<noscript>この画面にはJavaScriptが必要です。</noscript>
+</body>
+</html>
