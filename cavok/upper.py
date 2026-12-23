@@ -29,17 +29,17 @@ def pressure_altitude_ft(hpa):
 ALTITUDES = [round(pressure_altitude_ft(p)) for p in LEVELS]
 
 
-def url(points, start, end):
+def url(points, start, end, levels=LEVELS):
     """start and end are whole UTC hours; one request covers every point."""
     hour = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M')
     return URL + '?' + urllib.parse.urlencode({
         'latitude': ','.join(f'{p[0]:.2f}' for p in points), 'longitude': ','.join(f'{p[1]:.2f}' for p in points),
-        'hourly': ','.join(f'{f}_{p}hPa' for p in LEVELS for f in FIELDS), 'wind_speed_unit': 'kn', 'timeformat': 'unixtime',
+        'hourly': ','.join(f'{f}_{p}hPa' for p in levels for f in FIELDS), 'wind_speed_unit': 'kn', 'timeformat': 'unixtime',
         'timezone': 'GMT', 'start_hour': hour(start), 'end_hour': hour(end)}, safe=',:')
 
 
-def fetch(points, start, end, get=None):
-    address = url(points, start, end)
+def fetch(points, start, end, get=None, levels=LEVELS):
+    address = url(points, start, end, levels)
     with _lock:
         for key in [k for k, (kept, _) in _cache.items() if time.time() - kept > CACHE_SECONDS]:
             del _cache[key]

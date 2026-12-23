@@ -254,6 +254,7 @@ function render(status) {
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
       el('p', {}, `${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
+      doc.route_text && r.waypoints.length > 0 && el('p', {class: 'muted'}, 'ルート ' + doc.route_text),
       el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`)),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),

@@ -13,7 +13,7 @@ from . import geo, places, taf, upper
 from .places import PLACES
 from .taf import JST
 
-MAX_WAYPOINTS = 20
+MAX_WAYPOINTS = 60  # a long route along airways lists every point it passes
 NEAR_KM = 150
 REPORT_KM, REPORT_FT = 200, 5000
 SAMPLES = 9
@@ -42,7 +42,8 @@ def parse_time(key, value):
     return (parsed if parsed.tzinfo else parsed.replace(tzinfo=JST)).astimezone(JST)
 
 
-def validate(data):
+def validate(data, unfinished=False):
+    """unfinished: a plan whose route is still being chosen, so a flight back to the same place may have no waypoints yet."""
     if not isinstance(data, dict):
         raise RequestError('飛行計画の形式が不正です。')
     unknown = set(data) - {'departure', 'arrival', 'alternate', 'waypoints', 'etd', 'eta', 'altitude_ft', 'detail', 'aircraft'}
@@ -74,7 +75,7 @@ def validate(data):
             req['names'][role] = PLACES[code]['name']
         req[role] = code
     where = [place_of(req, role) for role in ('departure', 'arrival')]
-    if geo.distance_km(*((p['lat'], p['lon']) for p in where)) < 0.5 and not data.get('waypoints'):
+    if geo.distance_km(*((p['lat'], p['lon']) for p in where)) < 0.5 and not data.get('waypoints') and not unfinished:
         raise RequestError('出発地と到着地が同じときは、経由地点を入れてください。')
     times = {k: parse_time(n, data.get(k)) for k, n in (('etd', '出発予定'), ('eta', '到着予定'))}
     if not dt.timedelta(0) < times['eta'] - times['etd'] <= dt.timedelta(hours=18):
@@ -96,13 +97,27 @@ def validate(data):
             raise RequestError(f'経由地点{i}の緯度・経度が不正です。') from None
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise RequestError(f'経由地点{i}の緯度・経度が範囲外です。')
-        req['waypoints'].append({'lat': lat, 'lon': lon, 'name': str(p.get('name') or f'WP{i}')[:20]})
+        via = str(p.get('via') or '')
+        if not re.fullmatch(r'([A-Z]\d{1,3})?', via):
+            raise RequestError(f'経由地点{i}の航空路名が不正です。')
+        req['waypoints'].append({'lat': lat, 'lon': lon, 'name': str(p.get('name') or f'WP{i}')[:20], 'via': via})  # via: the airway into this point
     req['detail'] = bool(data.get('detail'))
     return req
 
 
 def place_of(req, role):
     return req.get('sites', {}).get(req[role]) or PLACES[req[role]]
+
+
+def route_text(req):
+    """The route as a flight plan writes it: only the points where the airway changes. DCT is a straight line."""
+    out, points = [places.label(req['departure'], req['names']['departure']) if not places.is_icao(req['departure']) else req['departure']], req['waypoints']
+    for p, following in zip(points, [*points[1:], None]):
+        if out[-1] != p['via'] or not p['via']:
+            out.append(p['via'] or 'DCT')
+        if not following or not p['via'] or following['via'] != p['via']:
+            out.append(p['name'])
+    return ' '.join([*out, 'DCT', req['arrival'] if places.is_icao(req['arrival']) else req['names']['arrival']])
 
 
 def epoch(iso):
@@ -245,6 +260,10 @@ def metar_points(points, place, name, metar):
         add(points, 'warning', place, f'{name}で低層ウインドシアーの報告', metar['raw'], [metar['id']], 'METARのWS')
 
 
+def icing(level):
+    return level is not None and ICING_MIN_C <= level['temp_c'] <= ICING_MAX_C and level['rh'] >= ICING_RH
+
+
 def attention(facts, req, airports):
     """Attention points, most serious first. Rules only; no judgement on whether to fly."""
     by_id, points, altitude = {f['id']: f for f in facts}, [], req.get('altitude_ft')
@@ -281,7 +300,7 @@ def attention(facts, req, airports):
             if most >= SHEAR_MODERATE:
                 add(points, 'warning' if most >= SHEAR_STRONG else 'caution', '経路', f'計画高度付近の鉛直シアーが最大{most:g}kt/1,000ft',
                     f"北緯{p['lat']}・東経{p['lon']}付近、{p['time_jst']}ごろ。乱気流の可能性の目安です。", ['upper'], '気象庁の図の12・17kt/1,000ft。ICAOの区分ではない')
-        cold = [p for p in profile['points'] if p['cruise'] and ICING_MIN_C <= p['cruise']['temp_c'] <= ICING_MAX_C and p['cruise']['rh'] >= ICING_RH]
+        cold = [p for p in profile['points'] if icing(p['cruise'])]
         if cold:
             add(points, 'caution', '経路', '計画高度に着氷しやすい気温と湿りの区間',
                 f"{len(cold)}/{len(profile['points'])}地点で0〜-20℃・湿度{ICING_RH}%以上。雲の中なら着氷の可能性があります。", ['upper'], '気温は0〜-20℃、湿度の値はCAVOKの目安')
@@ -320,5 +339,5 @@ def gather(read, req, get_upper=None):
     facts.append(upper_fact(corners, etd, eta, altitude, get_upper))
     facts += [{'id': key, 'type': label, 'available': False, 'raw': None, 'note': note} for key, (label, note) in NOT_CONNECTED.items()]
     return {'request': req, 'airports': airports, 'corners': [list(p) for p in corners], 'route': [[round(v, 4) for v in p] for p in route],
-            'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM), 'facts': facts,
+            'route_text': route_text(req), 'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM), 'facts': facts,
             'attention': attention(facts, req, airports), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}

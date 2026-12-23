@@ -1,4 +1,5 @@
 import {$, el, api, clock, level, failure, header, icao} from './common.js';
+import {routePlanner} from './routes.js';
 
 header('/');
 const form = $('#plan'), list = $('#list');
@@ -28,14 +29,6 @@ async function refresh() {
   } catch (error) { list.replaceChildren(failure(error)); }
 }
 
-function waypoints(text) {
-  return text.split('\n').map(l => l.trim()).filter(Boolean).map((line, i) => {
-    const [lat, lon, ...name] = line.split(/[,、，\s]+/);
-    if (!name || !Number.isFinite(+lat) || !Number.isFinite(+lon) || lon === undefined) throw Error(`経由地点の${i + 1}行目は「緯度, 経度, 名前」の形で入れてください。`);
-    return {lat: +lat, lon: +lon, ...(name.length ? {name: name.join(' ')} : {})};
-  });
-}
-
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* blocked storage */ } };
 const recall = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 
@@ -53,7 +46,7 @@ function position(text) {
 function siteBox(role) {
   const name = el('input', {type: 'text', maxlength: '30', placeholder: '例 ○○グラウンド'}), place = el('input', {type: 'text', inputmode: 'text', placeholder: '例 35.6401, 139.8403'});
   const words = el('input', {type: 'text', placeholder: '例 東京都江東区新木場4丁目', maxlength: '100'}), found = el('div', {class: 'found', 'aria-live': 'polite'});
-  const fill = s => { name.value = s.name; place.value = `${(+s.lat).toFixed(5)}, ${(+s.lon).toFixed(5)}`; found.replaceChildren(); };
+  const fill = s => { name.value = s.name; place.value = `${(+s.lat).toFixed(5)}, ${(+s.lon).toFixed(5)}`; found.replaceChildren(); routes.changed(); };
   const search = async () => {
     if (!words.value.trim()) return;
     found.replaceChildren(el('p', {class: 'working'}, '探しています'));
@@ -94,17 +87,24 @@ function choose(role, code) {
   sites[role].box.hidden = select.value !== SITE;
 }
 
+const place = role => form.elements[role].value === SITE ? sites[role].read() : form.elements[role].value;
+function flight() {
+  const f = form.elements, body = {aircraft: f.aircraft.value, departure: place('departure'), arrival: place('arrival'), etd: f.etd.value, eta: f.eta.value};
+  return f.altitude.value ? {...body, altitude_ft: Math.round(+f.altitude.value)} : body;
+}
+const routes = routePlanner($('#route'), position, flight, role => { const p = place(role); return typeof p === 'string' ? known.places[p] : {...p, name: p.name || ROLES[role]}; });
+// The route depends on these fields only; the ones inside the route part and the AI choices must not start a new search.
+form.addEventListener('change', event => { if (['aircraft', 'departure', 'arrival', 'etd', 'eta', 'altitude'].includes(event.target.name) || event.target.closest('.site')) routes.changed(); });
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('button.main', form), f = form.elements;
   $('#message').replaceChildren();
   button.disabled = true;
   try {
-    const place = role => f[role].value === SITE ? sites[role].read() : f[role].value;
-    const body = {aircraft: f.aircraft.value, departure: place('departure'), arrival: place('arrival'), etd: f.etd.value, eta: f.eta.value, waypoints: waypoints(f.waypoints.value), detail: f.detail.checked,
+    const body = {...flight(), waypoints: await routes.waypoints(), detail: f.detail.checked,
       ai: {writer: f.writer.value, checker: f.checker.value}};
     if (f.alternate.value) body.alternate = place('alternate');
-    if (f.altitude.value) body.altitude_ft = Math.round(+f.altitude.value);
     const made = await api('documents', body);
     store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
@@ -133,6 +133,7 @@ try {
   for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) {
     $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
   }
+  routes.changed();
   if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/settings'}, '設定でキーを入れる')));
 } catch (error) { $('#message').replaceChildren(failure(error)); }
 refresh();
