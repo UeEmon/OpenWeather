@@ -123,12 +123,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(document['attention'][0]['title'], '滑走路の閉鎖のNOTAM')
 
     def test_bad_weather_puts_other_routes_in_the_document(self):
-        ring = [{'lat': a, 'lon': o} for a, o in ((37, 138), (37, 142), (38, 142), (38, 138))]
+        ring = [{'lat': a, 'lon': o} for a, o in ((37.3, 139.7), (37.3, 140.3), (37.7, 140.3), (37.7, 139.7))]
         sigmet = {'firId': 'RJJJ', 'seriesId': '1', 'rawSigmet': 'RJJJ SIGMET 1', 'hazard': 'TURB', 'base': 20000, 'top': 25000, 'coords': ring, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8)}
         self.app.store.save('sigmet', {'sigmets': [sigmet]})
         did = self.made()
         document = json.loads(self.call(f'/api/documents/{did}')[1])['document']
         self.assertIn('SIGMET', document['detour']['reasons'][0])
+        self.assertIn('route', {r['kind'] for r in document['detour']['routes']})  # drawn on the map as well
         self.assertIn('detour', {f['id'] for f in document['facts']})
         self.assertEqual(self.call(f'/api/documents/{did}/route.png')[0], 200)
         script.chapters({**document, 'voice_credit': '', 'script_credit': ''}, 'short')
