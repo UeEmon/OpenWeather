@@ -12,7 +12,7 @@ import subprocess
 from xml.sax.saxutils import escape
 
 from . import script, speech
-from .flight import ROLES, feet, jst
+from .flight import ROLES, feet, jst, ways, when_of
 from .mapsvg import FONT
 from .taf import JST
 
@@ -69,9 +69,10 @@ class Slide:
     def __init__(self, document, folder, title, number, total, level=None):
         self.folder, self.parts = folder, []
         req, ends = document['request'], [document['airports'][r]['name'] for r in ('departure', 'arrival')]
+        back = req.get('return')
         self.rect(0, 0, W, 54, '#081720')
         self.text(LEFT, 36, 'CAVOK', 24, bold=True, fill=ACCENT)
-        self.text(140, 35, f"{ends[0]} → {ends[1]}　{int(req['etd'][5:7])}/{int(req['etd'][8:10])} {req['etd'][11:16]}〜{req['eta'][11:16]}", 19, em=36)
+        self.text(140, 35, f"{ends[0]} → {ends[1]}　{int(req['etd'][5:7])}/{int(req['etd'][8:10])} {req['etd'][11:16]}〜{req['eta'][11:16]}" + (f"　復路 {int(back['etd'][5:7])}/{int(back['etd'][8:10])} {back['etd'][11:16]}〜{back['eta'][11:16]}" if back else ''), 19, em=46)
         self.text(RIGHT, 35, f"データ {jst(document['collected_at'])}", 16, MUTED, 'end')
         x = LEFT
         if level:
@@ -123,17 +124,28 @@ def shown(chart):
 
 def overview(s, document, chapter):
     s.picture(document['route_map']['file'], 676, TOP, 560, 466, '飛行経路', document['route_map']['credit'] or '図: CAVOK')
-    y = TOP
+    y, many = TOP, len(document['airports']) > script.PLACES_SHOWN
     for role, airport in document['airports'].items():
         judged, near = script.source(document, role)
+        if many:  # one line each, as many as there is room for beside the map
+            if y + 34 > BOTTOM:
+                break
+            s.rect(LEFT, y, 612, 34, CARD, 6)
+            s.text(LEFT + 12, y + 23, ROLES[role], 15, MUTED)
+            s.text(LEFT + 98, y + 24, airport['name'], 18, bold=True, em=13)
+            s.text(LEFT + 345, y + 23, f"{when_of(document, role)[11:16]}　{'参考' if near else ''}", 15, MUTED)
+            s.badge(LEFT + 548, y + 5, judged['worst_at_time']['category'] if judged['available'] else None, 15)
+            y += 39
+            continue
         s.rect(LEFT, y, 612, 74, CARD, 8)
         s.text(LEFT + 16, y + 30, ROLES[role], 16, MUTED)
         s.text(LEFT + 66, y + 31, airport['name'], 23, bold=True, em=15)
-        when = document['request']['etd' if role == 'departure' else 'eta'][11:16]
+        when = when_of(document, role)[11:16]
         s.text(LEFT + 16, y + 59, f'{when}　' + (f"参考 {near['name']}（約{near['km']}km）の予報" if near else '予定時刻の予報') + 'の最悪', 15, MUTED, em=28)
         s.badge(LEFT + 510, y + 20, judged['worst_at_time']['category'] if judged['available'] else None)
         y += 84
-    s.text(LEFT, y + 26, '要点', 18, ACCENT, bold=True)
+    if y + 86 < BOTTOM:
+        s.text(LEFT, y + 26, '要点', 18, ACCENT, bold=True)
     y += 58
     for item in document['result']['summary']:
         lines = min(2, len(wrap(item, 30, 9)))
@@ -192,14 +204,14 @@ def moment(label, start):
 
 
 def airports(s, document, chapter):
-    roles = list(document['airports'])
+    roles = chapter.get('roles') or list(document['airports'])
     h = (BOTTOM - TOP - 14 * (len(roles) - 1)) / max(2, len(roles))
     x0, x1 = LEFT + 390, RIGHT - 24
     for i, role in enumerate(roles):
         y, airport, (judged, near) = TOP + i * (h + 14), document['airports'][role], script.source(document, role)
         s.rect(LEFT, y, RIGHT - LEFT, h, CARD, 8)
         s.text(LEFT + 18, y + 30, ROLES[role], 16, MUTED)
-        s.text(LEFT + 66, y + 31, airport['name'], 23, bold=True, em=13)
+        s.text(LEFT + 34 + 16 * max(2, len(ROLES[role])), y + 31, airport['name'], 23, bold=True, em=13)
         s.text(LEFT + 18, y + 56, f"参考 {near['name']}（約{near['km']}km）" if near else (airport['icao'] if airport['icao'].isalpha() else ''), 15, ACCENT if near else MUTED, em=22)
         if not judged['available']:
             s.text(x0, y + h / 2 + 8, '予報がないため判定できていません', 21, MUTED)
@@ -229,16 +241,18 @@ def airports(s, document, chapter):
 
 
 def route(s, document, chapter):
-    upper = next((f for f in document['facts'] if f['id'] == 'upper'), {'available': False})
-    names = [document['airports'][r]['name'] for r in ('departure', 'arrival')]
+    ending = chapter.get('ending', '')
+    way = next(way for e, _, way in ways(document['request']) if e == ending)
+    upper = next((f for f in document['facts'] if f['id'] == 'upper' + ending), {'available': False})
+    names = [way['names'][r] for r in ('departure', 'arrival')]
     if not upper['available']:
-        picture = next((c for want in ('chart:section', 'chart:sigwx') for c in document['charts'] if c['id'] == want and c['available']), None)
+        picture = next((c for want in ('chart:section' + ending, 'chart:section', 'chart:sigwx') for c in document['charts'] if c['id'] == want and c['available']), None)
         if picture:
             s.picture(picture['file'], LEFT, TOP, RIGHT - LEFT, BOTTOM - TOP, shown(picture), picture['credit'])
         else:
             s.text(W / 2, 350, '上空の風と気温の予報は取得できていません', 28, MUTED, 'middle')
         return
-    altitude, listed = document['request'].get('altitude_ft'), upper['points']
+    altitude, listed = way.get('altitude_ft'), upper['points']
     top = 42000 if not altitude or altitude > 24000 else 26000 if altitude > 10000 else 14000
     x0, x1, y0, y1 = LEFT + 120, RIGHT - 60, TOP + 40, BOTTOM - 44
     x = lambda i: x0 + (x1 - x0) * i / max(1, len(listed) - 1)

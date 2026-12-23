@@ -22,10 +22,28 @@
 <label>出発予定（日本時間）<input type="datetime-local" name="etd" required></label>
 <label>到着予定（日本時間）<input type="datetime-local" name="eta" required></label>
 <label class="wide">巡航高度 ft（任意）<input type="number" name="altitude" inputmode="numeric" min="500" max="60000" step="100" placeholder="例 24000"></label>
+<label class="check wide"><input type="checkbox" name="round">往復にする（復路の時刻とルートも決める）</label>
 </div>
 <p class="muted" id="permit" hidden>非公共用ヘリポートと場外離着陸場は、管理者の承諾と国の許可を別に確かめてください。CAVOKは確認しません。</p>
+<section class="stack" id="stops">
+<h2>経由地（任意）</h2>
+</section>
 <section class="stack" id="route">
 <h2>ルート</h2>
+</section>
+<section class="stack back" id="back" hidden>
+<h2>復路</h2>
+<div class="fields">
+<label>復路の出発予定（日本時間）<input type="datetime-local" name="back_etd"></label>
+<label>復路の到着予定（日本時間）<input type="datetime-local" name="back_eta"></label>
+<label class="wide">復路の巡航高度 ft（空なら往路と同じ）<input type="number" name="back_altitude" inputmode="numeric" min="500" max="60000" step="100"></label>
+</div>
+<section class="stack" id="back-stops">
+<h3>復路の経由地（任意）</h3>
+</section>
+<section class="stack" id="back-route">
+<h3>復路のルート</h3>
+</section>
 </section>
 <details>
 <summary>図・AIを指定する</summary>

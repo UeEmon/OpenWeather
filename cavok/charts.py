@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import mapsvg, taf
 from .collector import USER_AGENT
-from .flight import epoch
+from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
 
 AIRINFO = 'https://www.data.jma.go.jp/airinfo/'
@@ -107,18 +107,23 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
 
     everything: the whole catalogue, for a question about the briefing. extra: more airports to cover.
     """
-    req = {**bundle['request'], **({'detail': True, 'altitude_ft': None, 'aircraft': None} if everything else {})}
-    etd, eta, altitude = epoch(req['etd']), epoch(req['eta']), req.get('altitude_ft')
-    height = '巡航高度が指定されていないため' if altitude is None else f"巡航高度が{LOW_LEVEL_FT:,}ft{'より高い' if altitude > LOW_LEVEL_FT else '以下の'}ため"
-    if altitude is None and req.get('aircraft') == 'helicopter':
-        altitude, height = HELICOPTER_FT, 'ヘリコプターの飛行のため'
-    middle = (etd + eta) / 2
+    req = {**bundle['request'], **({'detail': True, 'aircraft': None} if everything else {})}
+    trips = []  # (ending of the ids, words for the name, middle of the flight, altitude or None, why the altitude chose a chart)
+    for ending, _, way in ways(req):
+        altitude = None if everything else way.get('altitude_ft')
+        height = '巡航高度が指定されていないため' if altitude is None else f"巡航高度が{LOW_LEVEL_FT:,}ft{'より高い' if altitude > LOW_LEVEL_FT else '以下の'}ため"
+        if altitude is None and req.get('aircraft') == 'helicopter':
+            altitude, height = HELICOPTER_FT, 'ヘリコプターの飛行のため'
+        trips.append((ending, '（復路）' if ending else '', (epoch(way['etd']) + epoch(way['eta'])) / 2, altitude, height))
+    middle, altitudes = trips[0][2], [t[3] for t in trips]
     nwp = AIRINFO + 'data/pict/nwp/'
     upper = lambda name: lambda b, o: f'{BOSAI}numericmap/data/nwpmap/{name}_{hour(b)}.pdf'
     observed = lambda name: issues(upper(name), now, 12, 3.6 * H, [0], now)
     out = []
 
     def chart(cid, name, group, level, page, what, how, candidates, why, target=middle, verify=24):
+        if candidates and any(c.get('candidates') and c['candidates'][0] == candidates[0] and c['name'] == re.sub('（復路）$', '', name) for c in out):
+            return  # the way back needs no picture that is there already
         out.append({'id': 'chart:' + cid, 'name': name, 'group': group, 'level': level, 'page': page, 'what': what, 'how': how,
                     'why': why, 'target': target, 'candidates': candidates, 'verify': verify})
 
@@ -128,10 +133,12 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         surface = []
     chart('surface-now', '地上天気図（実況）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、今の位置',
           'どの高・低気圧や前線が飛行に影響するかをつかみ、他の図を読む前提にします。', surface[:1], '今の気圧配置をつかむため', now, None)
-    later = sorted(surface[1:], key=lambda c: abs(c[2] - middle))
-    if later and abs(later[0][2] - middle) < abs(surface[0][2] - middle):
-        chart('surface-forecast', '地上天気図（予想）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、予想位置',
-              '実況の図と見比べ、前線や低気圧がどちらへどれだけ動くかを見ます。', later[:1], '飛行時刻には、実況より予想図のほうが近いため', middle, None)
+    for ending, words, middle_of, _, _ in trips:
+        later = sorted(surface[1:], key=lambda c: abs(c[2] - middle_of))
+        if not later or abs(later[0][2] - middle_of) >= abs(surface[0][2] - middle_of):
+            continue
+        chart('surface-forecast' + ending, '地上天気図（予想）' + words, 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、予想位置',
+              '実況の図と見比べ、前線や低気圧がどちらへどれだけ動くかを見ます。', later[:1], '飛行時刻には、実況より予想図のほうが近いため', middle_of, None)
     chart('discussion', '短期予報解説資料', 'observe', 'standard', 'https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', '気象庁の予報官による、実況の着目点と予想の根拠',
           '低気圧・前線・上空の寒気の動きと、注意する時間帯を文章でつかみます。一般の天気予報向けの資料です。',
           [('https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', None, None)], '図の読み方を、予報官の説明と合わせるため', now, 'text')
@@ -144,33 +151,37 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
     detail = req.get('detail') or any(p['level'] in ('warning', 'caution') for p in bundle['attention'])
     if detail:
         reason = '「詳細な図も入れる」を選んだため' if req.get('detail') else '注意点があり、原因と時間帯を絞り込むため'
-        if altitude is None or altitude >= 14000:
+        if any(a is None or a >= 14000 for a in altitudes):
             chart('upper-300', '高層天気図 500・300hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約30,000ft）、下段は500hPa（約18,000ft）の実況',
                   '300hPaでジェット気流の位置、500hPaで気圧の谷と寒気を見ます。', observed('aupq35'), reason, now)
-        if altitude is None or altitude < 25000:
+        if any(a is None or a < 25000 for a in altitudes):
             chart('upper-850', '高層天気図 850・700hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は700hPa（約10,000ft）、下段は850hPa（約5,000ft）の実況',
                   '湿った空気の広がりと、気温の差が大きい前線帯を見ます。', observed('aupq78'), reason, now)
         near = [('fxfe5782', [12, 24]), ('fxfe5784', [36, 48])]
-        found = [c for name, offsets in near for c in issues(upper(name), now, 12, 4 * H, offsets, middle)]
-        chart('forecast-500', '数値予報天気図 500・700・850hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=nwp', '500hPaの気温、700hPaの湿りと上昇流、850hPaの気温と風の予想',
-              '高層天気図で見つけた谷や前線が、飛行時刻にどこまで動くかを追います。', sorted(found, key=lambda c: (abs(c[2] - middle), -c[1])), reason)
+        for ending, words, middle_of, _, _ in trips:
+            found = [c for name, offsets in near for c in issues(upper(name), now, 12, 4 * H, offsets, middle_of)]
+            chart('forecast-500' + ending, '数値予報天気図 500・700・850hPa' + words, 'upper', 'detail', BOSAI + 'numericmap/#type=nwp', '500hPaの気温、700hPaの湿りと上昇流、850hPaの気温と風の予想',
+                  '高層天気図で見つけた谷や前線が、飛行時刻にどこまで動くかを追います。', sorted(found, key=lambda c: (abs(c[2] - middle_of), -c[1])), reason, middle_of)
 
     # FBJP is issued about six hours before 00/06/12/18 UTC and overwrites the previous one.
     chart('sigwx', '国内悪天予想図 FBJP', 'hazard', 'standard', AIRINFO + 'data/awfo_fbjp.html', '並以上の乱気流・着氷、雷電、山岳波、ジェット軸、0℃線',
           '経路上に悪天域があるか、その高度が計画高度に重なるかを見ます。図は1枚だけ公開されるので、対象時刻を必ず確かめます。',
           [(AIRINFO + 'data/pict/fbjp/fbjp.png', None, None)], '経路上の悪天を1枚でつかむため', middle, 'fbjp')
-    if altitude is None or altitude > LOW_LEVEL_FT:
-        chart('section', '国内航空路予想断面図 FXJP106・112', 'hazard', 'plan', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',
-              '計画高度の風と気温を読み、太い破線（鉛直シアー）と波形の線（湿り）を避けられる高度を探します。上段が6時間後、下段が12時間後です。',
-              issues(lambda b, o: f'{nwp}fxjp106_{hour(b)}.png', now, 3, 2.4 * H, [6, 12], middle),
-              height)
-    if altitude is None or altitude <= LOW_LEVEL_FT:
+    for ending, words, middle_of, altitude, height in trips:
+        if altitude is None or altitude > LOW_LEVEL_FT:
+            chart('section' + ending, '国内航空路予想断面図 FXJP106・112' + words, 'hazard', 'plan', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',
+                  '計画高度の風と気温を読み、太い破線（鉛直シアー）と波形の線（湿り）を避けられる高度を探します。上段が6時間後、下段が12時間後です。',
+                  issues(lambda b, o: f'{nwp}fxjp106_{hour(b)}.png', now, 3, 2.4 * H, [6, 12], middle_of),
+                  height, middle_of)
+    for ending, words, _, altitude, height in trips:
+        if altitude is not None and altitude > LOW_LEVEL_FT:
+            continue
         areas = {}
-        for role, when in (('departure', etd), ('arrival', eta)):
-            a = bundle['airports'][role]
-            areas.setdefault(region(nearest(a['lat'], a['lon'], AREA_CODES, 5000)[0]), (role, when))
-        for (area, label), (role, when) in areas.items():
-            chart(f'low-{area}', f'下層悪天予想図 {label}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
+        for role, a in bundle['airports'].items():
+            if role != 'alternate' and role.startswith(BACK) == bool(ending):
+                areas.setdefault(region(nearest(a['lat'], a['lon'], AREA_CODES, 5000)[0]), epoch(when_of(bundle, role)))
+        for (area, label), when in areas.items():
+            chart(f'low-{area}{ending}', f'下層悪天予想図 {label}{words}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
                   '計画高度と雲底・雲頂、0℃線を比べます。数字は上段が雲頂、下段が雲底（100ft単位）です。',
                   issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], when, 4),
                   height, when, 4)
@@ -178,11 +189,10 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         chart('elements', '国内悪天12時間予想図 FBJP112〜412', 'hazard', 'detail', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '左上からジェット軸と鉛直シアー、前線と湿り、着氷域と0℃線、雲量',
               '悪天予想図で気になった区域の、シアーの強さと着氷域を確かめます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], middle), reason)
     seen = set()
-    for role, name in (('departure', '出発'), ('arrival', '到着'), ('alternate', '代替'), *((c, '質問の') for c in extra if c not in req.values())):
-        if role not in req and role not in extra:
-            continue
+    held = {a['icao'] for a in bundle['airports'].values()}
+    for role, name in (*((r, ROLES[r]) for r in bundle['airports'] if r not in (BACK + 'departure', BACK + 'arrival')), *((c, '質問の') for c in extra if c not in held)):
         place = PLACES[role] if role in extra else bundle['airports'][role]
-        own, why = req.get(role, role), f'{name}空港の見通しを気象台の解説で確かめるため'
+        own, why = role if role in extra else place['icao'], f'{name}空港の見通しを気象台の解説で確かめるため'
         have = PLACES.get(own, {}).get('jma', [])
         code = own
         if 'comment' not in have and 'table' not in have:
@@ -193,7 +203,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         if code in seen:
             continue
         seen.add(code)
-        when = etd if role == 'departure' else eta
+        when = epoch(req['eta'] if role in extra else when_of(bundle, role))
         if 'comment' in PLACES[code]['jma']:
             chart(f'aerodrome-{code}', f"飛行場気象解説情報 {PLACES[code]['name']}", 'aerodrome', 'standard', f'{AIRINFO}data/awfo_comment.html?{code}',
                   '気象台による留意事項と、時系列の風・横風・ウインドシアー・視程・シーリング', '予定時刻の列を縦に読み、留意事項とサブシナリオ（予想が外れたときの展開）を確かめます。',

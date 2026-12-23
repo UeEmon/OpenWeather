@@ -132,3 +132,6 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left
 @media(prefers-reduced-motion:reduce){.working::before{animation:none}}
 @media print{body{background:#fff;font-size:10.5pt}.top,.ask,.open-ask,.jump,.no-print{display:none!important}main{max-width:none;padding:0}.plan,.home{display:block}.sheet{border:0;padding:0;margin-bottom:16pt}.chart,.point,.airport{break-inside:avoid}.charts{grid-template-columns:1fr 1fr}.scroll{overflow:visible}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .offer{border-top:1px solid var(--line);padding-top:12px}.offer p{margin-top:6px}.offer .button{margin-top:10px}
+/* stops and the way back */
+.stops{list-style:none;display:grid;gap:12px}.stops:empty{display:none}.stops>li{padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.stops .row b{margin-right:auto}.back{border-top:3px solid var(--line);padding-top:18px}
+@media(max-width:560px){.stops .fields,.stops>li{grid-template-columns:minmax(0,1fr)}}

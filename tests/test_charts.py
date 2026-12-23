@@ -4,7 +4,7 @@ import urllib.error
 from pathlib import Path
 
 from cavok import charts, flight
-from tests.samples import PLAN, at, datasets, png
+from tests.samples import PLAN, at, datasets, iso, png
 
 
 def offline(url):
@@ -32,6 +32,15 @@ class Charts(unittest.TestCase):
         ids = self.ids(altitude_ft=None, aircraft='helicopter')
         self.assertTrue({'low-fbtk', 'low-fbsn'} <= set(ids))
         self.assertNotIn('section', ids)
+
+    def test_the_way_back_has_its_own_forecast_charts(self):
+        back = {'etd': iso(22, 13), 'eta': iso(22, 15), 'altitude_ft': 8000}
+        ids = self.ids(**{'return': back})
+        self.assertTrue({'section', 'low-fbtk-return', 'low-fbsn-return'} <= set(ids))
+        self.assertFalse({'section-return', 'low-fbtk'} & set(ids))
+        self.assertEqual(len(ids), len(set(ids)))
+        soon = self.ids(**{'return': {'etd': iso(22, 6, 10), 'eta': iso(22, 6, 50)}})  # the same issue shows both ways
+        self.assertNotIn('section-return', soon)
 
     def test_place_without_a_chart_uses_the_nearest_airport(self):
         planned = {c['id']: c for c in charts.plan(bundle(departure='RJTJ', arrival='RJKB'), at(22, 4), offline)}

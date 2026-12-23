@@ -156,6 +156,21 @@ def search(start, end, altitude, areas=()):
     return out
 
 
+def paths(points, altitude, areas=()):
+    """Like search, from the first point to the last by way of those between, which stay in every answer."""
+    parts = []
+    for a, b in zip(points, points[1:]):
+        parts.append(search(a, b, altitude, areas) if geo.distance_km(at(a), at(b)) >= 0.5 else [])
+    out = []
+    for n in range(max(map(len, parts))):  # the best of every part together, then the second best, and so on
+        route, via = [], ''
+        for part, stop in zip(parts, points[1:]):
+            found, via = part[min(n, len(part) - 1)] if part else ([], '')
+            route += [*found, {**stop, 'via': via}]
+        out.append((route[:-1], via))
+    return out
+
+
 def speed(req):
     """An assumed true airspeed, used only to compare the candidates with each other."""
     if req['aircraft'] == 'helicopter':
@@ -176,7 +191,7 @@ def ground_speed(tas, track, wind):
     return math.sqrt(max(0.0, tas ** 2 - cross ** 2)) + tail, tail
 
 
-def winds(lines, req, get):
+def winds(lines, req, get, passages):
     """Forecast at SAMPLES points of every line, in one request for the two levels around the planned altitude."""
     altitude, etd, eta = req.get('altitude_ft'), epoch(req['etd']), epoch(req['eta'])
     pair = next(((a, b) for a, b in zip(range(len(upper.LEVELS)), range(1, len(upper.LEVELS))) if altitude and upper.ALTITUDES[a] <= altitude <= upper.ALTITUDES[b]), None)
@@ -189,21 +204,21 @@ def winds(lines, req, get):
     except Exception as exc:  # the candidates are still worth showing by distance
         logging.warning('route wind failed: %s', type(exc).__name__)
         return None
-    columns = [upper.column(block['hourly'], etd + fractions[i % SAMPLES] * (eta - etd)) for i, block in enumerate(data)]
+    columns = [upper.column(block['hourly'], passages[i // SAMPLES].at(fractions[i % SAMPLES])) for i, block in enumerate(data)]
     if any(len(c) != 2 for c in columns):
         return None
     return [columns[i:i + SAMPLES] for i in range(0, len(columns), SAMPLES)]
 
 
-def measure(line, columns, altitude, tas):
-    """Time, wind, shear and icing along a line; columns are the two levels around the altitude at points in equal steps."""
+def measure(line, columns, altitude, tas, stay=0):
+    """Time (with the minutes of stay on the way), wind, shear and icing along a line; columns are the two levels around the altitude at points in equal steps."""
     nm, last, speeds, tails, cruise = length(line), len(columns) - 1, [], [], [upper.at_altitude(c, altitude) for c in columns]
     for n, wind in enumerate(cruise):
         f = n / last
         gs, tail = ground_speed(tas, bearing(geo.along(line, max(0, f - 0.01)), geo.along(line, min(1, f + 0.01))), wind)
         speeds.append(max(gs, 30))
         tails.append(tail)
-    return {'minutes': round(sum(nm / len(columns) / s for s in speeds) * 60), 'tailwind_kt': round(sum(tails) / len(columns)),
+    return {'minutes': round(sum(nm / len(columns) / s for s in speeds) * 60) + stay, 'tailwind_kt': round(sum(tails) / len(columns)),
             'shear_kt': max(upper.layers(c)[0]['shear_kt'] for c in columns), 'icing': sum(flight.icing(w) for w in cruise)}
 
 
@@ -217,7 +232,8 @@ def assess(routes, req, sigmets, tas, get=None):
     """Compare whole routes (lists of waypoints), best first: no SIGMET in the way, then the shortest time."""
     ends = [at(flight.place_of(req, role)) for role in ('departure', 'arrival')]
     lines = [[ends[0], *map(at, points), ends[1]] for points in routes]
-    air, altitude = winds(lines, req, get), req.get('altitude_ft')
+    passages = [flight.Passage(line, points, epoch(req['etd']), epoch(req['eta'])) for line, points in zip(lines, routes)]
+    air, altitude = winds(lines, req, get, passages), req.get('altitude_ft')
     out, areas = [], {}
     for i, (points, line) in enumerate(zip(routes, lines)):
         nm = length(line)
@@ -228,7 +244,7 @@ def assess(routes, req, sigmets, tas, get=None):
             areas.update({f['raw']: f['coords'] for f in hits})
             item['sigmets'] = [flight.HAZARDS.get(f['hazard'], f['hazard'] or '悪天') for f in hits]
         if air:
-            item.update(measure(line, air[i], altitude, tas))
+            item.update(measure(line, air[i], altitude, tas, flight.held(points)))
         item['order'] = (len(item['sigmets'] or []), item['minutes'] if air else 0, nm)
         out.append(item)
     out.sort(key=lambda item: item['order'])
@@ -246,24 +262,26 @@ def answer(body, read, get=None):
     kept, altitude, limit = req['waypoints'], req.get('altitude_ft'), flight.MAX_WAYPOINTS
     start, end = ({k: flight.place_of(req, role)[k] for k in ('name', 'lat', 'lon')} for role in ('departure', 'arrival'))
     everything, notes, straight = [start, *kept, end], [], None
+    named = lambda points: [p for p in points if 'hold_min' in p]  # the plan itself asks for these
     if evaluate:
         found = [kept]
-    elif section is None and geo.distance_km(at(start), at(end)) < 0.5:
+    elif section is None and not named(kept) and geo.distance_km(at(start), at(end)) < 0.5:
         found, straight = [[]], []
-        notes.append('出発地と到着地が同じです。「ルートの一部を変える」で、経由地点を加えてください。')
+        notes.append('出発地と到着地が同じです。経由地を加えるか、「ルートの一部を変える」で地点を加えてください。')
     else:
         if section is None:  # the whole way, whatever points the plan has now
-            kept, everything = [], [start, end]
-            section = [0, 1]
+            everything = [start, *named(kept), end]
+            kept, section = [], [0, len(everything) - 1]
         if not (isinstance(section, list) and len(section) == 2 and all(type(n) is int for n in section) and 0 <= section[0] < section[1] < len(everything)):
             raise RequestError('変更する区間の始まりと終わりを選んでください。')
         first, last = section
         found = []
-        ways = search(everything[first], everything[last], altitude)
+        fixed = [everything[first], *named(everything[first + 1:last]), everything[last]]
+        ways = paths(fixed, altitude)
         hazards = [f for points, _ in ways for f in sigmet_hits(sigmets, [at(p) for p in (everything[first], *points, everything[last])], req, altitude)] if sigmets else []
         if hazards:  # some candidate runs into a SIGMET, so look for ways around as well
-            ways += [w for w in search(everything[first], everything[last], altitude, [f['coords'] for f in hazards])[:AROUND] if w not in ways]
-        for points, via in [*ways, ([], '')]:
+            ways += [w for w in paths(fixed, altitude, [f['coords'] for f in hazards])[:AROUND] if w not in ways]
+        for points, via in [*ways, ([{**p, 'via': ''} for p in fixed[1:-1]], '')]:
             after = [{**everything[last], 'via': via}, *everything[last + 1:-1]] if last < len(everything) - 1 else []
             route = [*everything[1:first + 1], *points, *after]
             straight = route  # the last one asked for
@@ -272,7 +290,7 @@ def answer(body, read, get=None):
         if kept:
             found = [r for r in found if r != kept]
         if not any(route != straight for route in found):
-            higher = altitude is not None and search(everything[first], everything[last], None)
+            higher = altitude is not None and paths(fixed, None)
             notes.append('この巡航高度で使える航空路が、データに見つかりません。高度を上げると見つかります。' if higher else '使える航空路が、データに見つかりません。')
     tas = speed(req)
     listed, areas = assess(found, req, sigmets, tas, get)

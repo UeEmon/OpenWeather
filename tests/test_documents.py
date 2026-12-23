@@ -148,6 +148,29 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.call(f'/api/documents/{did}/delete', {})[0], 200)
         self.assertEqual(self.call(f'/api/documents/{did}')[0], 404)
 
+    def test_round_trip_with_stops_from_plan_to_video(self):
+        import xml.etree.ElementTree as ET
+        sea = {'lat': 38, 'lon': 142.5, 'name': '監視点', 'hold_min': 30}
+        plan = {**PLAN, 'waypoints': [sea, {'place': 'RJSN', 'hold_min': 20}], 'eta': iso(22, 8), 'return': {'etd': iso(22, 9), 'eta': iso(22, 11), 'waypoints': [sea]}}
+        code, raw, _ = self.call('/api/documents', {**plan, 'waypoints': [sea, {**sea, 'place': 'RJSN'}]})
+        self.assertEqual(code, 202, raw)
+        did = json.loads(raw)['id']
+        self.app.documents.build(did)
+        folder = self.app.documents.root / did
+        document = documents.read_json(folder / 'document.json')
+        self.assertEqual(list(document['airports']), ['departure', 'stop1', 'stop2', 'arrival', 'return_departure', 'return_stop1', 'return_arrival'])
+        json.loads(analysis.data_part(document, [], document['charts']))
+        document.update(voice_credit='', script_credit='')
+        for length in script.LENGTHS:
+            listed = script.chapters(document, length)
+            self.assertEqual(len({c['id'] for c in listed}), len(listed))
+            self.assertEqual(sum(c['kind'] == 'route' for c in listed), 2)
+            self.assertIn('復路は', ''.join(listed[0]['plain']))
+            for c in listed:
+                self.assertTrue(all(script.TOKEN.fullmatch('{{' + k + '}}') for k in script.tokenised(c)[2]))
+            for i in range(len(listed)):
+                ET.fromstring(video.slide(document, listed, i, folder))
+
     def test_question_without_a_key_still_shows_passages(self):
         did = self.made()
         code, raw, _ = self.call(f'/api/documents/{did}/ask', {'question': 'レーダーの降水の強さは?'})
