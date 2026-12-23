@@ -18,6 +18,8 @@ report does not give, or that the provider could not decode, stays unknown.
 import datetime as dt
 import re
 
+from . import units
+
 JST = dt.timezone(dt.timedelta(hours=9))
 VMC_METRES, VMC_FEET = 5000, 1000  # cloud is reported in steps of 100 ft: 900 ft is below 300 m, 1,000 ft is above
 IMC = 2  # severity: 0 VMC, 1 VMC close to the limits, 2 IMC, 3 IMC with very low visibility or cloud
@@ -131,11 +133,11 @@ def describe(state, full=True):
         parts.append('CB')
     if 'wind' in state:
         w = state['wind']
-        direction = f"{w['dir']:03d}°" if isinstance(w['dir'], int) else '風向不定'
-        parts.append(f"{direction}{w['speed_kt']}kt" + (f"(最大{w['gust_kt']}kt)" if w.get('gust_kt') else ''))
+        direction = units.bearing(w['dir']) if isinstance(w['dir'], int) else '風向不定'
+        parts.append(('静穏' if w['dir'] == 0 and not w['speed_kt'] else f"{direction}{w['speed_kt']}kt") + (f"(最大{w['gust_kt']}kt)" if w.get('gust_kt') else ''))
     if 'wind_shear' in state:
         s = state['wind_shear']
-        parts.append(f"WS {s['height_ft']}ft {s['dir']}°{s['speed_kt']}kt")
+        parts.append(f"WS {s['height_ft']}ft {units.bearing(s['dir']) if isinstance(s['dir'], int) else '風向不定'}{s['speed_kt']}kt")
     return ' '.join(parts)
 
 
@@ -268,7 +270,7 @@ def panel_lines(j):
     place = {'before': '直前', 'at_time': '予定時刻', 'after': '直後'}
     now = ' → '.join(f"{name(c['category'])} {c['text']}" for c in j['at_time'])
     lines = [('変化の途中: ' if len(j['at_time']) > 1 else '予定時刻: ') + now,
-             f"予定時刻の最悪: {bad(j['worst_at_time'])}", f"前後の変化を含む最悪: {bad(j['worst_overall'])}"]
+             f"予定時刻の最低: {bad(j['worst_at_time'])}", f"前後の変化を含む最低: {bad(j['worst_overall'])}"]
     phase = {'before': '変化済み', 'in_progress': '変化中', 'after': '今後'}
     lines += [f"{c['kind']} {c['period']}（{phase[c['phase']]}{'' if c['trend'] == '区分は同じ' else '・' + c['trend']}）{name(c['condition']['category'])} {c['text']}"
               for c in j['permanent_changes']]

@@ -141,7 +141,7 @@ def overview(s, document, chapter):
         s.text(LEFT + 16, y + 30, ROLES[role], 16, MUTED)
         s.text(LEFT + 66, y + 31, airport['name'], 23, bold=True, em=15)
         when = when_of(document, role)[11:16]
-        s.text(LEFT + 16, y + 59, f'{when}　' + (f"参考 {near['name']}（約{near['km']}km）の予報" if near else '予定時刻の予報') + 'の最悪', 15, MUTED, em=28)
+        s.text(LEFT + 16, y + 59, f'{when}　' + (f"参考 {near['name']}（約{near['km']}km）の予報" if near else '予定時刻の予報') + 'の最低', 15, MUTED, em=28)
         s.badge(LEFT + 510, y + 20, judged['worst_at_time']['category'] if judged['available'] else None)
         y += 84
     if y + 86 < BOTTOM:

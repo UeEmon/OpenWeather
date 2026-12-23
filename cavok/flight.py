@@ -345,7 +345,7 @@ def airport_points(points, place, name, judged):
     if storm:
         add(points, 'warning', place, f'{name}の予定時刻に雷か積乱雲の予報', text(now), refs, rule)
     if now['category'] == 'IMC':
-        add(points, 'warning', place, f'{name}は予定時刻に最悪IMC', text(now), refs, rule)
+        add(points, 'warning', place, f'{name}は予定時刻に最低IMC', text(now), refs, rule)
     elif now['severity'] == 1:
         add(points, 'caution', place, f'{name}は予定時刻にVMCでも、視程か雲が低め', text(now), refs, rule + '。視程8,000m以下かシーリング3,000ft以下で注意')
     elif now['category'] is None:

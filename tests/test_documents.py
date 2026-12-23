@@ -40,6 +40,7 @@ class Analysis(unittest.TestCase):
     def test_rules_refuse_gaps_and_strange_airports(self):
         good = written(self.bundle, self.charts)
         self.assertTrue(analysis.verify(good, self.bundle, self.charts))
+        self.assertEqual(analysis.verify({**good, 'headline': '最大風速25m/s'}, self.bundle, self.charts)['headline'], '最大風速49kt')
         for change in ({'headline': ' '}, {'charts': []}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
             with self.assertRaises(analysis.AnalysisError, msg=change):
                 analysis.verify({**good, **change}, self.bundle, self.charts)
@@ -189,17 +190,18 @@ class EndToEnd(unittest.TestCase):
 
         def stream(provider, system, parts):
             sent['parts'] = parts
-            yield '雷は [chart:aerodrome-RJSK] '
+            yield '風は10m'
+            yield '/s、雷は [chart:aerodrome-RJSK] '
             raise RuntimeError('cut')
         choice = {'charts': ['chart:aerodrome-RJSK', 'chart:none'], 'queries': ['雷'], 'airports': ['RJSS', 'RJTT']}
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             events = list(forecaster.answer(self.app.documents, did, '雷は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))
         order = [e['type'] for e in events if e['type'] != 'step']
-        self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'error', 'done'])
+        self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'text', 'error', 'done'])
         entry = events[-1]['entry']
         self.assertEqual({c['id'] for c in entry['charts']}, {'chart:aerodrome-RJSK', 'chart:aerodrome-RJSS'})
         self.assertEqual(entry['changes'][0]['id'], 'metar:RJSK')
-        self.assertTrue(entry['answer'] and entry['error'])  # what arrived is kept
+        self.assertTrue(entry['answer'].startswith('風は19kt') and entry['error'])  # what arrived is kept
         self.assertTrue(any(isinstance(p, Path) for p in sent['parts']))
         self.assertTrue(forecaster.busy.acquire(blocking=False))
         forecaster.busy.release()
