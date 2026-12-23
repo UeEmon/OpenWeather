@@ -13,7 +13,12 @@
 <main class="stack">
 <h1>設定</h1>
 <section class="sheet stack"><h2>AIのAPIキー</h2><p class="muted">解析・解説、事実確認、AI予報士、音声に使います。利用料は各AIの会社から請求されます。キーはこのサーバーにだけ保存し、画面には末尾4文字しか出しません。</p><form id="keys" class="stack"></form></section>
-<section class="sheet stack"><h2>自動で集めるデータ</h2><div id="sources" class="stack"></div></section>
+<section class="sheet stack"><h2>航空局のデータ（SWIM）を入れる</h2><p class="muted" id="cycle"></p>
+<p><a href="https://top.swim.mlit.go.jp/swim/" target="_blank" rel="noopener">SWIM</a>にログインして保存したファイルを、そのまま選びます。CAVOKからSWIMへの通信はしません。</p>
+<ul class="stack"><li><b>NOTAM</b>　「デジタルノータムリクエスト」で、出発地・到着地・代替地と RJJJ（福岡FIR）をロケーションに入れて「ダウンロード」を押し、できたZIPを選びます。飛行の前に毎回入れ直してください。</li>
+<li><b>航空路</b>　「AIPファイルダウンロード」の「3_AIP(Shapefile, KML)」から、ATS_ROUTES、RNAV_ROUTES、REP_WPT、RADIO_NAVIGATION_AIDS のKMLを保存し、4つを一度に選びます。28日ごとです。</li></ul>
+<form id="swim" class="stack"><label>ファイル（いくつでも）<input type="file" name="file" multiple required accept=".zip,.xml,.gml,.kml,.json"></label><button class="button main">入れる</button></form><div id="swim-said" aria-live="polite"></div></section>
+<section class="sheet stack"><h2>集めるデータ</h2><div id="sources" class="stack"></div></section>
 </main>
 <noscript>この画面にはJavaScriptが必要です。</noscript>
 </body>

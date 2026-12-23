@@ -9,13 +9,14 @@ import datetime as dt
 import logging
 import re
 
-from . import geo, places, taf, upper
+from . import geo, notam, places, taf, upper
 from .places import PLACES
 from .taf import JST
 
 MAX_WAYPOINTS = 60  # a long route along airways lists every point it passes
 NEAR_KM = 150
 REPORT_KM, REPORT_FT = 200, 5000
+ORDER = {'warning': 0, 'caution': 1, 'unknown': 2}
 SAMPLES = 9
 # JMA's domestic SIGWX elements chart (FBJP112) marks 12 and 17 kt/1,000 ft. ICAO gives no number for vertical shear aloft.
 SHEAR_MODERATE, SHEAR_STRONG = 12, 17
@@ -25,7 +26,6 @@ ROLES = {'departure': '出発', 'arrival': '到着', 'alternate': '代替'}
 HAZARDS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '雷電', 'TSGR': 'ひょうを伴う雷電', 'VA': '火山灰', 'TC': '熱帯低気圧',
            'MTW': '山岳波', 'DS': '砂じん嵐', 'SS': '砂嵐', 'RDOACT': '放射性物質'}
 NOT_CONNECTED = {
-    'notam': ('NOTAM', 'NOTAMは未接続です。航空局の正式な情報で必ず確認してください。'),
     'navwarn': ('航行警報', '航行警報は未接続です。海上保安庁の航行警報を必ず確認してください。'),
 }
 
@@ -264,8 +264,8 @@ def icing(level):
     return level is not None and ICING_MIN_C <= level['temp_c'] <= ICING_MAX_C and level['rh'] >= ICING_RH
 
 
-def attention(facts, req, airports):
-    """Attention points, most serious first. Rules only; no judgement on whether to fly."""
+def attention(facts, req, airports, extra=()):
+    """Attention points, most serious first; extra ones come from the NOTAMs. Rules only; no judgement on whether to fly."""
     by_id, points, altitude = {f['id']: f for f in facts}, [], req.get('altitude_ft')
     for role, airport in airports.items():
         place, name, near = ROLES[role] + (f" {airport['icao']}" if places.is_icao(airport['icao']) else ''), airport['name'], airport['near']
@@ -305,8 +305,7 @@ def attention(facts, req, airports):
         if cold:
             add(points, 'caution', '経路', '計画高度に着氷しやすい気温と湿りの区間',
                 f"{len(cold)}/{len(profile['points'])}地点で0〜-20℃・湿度{ICING_RH}%以上。雲の中なら着氷の可能性があります。", ['upper'], '気温は0〜-20℃、湿度の値はCAVOKの目安')
-    order = {'warning': 0, 'caution': 1, 'unknown': 2}
-    return sorted(points, key=lambda p: order[p['level']])
+    return sorted([*points, *extra], key=lambda p: ORDER[p['level']])
 
 
 def gather(read, req, get_upper=None):
@@ -338,7 +337,9 @@ def gather(read, req, get_upper=None):
     facts += sigmet_facts(sigmet, route, etd, eta, altitude)
     facts += report_facts(reports, route, altitude)
     facts.append(upper_fact(corners, etd, eta, altitude, get_upper))
+    notams, held, told = notam.brief(read('notam'), req, route)
+    facts += held
     facts += [{'id': key, 'type': label, 'available': False, 'raw': None, 'note': note} for key, (label, note) in NOT_CONNECTED.items()]
     return {'request': req, 'airports': airports, 'corners': [list(p) for p in corners], 'route': [[round(v, 4) for v in p] for p in route],
-            'route_text': route_text(req), 'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM), 'facts': facts,
-            'attention': attention(facts, req, airports), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}
+            'route_text': route_text(req), 'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM), 'facts': facts, 'notams': notams,
+            'attention': attention(facts, req, airports, told), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}

@@ -21,7 +21,7 @@ TOKEN = re.compile(r'\{\{([a-z0-9_]+)\}\}')
 KANJI_FIGURE = re.compile(r'[〇一二三四五六七八九十百千万]+(?:フィート|ノット|キロ|メートル|海里|マイル|ヘクトパスカル|度|時|分|月|日|パーセント)')
 WEATHER = {'TS': '雷', 'SH': 'しゅう雨性の', 'FZ': '着氷性の', 'RA': '雨', 'SN': '雪', 'DZ': '霧雨', 'BR': 'もや', 'FG': '霧', 'HZ': '煙霧', 'GR': 'ひょう', 'GS': '氷あられ',
            'PL': '凍雨', 'SG': '霧雪', 'SQ': 'スコール', 'DU': 'ちり', 'SA': '砂', 'FU': '煙', 'VA': '火山灰', 'BL': '吹き上げられた', 'DR': '低い', 'MI': '浅い', 'BC': '散在する', 'PR': '部分的な', 'IC': '細氷'}
-CLOSING = 'NOTAMと航行警報は、この動画に含まれていません。出発の前に、航空局と気象庁の正式な情報で確かめてください。この動画は参考情報です。'
+CLOSING = 'この動画は、NOTAMと航行警報の全てを伝えるものではありません。出発の前に、航空局と気象庁の正式な情報で確かめてください。この動画は参考情報です。'
 
 SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリーフィング動画の原稿を書く放送記者です。
 渡された章ごとの材料（material）だけを使い、日本語の話し言葉で、章ごとの読み原稿を書きます。
@@ -110,6 +110,9 @@ def route_words(document):
             out.append(f"{feet(strong[1]['base_ft'])}から{feet(strong[1]['top_ft'])}で、鉛直シアーが最大{strong[0]:g}kt/1,000ftです。乱気流の可能性の目安を超えています。")
     else:
         out.append('上空の風と気温の予報は、取得できていません。')
+    found = document.get('detour')
+    if found:
+        out.append(f"計画の経路は、{found['reasons'][0]}予報です。" + (f"代替の経路か高度の候補を{len(found['routes'])}件、資料に示しています。" if found['routes'] else '代替の候補は見つかっていません。'))
     for kind, none in (('SIGMET', '経路の近くの国際SIGMETは、集めたデータにありません。発表がないことの保証ではありません。'), ('航空機からの報告', '')):
         found = [f for f in document['facts'] if f['type'] == kind and f.get('raw')]
         if found:

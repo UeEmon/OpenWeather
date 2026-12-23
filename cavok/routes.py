@@ -1,9 +1,10 @@
 """Route candidates along the airways, compared by distance, forecast wind and known hazards.
 
-airways.json comes from the AIP of one 28-day cycle; every answer says which one
-and whether it covers the flight. It has no SIDs, STARs or closures, so the legs
-between an aerodrome and the airway are plain straight lines. Nothing here clears
-a route; the candidates only save typing before the operator checks the AIP.
+The airways come from the AIP of one 28-day cycle: airways.json, or a newer cycle
+taken in on the settings screen. Every answer says which one and whether it covers
+the flight. It has no SIDs, STARs or closures, so the legs between an aerodrome
+and the airway are plain straight lines. Nothing here clears a route; the
+candidates only save typing before the operator checks the AIP.
 """
 import datetime
 import heapq
@@ -17,12 +18,10 @@ from pathlib import Path
 from . import collector, flight, geo, upper
 from .flight import RequestError, epoch
 
-AIRWAYS = json.loads((Path(__file__).parent / 'airways.json').read_text(encoding='utf-8'))
-POINTS = {name: tuple(at) for name, at in AIRWAYS['points'].items()}
 JOIN_NM, JOIN_LEAST = 60, 5  # an aerodrome is joined to every point this near, or to the nearest few
 JOIN_COST, LEAVE_COST, CHANGE_NM, REUSE = 1.15, 1.4, 4, 1.25  # prefer airways to straight lines, few changes of airway, and other ways once one is found
-CANDIDATES, TRIES, SHARED, LONGEST = 4, 16, 0.75, 1.4
-SAMPLES = 7
+CANDIDATES, AROUND, TRIES, SHARED, LONGEST = 4, 2, 16, 0.75, 1.4
+SAMPLES, AVOID = 7, 50.0
 DIRECT = 'DCT'
 JST = datetime.timezone(datetime.timedelta(hours=9))
 WIND_SECONDS = 8  # a person is waiting for the candidates
@@ -38,7 +37,21 @@ def network():
     return out
 
 
-NETWORK = network()
+def use(data):
+    global AIRWAYS, POINTS, NETWORK
+    AIRWAYS, POINTS = data, {name: tuple(at) for name, at in data['points'].items()}
+    NETWORK = network()
+
+
+use(json.loads((Path(__file__).parent / 'airways.json').read_text(encoding='utf-8')))
+
+
+def refresh(folder, now=None):
+    """Take the newest cycle in the folder that has started. A cycle saved before its day waits there."""
+    today = datetime.datetime.fromtimestamp(now or time.time(), JST).date().isoformat()
+    started = [f for f in sorted(Path(folder).glob('????-??-??.json')) if AIRWAYS['from'] < f.stem <= today]
+    if started:
+        use(json.loads(started[-1].read_text(encoding='utf-8')))
 
 
 def current(etd, now=None):
@@ -93,9 +106,29 @@ def length(points):
     return sum(geo.distance_km(a, b) for a, b in zip(points, points[1:])) / geo.KM_PER_NM
 
 
-def search(start, end, altitude):
-    """Up to CANDIDATES different ways between two ends as lists of waypoints. Points at the ends themselves are left out."""
-    used, found = defaultdict(lambda: 1.0), []
+def through(areas, start, end):
+    """The legs that run into an area, each with a cost that makes any other way cheaper."""
+    boxes = [([lat for lat, _ in a], [lon for _, lon in a], a) for a in areas if len(a) >= 3]
+    used = defaultdict(lambda: 1.0)
+
+    def add(leg, a, b):
+        for lats, lons, area in boxes:
+            apart = max(a[0], b[0]) < min(lats) or min(a[0], b[0]) > max(lats) or max(a[1], b[1]) < min(lons) or min(a[1], b[1]) > max(lons)
+            if not apart and any(geo.inside(p, area) for p in geo.densify([a, b], 10)):
+                used[leg] = AVOID
+
+    for a, b, *_ in AIRWAYS['segments']:
+        add(frozenset((a, b)), POINTS[a], POINTS[b])
+    for name, _ in joins(start):
+        add((None, name), at(start), POINTS[name])
+    for name, _ in joins(end):
+        add((name, None), POINTS[name], at(end))
+    return used
+
+
+def search(start, end, altitude, areas=()):
+    """Up to CANDIDATES different ways between two ends as lists of waypoints, around the areas. Points at the ends themselves are left out."""
+    used, found = through(areas, start, end), []
     for _ in range(TRIES):
         path = shortest(start, end, altitude, used)
         if not path:
@@ -162,31 +195,40 @@ def winds(lines, req, get):
     return [columns[i:i + SAMPLES] for i in range(0, len(columns), SAMPLES)]
 
 
+def measure(line, columns, altitude, tas):
+    """Time, wind, shear and icing along a line; columns are the two levels around the altitude at points in equal steps."""
+    nm, last, speeds, tails, cruise = length(line), len(columns) - 1, [], [], [upper.at_altitude(c, altitude) for c in columns]
+    for n, wind in enumerate(cruise):
+        f = n / last
+        gs, tail = ground_speed(tas, bearing(geo.along(line, max(0, f - 0.01)), geo.along(line, min(1, f + 0.01))), wind)
+        speeds.append(max(gs, 30))
+        tails.append(tail)
+    return {'minutes': round(sum(nm / len(columns) / s for s in speeds) * 60), 'tailwind_kt': round(sum(tails) / len(columns)),
+            'shear_kt': max(upper.layers(c)[0]['shear_kt'] for c in columns), 'icing': sum(flight.icing(w) for w in cruise)}
+
+
+def sigmet_hits(sigmets, line, req, altitude):
+    """The SIGMETs a line runs through during the flight and at the altitude."""
+    return [f for f in flight.sigmet_facts(sigmets, geo.densify(line), epoch(req['etd']), epoch(req['eta']), altitude)
+            if f.get('relation') == 'crosses' and f['in_time'] and f['at_altitude'] is not False]
+
+
 def assess(routes, req, sigmets, tas, get=None):
     """Compare whole routes (lists of waypoints), best first: no SIGMET in the way, then the shortest time."""
     ends = [at(flight.place_of(req, role)) for role in ('departure', 'arrival')]
     lines = [[ends[0], *map(at, points), ends[1]] for points in routes]
-    air, etd, eta, altitude = winds(lines, req, get), epoch(req['etd']), epoch(req['eta']), req.get('altitude_ft')
+    air, altitude = winds(lines, req, get), req.get('altitude_ft')
     out, areas = [], {}
     for i, (points, line) in enumerate(zip(routes, lines)):
         nm = length(line)
         item = {'waypoints': points, 'text': flight.route_text({**req, 'waypoints': points}), 'distance_nm': round(nm),
                 'minutes': None, 'tailwind_kt': None, 'shear_kt': None, 'icing': None, 'sigmets': None}
         if sigmets is not None:
-            hits = [f for f in flight.sigmet_facts(sigmets, geo.densify(line), etd, eta, altitude) if f.get('relation') == 'crosses' and f['in_time'] and f['at_altitude'] is not False]
+            hits = sigmet_hits(sigmets, line, req, altitude)
             areas.update({f['raw']: f['coords'] for f in hits})
             item['sigmets'] = [flight.HAZARDS.get(f['hazard'], f['hazard'] or '悪天') for f in hits]
         if air:
-            speeds, tails, cruise = [], [], [upper.at_altitude(c, altitude) for c in air[i]]
-            for n, wind in enumerate(cruise):
-                f = n / (SAMPLES - 1)
-                gs, tail = ground_speed(tas, bearing(geo.along(line, max(0, f - 0.01)), geo.along(line, min(1, f + 0.01))), wind)
-                speeds.append(max(gs, 30))
-                tails.append(tail)
-            item['minutes'] = round(sum(nm / SAMPLES / s for s in speeds) * 60)
-            item['tailwind_kt'] = round(sum(tails) / SAMPLES)
-            item['shear_kt'] = max(upper.layers(c)[0]['shear_kt'] for c in air[i])
-            item['icing'] = sum(flight.icing(w) for w in cruise)
+            item.update(measure(line, air[i], altitude, tas))
         item['order'] = (len(item['sigmets'] or []), item['minutes'] if air else 0, nm)
         out.append(item)
     out.sort(key=lambda item: item['order'])
@@ -200,6 +242,7 @@ def answer(body, read, get=None):
     body = dict(body) if isinstance(body, dict) else {}
     section, evaluate = body.pop('section', None), body.pop('evaluate', False)
     req = flight.validate(body, unfinished=True)
+    sigmets = read('sigmet')
     kept, altitude, limit = req['waypoints'], req.get('altitude_ft'), flight.MAX_WAYPOINTS
     start, end = ({k: flight.place_of(req, role)[k] for k in ('name', 'lat', 'lon')} for role in ('departure', 'arrival'))
     everything, notes, straight = [start, *kept, end], [], None
@@ -216,7 +259,11 @@ def answer(body, read, get=None):
             raise RequestError('変更する区間の始まりと終わりを選んでください。')
         first, last = section
         found = []
-        for points, via in [*search(everything[first], everything[last], altitude), ([], '')]:
+        ways = search(everything[first], everything[last], altitude)
+        hazards = [f for points, _ in ways for f in sigmet_hits(sigmets, [at(p) for p in (everything[first], *points, everything[last])], req, altitude)] if sigmets else []
+        if hazards:  # some candidate runs into a SIGMET, so look for ways around as well
+            ways += [w for w in search(everything[first], everything[last], altitude, [f['coords'] for f in hazards])[:AROUND] if w not in ways]
+        for points, via in [*ways, ([], '')]:
             after = [{**everything[last], 'via': via}, *everything[last + 1:-1]] if last < len(everything) - 1 else []
             route = [*everything[1:first + 1], *points, *after]
             straight = route  # the last one asked for
@@ -228,7 +275,7 @@ def answer(body, read, get=None):
             higher = altitude is not None and search(everything[first], everything[last], None)
             notes.append('この巡航高度で使える航空路が、データに見つかりません。高度を上げると見つかります。' if higher else '使える航空路が、データに見つかりません。')
     tas = speed(req)
-    listed, areas = assess(found, req, read('sigmet'), tas, get)
+    listed, areas = assess(found, req, sigmets, tas, get)
     for item in listed:
         item['direct'] = item['waypoints'] == straight
     # Without an airway a flight on instruments cannot be planned, so the straight line is never the first choice when there is another.

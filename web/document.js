@@ -5,7 +5,7 @@ const id = new URLSearchParams(location.search).get('id') || '', base = `/api/do
 const page = $('#page'), viewer = $('#viewer');
 const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '参考'}, ROLES = {departure: '出発', arrival: '到着', alternate: '代替'};
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
-let doc, facts, charts, passages, stations = {};
+let doc, facts, charts, passages, ai, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
 const day = t => new Date(t * 1000).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', day: 'numeric', hour: '2-digit', minute: '2-digit'});
@@ -35,11 +35,11 @@ function cite(ref, extra = {}) {
     return web(p.url) ? el('a', {class: 'cite', href: p.url, target: '_blank', rel: 'noopener', title: p.heading}, name) : el('span', {class: 'cite', title: p.text}, name);
   }
   const f = facts.get(ref);
-  if (f) return el('a', {class: 'cite', href: '#' + anchor(f)}, `${f.type}${f.station ? ' ' + f.station : ''}`);
+  if (f) return el('a', {class: 'cite', href: '#' + anchor(f)}, `${f.type}${f.station || f.number ? ' ' + (f.station || f.number) : ''}`);
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => f.station ? 'airport-' + f.station : f.id === 'upper' || /^(sigmet|aireport)/.test(f.id) ? 'route' : 'confirm';
+const anchor = f => f.station ? 'airport-' + f.station : f.id === 'upper' || /^(sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p) {
@@ -127,12 +127,48 @@ function section(u) {
   return el('div', {class: 'scroll', tabindex: '0'}, svg);
 }
 
+// Other airways or altitudes, when the forecast on the planned route is bad. Choosing one starts a new document.
+function detour() {
+  const d = doc.detour;
+  if (!d) return null;
+  const signed = (n, unit) => `${n > 0 ? '＋' : n < 0 ? '−' : '±'}${Math.abs(n)}${unit}`, said = el('div', {});
+  async function again(r, button) {
+    button.disabled = true;
+    const q = doc.request, end = role => q.sites?.[q[role]] || q[role];
+    const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: r.waypoints, ai};
+    if (q.alternate) body.alternate = end('alternate');
+    if (r.altitude_ft) body.altitude_ft = r.altitude_ft;
+    try { location.href = 'document.html?id=' + (await api('documents', body)).id; } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
+  }
+  return el('div', {class: 'stack', id: 'detour'}, el('h3', {}, '代替の経路'),
+    el('p', {}, el('span', {class: 'level ' + (d.plan.sigmets?.length ? 'warning' : 'caution')}, '変更を検討'), `計画の経路は、${d.reasons.join('、')}。`),
+    d.routes.some(r => r.kind === 'route') && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '経路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '計画の経路と代替の経路'})}, el('img', {src: base + doc.route_map.file, alt: '計画の経路と代替の経路の地図'})),
+      el('figcaption', {}, el('p', {class: 'muted'}, '黄色の実線が計画、緑の破線が代替、赤い範囲がSIGMETです。'), el('p', {class: 'credit'}, doc.route_map.credit))),
+    d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${'ABC'[i]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
+      el('p', {class: 'raw'}, r.text),
+      el('p', {}, `${r.distance_nm}NM（計画より${signed(r.extra_nm, 'NM')}）`, r.minutes !== null && `　約${r.minutes}分${r.extra_minutes !== null ? `（${signed(r.extra_minutes, '分')}）` : ''}`),
+      el('p', {}, r.remaining.length ? `残る点: ${r.remaining.join('、')}` : '計画の経路にある上の理由は、この候補では予測されていません。'),
+      el('button', {type: 'button', class: 'button no-print', onclick: event => again(r, event.target)}, 'この候補で資料を作る'))),
+    d.note && el('p', {}, d.note),
+    d.routes.length > 0 && el('p', {class: 'muted'}, '比べたのは、SIGMET、計画高度の鉛直シアーと着氷しやすさ、時間と距離だけです。NOTAM、訓練空域、地形、SID・STAR、燃料、管制の制限は見ていません。使う前に、最新のAIPとNOTAM、管制機関で確かめてください。'), said);
+}
+
 function route() {
   const r = doc.result.route, u = facts.get('upper');
   const reports = doc.facts.filter(f => f.type === 'SIGMET' || f.type === '航空機からの報告');
-  return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && cites([...r.charts, ...r.facts, ...r.docs]),
+  return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && cites([...r.charts, ...r.facts, ...r.docs]), detour(),
     u.available ? [section(u), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note),
     reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
+}
+
+function notams() {
+  const places = [...Object.keys(ROLES), 'route'], name = p => p === 'route' ? '経路と福岡FIR' : `${ROLES[p]}　${doc.airports[p].name}`;
+  return el('section', {class: 'sheet stack', id: 'notam'}, el('h2', {}, 'NOTAM'), el('p', {class: facts.get('notam').stale || !facts.get('notam').available ? 'notice' : 'muted'}, facts.get('notam').note),
+    places.map(p => [p, doc.notams.filter(n => n.place === p)]).filter(([p, items]) => items.length || facts.get('notam').available && (p === 'route' || icao(doc.airports[p]?.icao))).map(([p, items]) => el('details', {open: items.some(n => n.level)},
+      el('summary', {}, `${name(p)}（${items.length}件）`), items.length ? items.map(n => el('div', {class: 'offer'}, el('p', {}, n.level && el('span', {class: 'level ' + (n.level === 'warning' && n.schedule ? 'caution' : n.level)}, n.title), `${n.period}`), el('p', {class: 'raw'}, n.raw)))
+        : el('p', {class: 'muted'}, '入れたファイルにはありません。発表がないことの保証ではありません。'))),
+    facts.get('notam').available && el('p', {class: 'muted'}, '原文の時刻は世界時（UTC）、見出しの期間は日本時間です。印は、NOTAMの符号（Qコード）から付けたもので、時間帯（D項）は計算していません。'),
+    el('p', {class: 'credit'}, '国土交通省航空局のデジタルノータム（SWIM）を、CAVOKが飛行に合わせて選びました。国が作成した資料ではありません。'));
 }
 
 function chart(c) {
@@ -251,12 +287,13 @@ function ask(chat) {
 
 function render(status) {
   doc = status.document;
+  ai = status.ai;
   facts = new Map(doc.facts.map(f => [f.id, f]));
   charts = new Map(doc.charts.map(c => [c.id, c]));
   passages = new Map(doc.library.map(p => [p.id, p]));
   const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
   document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
-  const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
@@ -271,9 +308,10 @@ function render(status) {
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, 'VFR・MVFR・IFR・LIFRは米国FAAの表示区分です。日本のVMCや最低気象条件を満たすという意味ではありません。')),
     route(),
+    doc.notams && notams(),
     el('section', {class: 'sheet', id: 'charts'}, el('h2', {}, '気象図'), Object.entries(doc.groups).map(([key, name]) => { const items = doc.charts.filter(c => c.group === key); return items.length > 0 && el('div', {style: 'margin-top:18px'}, el('h3', {}, name), el('div', {class: 'charts'}, items.map(chart))); })),
     el('section', {class: 'sheet', id: 'library'}, el('h2', {}, '参考資料'), el('p', {class: 'muted'}, '今回の現象に関わる部分です。題名を押すと本文が開きます。文中の事例は、今回の天気ではありません。'), Object.entries(doc.library.reduce((m, p) => ({...m, [p.topic]: [...(m[p.topic] || []), p]}), {})).map(([topic, items]) => el('div', {style: 'margin-top:14px'}, el('h3', {}, topic), items.map(passage)))),
-    el('section', {class: 'sheet stack', id: 'confirm'}, el('h2', {}, '出発までに確認すること'), ['notam', 'navwarn'].map(k => el('p', {}, el('b', {}, facts.get(k).type + '　'), facts.get(k).note)),
+    el('section', {class: 'sheet stack', id: 'confirm'}, el('h2', {}, '出発までに確認すること'), ['notam', 'navwarn'].filter(k => facts.has(k)).map(k => el('p', {}, el('b', {}, facts.get(k).type + '　'), facts.get(k).note)),
       el('p', {}, 'この資料は意思決定を助ける参考情報です。運航の判断は、気象庁と航空局の正式な情報で行ってください。'),
       el('p', {class: 'credit'}, '電文: 気象庁ほか（NOAA/NWS Aviation Weather Center経由）。上空の予報: Open-Meteo。気象図・解説: 気象庁ホームページの公共データを加工して作成。'))),
     panel);

@@ -12,7 +12,7 @@ def png(width=8, height=8):
 
 
 def metar(code, lat, lon, category='VFR', raw=None):
-    return {'rawOb': raw or f'METAR {code} 220400Z 13006KT 9999 FEW030', 'obsTimeIso': iso(22, 4), 'fltCat': category, 'wdir': 130, 'wspd': 6, 'visib': '6+', 'lat': lat, 'lon': lon}
+    return {'obsTime': at(22, 4), 'rawOb': raw or f'METAR {code} 220400Z 13006KT 9999 FEW030', 'obsTimeIso': iso(22, 4), 'fltCat': category, 'wdir': 130, 'wspd': 6, 'visib': '6+', 'lat': lat, 'lon': lon}
 
 
 def datasets():

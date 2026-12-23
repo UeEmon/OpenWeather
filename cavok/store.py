@@ -8,10 +8,33 @@ from pathlib import Path
 
 SOURCES = json.loads((Path(__file__).parent / 'sources.json').read_text(encoding='utf-8'))
 SCHEDULED = [k for k, s in SOURCES.items() if not s.get('on_demand')]
+EMPTY = {'metar': {'latest': {}}, 'taf': {'forecasts': {}}, 'sigmet': {'sigmets': []}}
 
 
 def utc(stamp):
     return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(timespec='seconds') if stamp else None
+
+
+def merge(kind, base, own):
+    """AWC's dataset with the reports from SWIM added; the newer report of a station wins."""
+    if not own or not own.get(kind):
+        return base
+    out = base or {**EMPTY[kind], 'stale': False}
+    if kind == 'sigmet':
+        same = lambda s: (s['firId'], s['seriesId'], s['validTimeFrom'])
+        gone = {(s['firId'], s['cancels']) for s in own[kind] if 'cancels' in s}
+        known = {same(s) for s in own[kind]}
+        found = [s for s in out['sigmets'] if same(s) not in known] + [s for s in own[kind] if 'cancels' not in s]
+        return {**out, 'sigmets': [s for s in found if (s['firId'], s['seriesId']) not in gone and s['validTimeTo'] > time.time()]}
+    field, order = ('latest', 'obsTime') if kind == 'metar' else ('forecasts', 'issueTime')
+    held = dict(out[field])
+    for station, item in own[kind].items():
+        if kind == 'taf' and item['validTimeTo'] <= time.time():
+            continue
+        # AWC writes milliseconds in a time and SWIM does not, so only the part both have is compared.
+        if station not in held or str(item[order])[:19] >= str(held[station][order])[:19]:
+            held[station] = item
+    return {**out, field: held}
 
 
 class Store:
@@ -76,7 +99,11 @@ class Store:
                        (kind, now, error, failures, now + wait))
 
     def read(self, kind):
-        """The last good payload with its age, or None when nothing was ever collected."""
+        """The last good payload with its age, or None when nothing was ever collected. Weather reports from SWIM are already in it."""
+        payload = self.held(kind)
+        return merge(kind, payload, self.held('swim-weather')) if kind in EMPTY else payload
+
+    def held(self, kind):
         with self.connect() as db:
             row = db.execute('SELECT payload, fetched FROM dataset WHERE kind=?', (kind,)).fetchone()
         if not row or row[0] is None:
@@ -99,6 +126,9 @@ class Store:
                 info.update(state=state, enabled=enabled, interval_seconds=interval, fetched_at=utc(fetched), attempted_at=utc(attempted),
                             error=error, failures=failures, next_at=utc(due), min_seconds=source['minimum_collection_interval_seconds'],
                             max_seconds=source['maximum_collection_interval_seconds'])
+            elif source.get('by_file'):
+                fetched = rows.get(kind, (None,))[0]
+                info.update(state='by_file' if fetched else 'missing', fetched_at=utc(fetched))
             else:
                 info.update(state='on_demand')
             out[kind] = info
