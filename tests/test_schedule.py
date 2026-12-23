@@ -199,7 +199,7 @@ class Newer(unittest.TestCase):
         self.assertEqual(latest.reports(document, data.get), [])
         data['metar']['latest']['RJSK'].update(rawOb='METAR RJSK 220430Z 13006KT 9999')
         self.assertEqual([(c['name'], c['major']) for c in latest.reports(document, data.get)], [('METAR RJSK', False)])
-        data['metar']['latest']['RJSK'].update(fltCat='IFR')
+        data['metar']['latest']['RJSK'].update(visib=1.86)
         data['taf'] = {'forecasts': {'RJSK': {**data['taf']['forecasts']['RJSK'], 'rawTAF': 'TAF AMD RJSK'}}}
         data['notam'] = {'fetched_at': iso(22, 4), 'notams': []}
         found = latest.reports(document, data.get)

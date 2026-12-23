@@ -161,6 +161,9 @@ class Documents:
             raise RequestError('資料が完成してから、動画を作れます。')
         if (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('この資料の動画は、いま作成しています。')
+        facts = (read_json(self.folder(did) / 'document.json') or {}).get('facts', [])
+        if any('worst_at_time' in f and 'severity' not in f['worst_at_time'] for f in facts):
+            raise RequestError('この資料は、気象状態をVMC・IMCに直す前のものです。資料を作り直してから、動画を作ってください。')
         body = dict(body) if isinstance(body, dict) else body
         length = (body.pop('length', None) if isinstance(body, dict) else None) or 'standard'
         if length not in script.LENGTHS:

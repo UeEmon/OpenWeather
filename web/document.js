@@ -10,6 +10,9 @@ const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかか
 let doc, facts, charts, passages, ai, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
+// Documents made before VMC and IMC were judged keep the American categories they were written with.
+const observed = metar => metar.decoded.category || metar.decoded.fltCat;
+const american = () => doc.facts.some(f => f.decoded?.fltCat || /VFR|IFR/.test(f.worst_at_time?.category));
 const day = t => new Date(t * 1000).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', day: 'numeric', hour: '2-digit', minute: '2-digit'});
 const text = value => (value || '').split(/\n+/).filter(Boolean).map(t => el('p', {}, t));
 
@@ -63,7 +66,7 @@ function timeline(j) {
 // Reports of the closest aerodrome, for a place that has none of its own.
 function nearby(a, role) {
   const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
-  if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(m.decoded.fltCat), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
+  if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(observed(m)), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
   if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最悪 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), el('p', {class: 'raw'}, t.raw)); }
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
 }
@@ -96,7 +99,7 @@ function airport(role) {
   return el('article', {class: 'airport', id: first ? 'airport-' + a.icao : null},
     el('h3', {}, `${ROLES[role]}　${a.name} ${icao(a.icao)}　${clock(when)}${a.until ? `〜${clock(a.until).split(' ')[1]}` : ''}`),
     el('div', {class: 'now'},
-      cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(metar.decoded.fltCat) : 'なし'),
+      cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(observed(metar)) : 'なし'),
       cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
       cell('予定時刻の最悪', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
     said && text(said.explanation),
@@ -385,7 +388,8 @@ function render(status) {
       left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote()),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
-    el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, 'VFR・MVFR・IFR・LIFRは米国FAAの表示区分です。日本のVMCや最低気象条件を満たすという意味ではありません。')),
+    el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, american() ? 'この資料は、VMC・IMCの表示に直す前に作ったものです。VFR・MVFR・IFR・LIFRは米国FAAの区分で、日本のVMC・IMCの判定ではありません。'
+      : 'VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')),
     route(),
     doc.notams && notams(),
     el('section', {class: 'sheet', id: 'charts'}, el('h2', {}, '気象図'), Object.entries(doc.groups).map(([key, name]) => { const items = doc.charts.filter(c => c.group === key); return items.length > 0 && el('div', {style: 'margin-top:18px'}, el('h3', {}, name), el('div', {class: 'charts'}, items.map(chart))); })),

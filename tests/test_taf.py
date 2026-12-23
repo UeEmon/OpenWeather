@@ -49,7 +49,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual([c['kind'] for c in j['permanent_changes']], ['BECMG', 'BECMG'])
         self.assertEqual([(t['position'], t['text']) for t in j['temporary_changes']],
                          [('after', '視程3000m BR'), ('before', '視程4000m -SHSN -SHRA')])
-        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('MVFR', 'IFR'))
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VMC', 'IMC'))
         self.assertEqual(j['at_time'][0]['text'], '視程8000m シーリング3000ft -SHSN -SHRA 130°6kt')
 
     def test_nearest_tempo_counts_at_any_distance_but_the_next_but_one_does_not(self):
@@ -60,7 +60,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(positions(iso(22, 20)), [('after', '12/23 09'), ('before', '12/22 19')])
         far = taf(group(None, at(22, 0), at(23, 6), **CLEAR), group('TEMPO', at(23, 4), at(23, 6), visib=0.5, wxString='FG'))
         j = taf_judge.judge(far, iso(22, 1))  # 27 hours away
-        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VFR', 'LIFR'))
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VMC', 'IMC'))
 
     def test_becmg_before_is_applied_and_both_states_count_during_the_transition(self):
         winds = lambda t: [s['wind']['dir'] for s in taf_judge.judge(RJSK, t)['at_time']]
@@ -81,30 +81,30 @@ class JudgeTests(unittest.TestCase):
         item = taf(group(None, at(22, 0), at(22, 20), **CLEAR),
                    group('BECMG', at(22, 20), at(23, 6), at(22, 22), **{**CLEAR, 'visib': 0.5, 'wxString': 'FG'}))
         j = taf_judge.judge(item, iso(22, 5))
-        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VFR', 'LIFR'))
+        self.assertEqual((j['worst_at_time']['category'], j['worst_overall']['category']), ('VMC', 'IMC'))
         self.assertEqual((j['permanent_changes'][0]['trend'], j['permanent_changes'][0]['phase']), ('悪化', 'after'))
 
     def test_becmg_keeps_elements_it_does_not_state_and_fm_does_not(self):
         base = group(None, at(22, 0), at(22, 6), wdir=10, wspd=8, visib=1.24, clouds=[cloud('BKN', 400)])
         kept = taf_judge.judge(taf(base, group('BECMG', at(22, 6), at(23, 6), at(22, 8), wdir=90, wspd=5)), iso(22, 12))
-        self.assertEqual((kept['at_time'][0]['ceiling']['ft'], kept['at_time'][0]['category']), (400, 'LIFR'))
+        self.assertEqual((kept['at_time'][0]['ceiling']['ft'], kept['at_time'][0]['category']), (400, 'IMC'))
         fresh = taf_judge.judge(taf(base, group('FM', at(22, 6), at(23, 6), wdir=90, wspd=5)), iso(22, 12))
         self.assertIsNone(fresh['at_time'][0]['category'])
         self.assertIn('シーリング不明', fresh['at_time'][0]['text'])
 
-    def test_missing_elements_are_unknown_not_vfr(self):
+    def test_missing_elements_are_unknown_not_vmc(self):
         no_sky = taf_judge.judge(taf(group(None, at(22, 0), at(23, 6), wdir=10, wspd=8, visib='6+')), iso(22, 5))
         self.assertIsNone(no_sky['worst_at_time']['category'])
         self.assertEqual(no_sky['worst_at_time']['ceiling'], '不明')
         low_vis = taf_judge.judge(taf(group(None, at(22, 0), at(23, 6), visib=0.5)), iso(22, 5))
-        self.assertEqual(low_vis['at_time'][0]['category'], 'LIFR')
+        self.assertEqual(low_vis['at_time'][0]['category'], 'IMC')
         no_height = taf_judge.elements(group(None, 0, 1, clouds=[cloud('OVX', None)]))
         self.assertNotIn('ceiling', no_height)
 
     def test_category_boundaries_vertical_visibility_and_nsc(self):
         cat = lambda v, base: taf_judge.category(taf_judge.elements(group(None, 0, 1, visib=v, clouds=[cloud('OVC', base)])))
-        self.assertEqual([cat('6+', b) for b in (400, 500, 900, 1000, 3000, 3100)], ['LIFR', 'IFR', 'IFR', 'MVFR', 'MVFR', 'VFR'])
-        self.assertEqual([cat(v, 5000) for v in (0.5, 1, 2.9, 3, 5, 5.59)], ['LIFR', 'IFR', 'IFR', 'MVFR', 'MVFR', 'VFR'])
+        self.assertEqual([cat('6+', b) for b in (400, 500, 900, 1000, 3000, 3100)], ['IMC'] * 3 + ['VMC'] * 3)
+        self.assertEqual([cat(v, 5000) for v in (0.5, 2.9, 3.04, 3.11, 5, 5.59)], ['IMC'] * 3 + ['VMC'] * 3)  # 3.04 is 4,900 m and 3.11 is 5,000 m
         fog = taf_judge.elements(group(None, 0, 1, visib=0.5, vertVis=200, clouds=[cloud('OVX', None)]))
         self.assertEqual(fog['ceiling']['ft'], 200)
         # RJSK 221705Z: AWC keeps vertVis 100 in "BECMG 2300/2302 6000 -SHRA FEW003 BKN012" after "0300 FG VV001".
@@ -112,8 +112,25 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(lifted['ceiling']['ft'], 1200)
         no_layer = taf_judge.elements(group(None, 0, 1, visib=0.5, vertVis=100))
         self.assertEqual(no_layer['ceiling']['ft'], 100)
-        self.assertEqual(taf_judge.category(taf_judge.elements(group(None, 0, 1, **CLEAR))), 'VFR')
+        self.assertEqual(taf_judge.category(taf_judge.elements(group(None, 0, 1, **CLEAR))), 'VMC')
         self.assertEqual([taf_judge.metres(v) for v in (0.31, 0.5, 1.86, 2.49, 4.97)], [500, 800, 3000, 4000, 8000])
+
+    def test_severity_tells_worse_weather_apart_inside_one_category(self):
+        level = lambda v, base: taf_judge.severity(taf_judge.elements(group(None, 0, 1, visib=v, clouds=[cloud('OVC', base)])))
+        self.assertEqual([level('6+', 5000), level('6+', 3000), level(4.97, 5000), level(3.04, 5000), level('6+', 400)], [0, 1, 1, 2, 3])
+        # Low cloud is VMC only when the visibility is known too.
+        self.assertIsNone(taf_judge.category(taf_judge.elements(group(None, 0, 1, clouds=[cloud('OVC', 2000)]))))
+
+    def test_metar_is_judged_from_its_values_not_the_american_category(self):
+        # RJAA 231930Z: the provider says MVFR, but 4,900 m is below the 5,000 m of the Japanese VMC.
+        rain = {'rawOb': 'METAR RJAA 231930Z AUTO 34010KT 4900 -RA BR FEW002 SCT013 BKN050 06/06', 'visib': 3.04, 'fltCat': 'MVFR',
+                'clouds': [cloud('FEW', 200), cloud('SCT', 1300), cloud('BKN', 5000)]}
+        self.assertEqual(taf_judge.observed(rain), 'IMC')
+        clear = {'rawOb': 'METAR RJFF 232100Z 15003KT CAVOK 06/05', 'visib': '6+', 'clouds': [], 'cover': 'CAVOK'}
+        self.assertEqual(taf_judge.observed(clear), 'VMC')
+        self.assertIsNone(taf_judge.observed({**clear, 'cover': None}))
+        layer = lambda ft, end='': taf_judge.observed({'rawOb': f'METAR RJTT 232130Z 35012KT 9999 FEW{ft // 100:03d} {end}', 'visib': '6+', 'clouds': [cloud('FEW', ft)]})
+        self.assertEqual([layer(1000, 'BKN///'), layer(600, 'BKN///'), layer(600, 'NOSIG BKN///')], ['VMC', None, 'VMC'])
 
     def test_prob_and_gust_and_unread_groups(self):
         item = taf(group(None, at(22, 0), at(23, 6), **CLEAR, notDecoded='19015G25KT'),

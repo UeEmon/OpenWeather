@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from cavok import aip, flight, notam, routes, swim, tac
+from cavok import aip, flight, notam, routes, swim, tac, taf
 from cavok.store import Store
 from tests.samples import PLAN, at, datasets, iso
 
@@ -128,7 +128,7 @@ class Weather(Case):
         body = '<MetInf><loc>RJTT</loc><bshEditDateTime>202612220430</bshEditDateTime><orgnData>METAR RJTT 220430Z 34020G32KT 0800 FG VV002 05/05 Q1001=</orgnData></MetInf>'
         self.take(('m.xml', message('FYV00105', body)))
         got = self.store.read('metar')['latest']
-        self.assertEqual((got['RJTT']['wspd'], got['RJTT']['wgst'], got['RJTT']['fltCat']), (20, 32, 'LIFR'))
+        self.assertEqual((got['RJTT']['wspd'], got['RJTT']['wgst'], taf.observed(got['RJTT'])), (20, 32, 'IMC'))
         self.assertIn('RJSK', got)
         self.store.save('metar', {'latest': {'RJTT': {**datasets()['metar']['latest']['RJTT'], 'obsTime': at(22, 5)}}})
         self.assertEqual(self.store.read('metar')['latest']['RJTT']['wspd'], 6)  # the newer one wins
