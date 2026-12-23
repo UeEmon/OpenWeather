@@ -156,7 +156,7 @@ def make(document, folder, voice, progress=lambda *_: None):
     document = {**document, 'collected_at_jst': jst(document['collected_at']), 'voice_credit': speech.credit(voice)}
     listed, wav, made = scenes(document), folder / 'narration.wav', []
     try:
-        times, seconds = speech.narrate(voice, listed, wav, progress=lambda n: progress('speaking', n, len(listed)))
+        times, seconds = speech.narrate(voice, listed, wav, speech.keeping(folder / 'speech'), progress=lambda n: progress('speaking', n, len(listed)))
         entries = []
         for i in range(len(listed)):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'
@@ -176,6 +176,7 @@ def make(document, folder, voice, progress=lambda *_: None):
              '-vf', f'fps={FPS},format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'stillimage', '-crf', '24',
              '-c:a', 'aac', '-b:a', '96k', '-shortest', '-movflags', '+faststart', str(part)], 900)
         part.replace(folder / 'video.mp4')
+        speech.forget(folder / 'speech')
         return seconds
     finally:
         for path in [wav, *made]:

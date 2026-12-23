@@ -148,7 +148,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
                     yield {'type': 'text', 'text': piece}
             except Exception as exc:
                 logging.warning('answer failed: %s', type(exc).__name__)
-                entry['error'] = str(exc)[:200] if isinstance(exc, providers.ProviderError) else f'AIの応答が途中で止まりました（{type(exc).__name__}）。'
+                entry['error'] = providers.explain(exc) or f'AIの応答が途中で止まりました（{type(exc).__name__}）。'
                 yield {'type': 'error', 'text': entry['error']}
         with documents.lock:
             write_json(folder / 'chat.json', [*(read_json(folder / 'chat.json') or []), entry])

@@ -1,7 +1,10 @@
 """A local stand-in for the three AI services, so the real SDKs can be exercised without keys or fees."""
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from cavok import providers
 
 
 def sample(schema):
@@ -14,9 +17,12 @@ def sample(schema):
     return {'array': [], 'string': 'てすと', 'integer': 0, 'boolean': True}[kind]
 
 
+WAV = providers.wav_bytes(b'\1\0' * 24000, 24000)  # one second
+
+
 class FakeAI:
     def __init__(self, reply=lambda schema: sample(schema), pieces=('一つ目、', '二つ目。')):
-        self.requests, outer = [], self
+        self.requests, self.failures, outer = [], [], self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
@@ -28,6 +34,8 @@ class FakeAI:
                 elif '/responses' in self.path:
                     schema = (body.get('text') or {}).get('format', {}).get('schema')
                     self.openai(json.dumps(reply(schema), ensure_ascii=False) if schema else None)
+                elif 'speechConfig' in body.get('generationConfig', {}):
+                    self.gemini_speech()
                 else:
                     schema = body['generationConfig'].get('responseJsonSchema') if 'generationConfig' in body else None
                     self.gemini([json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces)
@@ -36,8 +44,8 @@ class FakeAI:
                 raw = ''.join((f"event: {i['type']}\n" if 'type' in i else '') + f'data: {json.dumps(i, ensure_ascii=False)}\n\n' for i in items).encode()
                 self.answer(raw, 'text/event-stream')
 
-            def answer(self, raw, kind='application/json'):
-                self.send_response(200)
+            def answer(self, raw, kind='application/json', code=200):
+                self.send_response(code)
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(raw)))
                 self.end_headers()
@@ -65,6 +73,14 @@ class FakeAI:
                     raw = ''.join(f'data: {json.dumps(chunk(p))}\r\n\r\n' for p in parts).encode()
                     return self.answer(raw, 'text/event-stream')
                 self.answer(json.dumps(chunk(''.join(parts))).encode())
+
+            def gemini_speech(self):
+                if '/v1beta/' not in self.path:  # as the real service answers
+                    return self.answer(b'{"error": {"code": 400, "message": "Unknown name \\"speechConfig\\"", "status": "INVALID_ARGUMENT"}}', code=400)
+                if outer.failures:
+                    code, message = outer.failures.pop(0)
+                    return self.answer(json.dumps({'error': {'code': code, 'message': message, 'status': 'X'}}).encode(), code=code)
+                self.answer(json.dumps({'candidates': [{'content': {'role': 'model', 'parts': [{'inlineData': {'mimeType': 'audio/wav', 'data': base64.b64encode(WAV).decode()}}]}}]}).encode())
 
             def log_message(self, *args):
                 pass

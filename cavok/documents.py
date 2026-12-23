@@ -168,7 +168,7 @@ class Documents:
                 result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step))
             except Exception as exc:  # the collected data is still worth showing without the AI's text
                 logging.exception('analysis failed %s', did)
-                reason = str(exc) if isinstance(exc, (analysis.AnalysisError, providers.ProviderError)) else type(exc).__name__
+                reason = str(exc) if isinstance(exc, analysis.AnalysisError) else providers.explain(exc) or type(exc).__name__
                 notices.append(f'AIによる解説を作れませんでした（{reason[:200]}）。収集したデータ、図、規則による注意点だけの資料です。')
         else:
             notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
@@ -200,7 +200,7 @@ class Documents:
                 self.build(did) if kind == 'document' else self.film(did, voice)
             except Exception as exc:  # keep the worker alive and tell the operator
                 logging.exception('job failed %s %s', kind, did)
-                reason = str(exc)[:300] if isinstance(exc, (RequestError, providers.ProviderError)) else f'処理中にエラーが起きました（{type(exc).__name__}）。'
+                reason = str(exc)[:300] if isinstance(exc, RequestError) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
                 if kind == 'document':
                     self.status(did, step='failed', error=reason)
                 else:

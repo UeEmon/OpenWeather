@@ -1,5 +1,7 @@
 """Narration audio from the Gemini or ChatGPT (OpenAI) speech APIs, or silence (captions only)."""
+import hashlib
 import re
+import shutil
 import subprocess
 import wave
 
@@ -36,6 +38,26 @@ def synthesize(engine, text):
         seconds = max(3.0, len(text) / SILENT_CHARS_PER_SECOND)
         return b'\0\0' * int(seconds * RATE)
     return to_pcm(providers.speak(engine, spoken(text)))
+
+
+def keeping(folder, synth=synthesize):
+    """synth that keeps finished speech in the folder, so another try after a limit asks only for the rest."""
+    def speak(engine, text):
+        if engine == 'none':
+            return synth(engine, text)
+        chosen = (engine, providers.TTS_MODELS.get(engine), providers.TTS_VOICES.get(engine), text)
+        kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
+        if not kept.exists():
+            folder.mkdir(exist_ok=True)
+            part = kept.with_suffix('.part')
+            part.write_bytes(synth(engine, text))
+            part.replace(kept)
+        return kept.read_bytes()
+    return speak
+
+
+def forget(folder):
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def credit(engine):
