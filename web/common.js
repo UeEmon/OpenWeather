@@ -27,6 +27,8 @@ export const link = (url, text) => web(url) ? el('a', {href: url, target: '_blan
 export const clock = iso => { const m = /^\d{4}-(\d\d)-(\d\d)T(\d\d:\d\d)/.exec(iso || ''); return m ? `${+m[1]}/${+m[2]} ${m[3]}` : ''; };
 export const local = iso => iso ? new Date(iso).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'なし';
 export const level = ft => ft >= 14000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : ft.toLocaleString('ja-JP') + 'ft';
+// An aerodrome has a four-letter ICAO code; a heliport or a landing site has only its name.
+export const icao = code => /^[A-Z]{4}$/.test(code || '') ? code : '';
 export const failure = error => el('p', {class: 'error', role: 'alert'}, error.message || String(error));
 
 export function passage(p) {

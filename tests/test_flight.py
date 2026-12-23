@@ -2,7 +2,7 @@ import json
 import unittest
 
 from cavok import flight, upper
-from tests.samples import PLAN, datasets, iso, upper_air
+from tests.samples import PLAN, datasets, iso, metar, upper_air
 
 
 class Plan(unittest.TestCase):
@@ -16,6 +16,25 @@ class Plan(unittest.TestCase):
 
     def test_time_without_a_zone_is_japan_time(self):
         self.assertEqual(flight.validate({**PLAN, 'etd': '2026-12-22T10:00', 'eta': '2026-12-22T11:00'})['etd'], '2026-12-22T10:00+09:00')
+
+
+    def test_only_a_helicopter_uses_heliports_and_landing_sites(self):
+        site = {'name': ' 河川敷  A ', 'lat': '35.7', 'lon': 139.6}
+        for place in ('RJTI', site):
+            with self.assertRaises(flight.RequestError):
+                flight.validate({**PLAN, 'departure': place})
+            req = flight.validate({**PLAN, 'departure': place, 'aircraft': 'helicopter'})
+        self.assertEqual((req['names']['departure'], req['sites'][req['departure']]['lat']), ('河川敷 A', 35.7))
+        for bad in ({'lat': 139.6, 'lon': 35.7}, {'name': 'x'}, {'lat': 'nan', 'lon': 139}):
+            with self.assertRaises(flight.RequestError, msg=bad):
+                flight.validate({**PLAN, 'departure': bad, 'aircraft': 'helicopter'})
+        with self.assertRaises(flight.RequestError):
+            flight.validate({**PLAN, 'aircraft': 'balloon'})
+        with self.assertRaises(flight.RequestError):  # the same spot twice, under two names
+            flight.validate({**PLAN, 'departure': site, 'arrival': {**site, 'name': 'B'}, 'aircraft': 'helicopter'})
+
+    def test_military_aerodromes_can_be_chosen(self):
+        self.assertEqual(flight.validate({**PLAN, 'departure': 'RJTJ', 'alternate': 'RJTY'})['names']['alternate'], '横田（米軍）')
 
 
 class Gather(unittest.TestCase):
@@ -50,9 +69,27 @@ class Gather(unittest.TestCase):
         self.assertEqual(len(judged['judge:arrival']['at_time']), 2)
         self.assertEqual(sum(f['id'] == 'metar:RJSK' for f in b['facts']), 1)
 
-    def test_airport_without_any_report_stops_the_document(self):
-        with self.assertRaises(flight.RequestError):
-            self.bundle({'metar': None, 'taf': None})
+    def test_place_without_reports_shows_the_nearest_ones_as_a_hint(self):
+        fog = {'RJTT': metar('RJTT', 35.55, 139.78, 'LIFR')}
+        b = self.bundle({'metar': {'latest': fog, 'stale': False}}, departure='RJTJ')  # Iruma, about 46 km from Haneda
+        facts = {f['id']: f for f in b['facts']}
+        self.assertFalse(facts['metar:RJTJ']['available'])
+        self.assertTrue(facts['metar:RJTT']['available'])
+        self.assertEqual(b['airports']['departure']['near']['metar']['icao'], 'RJTT')
+        self.assertNotIn('taf', b['airports']['departure']['near'])  # Akita is too far to say anything about Iruma
+        self.assertIn(('unknown', '入間の実況がありません'), self.titles(b))
+        self.assertTrue(any(level == 'caution' and '参考の羽田' in title for level, title in self.titles(b)))
+
+    def test_nothing_collected_is_unknown_everywhere(self):
+        b = self.bundle({'metar': None, 'taf': None})
+        self.assertEqual({p['level'] for p in b['attention'] if p['place'].startswith(('出発', '到着'))}, {'unknown'})
+
+    def test_forecast_of_the_nearest_airport_never_becomes_a_warning_of_the_place(self):
+        b = self.bundle(arrival={'name': '河川敷', 'lat': 39.7, 'lon': 140.1}, aircraft='helicopter')
+        judged = {f['id']: f for f in b['facts']}
+        self.assertTrue(judged['judge:arrival-near']['available'])
+        self.assertFalse(judged['judge:arrival']['available'])
+        self.assertFalse([p for p in b['attention'] if p['level'] == 'warning' and p['place'].startswith('到着')])
 
     def test_sigmet_counts_by_area_time_and_altitude(self):
         area = lambda lat: [{'lat': lat + a, 'lon': 140 + o} for a, o in ((-1, -2), (-1, 2), (1, 2), (1, -2))]

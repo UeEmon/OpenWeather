@@ -8,7 +8,6 @@ import subprocess
 from xml.sax.saxutils import escape
 
 from . import speech
-from .collector import STATIONS
 from .flight import ROLES, jst
 from .mapsvg import FONT
 
@@ -79,8 +78,13 @@ def scenes(document):
     for p in result['points'][:MAX_POINTS]:
         scene(p['title'], '。'.join(t.rstrip('。') for t in (p['analysis'], p['impact']) if t) + '。', (p['charts'] or [None])[0], p['level'], [p['when'], p['check']], p['facts'])
     for a in result['airports']:
-        code = document['airports'][a['role']]['icao']
-        scene(f"{ROLES[a['role']]} {STATIONS[code]}", a['explanation'], f'chart:aerodrome-{code}', raws=[f'metar:{code}', f'taf:{code}'])
+        airport = document['airports'][a['role']]
+        near = airport.get('near') or {}
+        report = lambda kind: f"{kind}:{near[kind]['icao'] if kind in near else airport['icao']}"
+        own = {c.get('id'): c for c in document['charts']}.get(f"chart:aerodrome-{airport['icao']}")
+        codes = [airport['icao']] if own else [n['icao'] for n in near.values()]
+        chart = next((f'chart:aerodrome-{c}' for c in codes if f'chart:aerodrome-{c}' in pictures), None)
+        scene(f"{ROLES[a['role']]} {airport['name']}", a['explanation'], chart, raws=[report('metar'), report('taf')])
     if result['route']:
         scene('経路と上空', result['route']['explanation'], (result['route']['charts'] or ['chart:sigwx'])[0])
     scene('確認すること', CLOSING)
@@ -97,7 +101,8 @@ def slide(document, listed, index, folder):
     else:
         name, credit, shown = document['route_map']['file'], document['route_map']['credit'], '経路'
     image = base64.b64encode((folder / name).read_bytes()).decode()
-    flight = f"{req['departure']} → {req['arrival']}　{req['etd'][5:10].replace('-', '/')} {req['etd'][11:16]}〜{req['eta'][11:16]} JST"
+    ends = [a['icao'] if a['icao'].isalpha() else a['name'] for a in (document['airports'][r] for r in ('departure', 'arrival'))]
+    flight = f"{ends[0]} → {ends[1]}　{req['etd'][5:10].replace('-', '/')} {req['etd'][11:16]}〜{req['eta'][11:16]} JST"
     panel, cy = [], py + 34
     if s['level']:
         word, color = LEVELS[s['level']]
@@ -122,7 +127,7 @@ def slide(document, listed, index, folder):
     caption = wrap(s['narration'], (W - 110) / 21, 4)
     result = document['result']
     made = f"解説 {result['by']['label']}（{result['by']['model']}）" if result['by'] else '解説 AIを使わず規則で作成'
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="{FONT}">
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{W}" height="{H}" viewBox="0 0 {W} {H}" font-family="{FONT}" xml:lang="ja">
 <style>text{{fill:#fff}} .title{{font-weight:bold}} .raw{{font-family:{MONO};fill:#c9dbe3}} .muted{{fill:#b9ccd6}}</style>
 <rect width="{W}" height="{H}" fill="#10242f"/>
 <text x="22" y="38" font-size="23" font-weight="bold">CAVOK</text>

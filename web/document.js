@@ -1,4 +1,4 @@
-import {$, el, api, web, link, clock, level, failure, header, passage} from './common.js';
+import {$, el, api, web, link, clock, level, failure, header, icao, passage} from './common.js';
 
 header('/');
 const id = new URLSearchParams(location.search).get('id') || '', base = `/api/documents/${id}/`;
@@ -58,6 +58,14 @@ function timeline(j) {
     el('div', {class: 'ends'}, el('span', {}, day(j.bars_from)), el('span', {}, day(j.bars_to))));
 }
 
+// Reports of the closest aerodrome, for a place that has none of its own.
+function nearby(a, role) {
+  const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
+  if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(m.decoded.fltCat), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
+  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最悪 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), el('p', {class: 'raw'}, t.raw)); }
+  return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
+}
+
 function airport(role) {
   const a = doc.airports[role], metar = facts.get('metar:' + a.icao), tafFact = facts.get('taf:' + a.icao), j = facts.get('judge:' + role), climate = facts.get('climate:' + role);
   const said = doc.result.airports.find(x => x.role === role), when = role === 'departure' ? doc.request.etd : doc.request.eta;
@@ -65,13 +73,14 @@ function airport(role) {
   const cell = (name, value) => el('div', {}, el('span', {}, name), el('div', {}, value));
   const changes = j.available ? [...j.permanent_changes.map(c => [{...c, category: c.condition.category}, c.trend]), ...j.temporary_changes.map(c => [c, POSITIONS[c.position]])] : [];
   return el('article', {class: 'airport', id: 'airport-' + a.icao},
-    el('h3', {}, `${ROLES[role]}　${a.name} ${a.icao}　${clock(when)}`),
+    el('h3', {}, `${ROLES[role]}　${a.name} ${icao(a.icao)}　${clock(when)}`),
     el('div', {class: 'now'},
       cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(metar.decoded.fltCat) : 'なし'),
       cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
       cell('予定時刻の最悪', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
     said && text(said.explanation),
     j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
+    nearby(a, role),
     changes.length > 0 && el('ul', {class: 'changes'}, changes.map(([c, note]) => el('li', {}, el('b', {}, c.kind + ' ', el('br'), c.period), el('div', {}, cat(c.category), ` ${c.text}`, note && el('span', {class: 'muted'}, `　${note}`))))),
     j.available && j.limits.map(l => el('p', {class: 'muted'}, l)),
     climate && el('p', {class: 'muted'}, link(climate.url, climate.title), `　${climate.note}`),
@@ -243,7 +252,7 @@ function render(status) {
   const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
-    el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, r.departure), ' → ', doc.airports.arrival.name, el('small', {}, r.arrival)),
+    el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
       el('p', {}, `${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
       el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`)),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
@@ -267,12 +276,12 @@ async function load() {
   try {
     const status = await api('documents/' + id);
     if (status.step === 'done') {
-      stations = await api('stations');
+      stations = (await api('stations')).places;
       render(status);
       if (status.video && !['done', 'failed'].includes(status.video.step)) setTimeout(watch, 3000);
       return;
     }
-    const r = status.request, title = el('h1', {}, `${r.departure} → ${r.arrival}`);
+    const r = status.request, title = el('h1', {}, `${r.names?.departure || r.departure} → ${r.names?.arrival || r.arrival}`);
     if (status.step === 'failed') return page.replaceChildren(el('div', {class: 'sheet stack'}, title, failure(status.error), el('a', {class: 'button', href: '/'}, '飛行計画に戻る')));
     page.replaceChildren(el('div', {class: 'sheet stack'}, title, el('p', {class: 'working', role: 'status'}, status.label + (status.progress?.[1] ? `（${status.progress[0]}/${status.progress[1]}）` : '')), el('p', {class: 'muted'}, 'この画面を閉じても、作成は続きます。')));
     setTimeout(load, 2000);

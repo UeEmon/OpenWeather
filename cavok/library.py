@@ -21,7 +21,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .collector import STATIONS, USER_AGENT
+from .collector import USER_AGENT
+from .places import STATIONS, with_jma
 from .store import utc
 
 SOURCES = json.loads((Path(__file__).parent / 'library.json').read_text(encoding='utf-8'))
@@ -280,7 +281,7 @@ class Library:
 
     def climate(self, codes, get=download):
         """Load JMA's aeronautical climatology of these airports on first use."""
-        for code in dict.fromkeys(codes):
+        for code in set(codes) & set(with_jma('climate')):
             sid = 'climate-' + code
             with self.connect() as db:
                 row = db.execute('SELECT next FROM source WHERE id=?', (sid,)).fetchone()

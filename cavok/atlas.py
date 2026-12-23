@@ -20,7 +20,8 @@ from pathlib import Path
 
 from . import charts, mapsvg
 from .charts import AIRINFO, BOSAI, H, LIMIT
-from .collector import STATIONS, USER_AGENT
+from .collector import USER_AGENT
+from .places import PLACES, with_jma
 
 DATA = AIRINFO + 'data/'
 NWP = BOSAI + 'numericmap/data/nwpmap/'
@@ -43,7 +44,6 @@ DETAILED = {
     501: '新潟', 502: '富山', 503: '石川', 504: '福井', 601: '滋賀', 602: '京都', 603: '大阪', 604: '兵庫', 605: '奈良', 606: '和歌山', 701: '岡山', 702: '広島',
     703: '島根', 704: '鳥取', 705: '山口', 711: '徳島', 712: '香川', 713: '愛媛', 714: '高知', 801: '福岡', 802: '大分', 803: '長崎', 804: '壱岐・対馬', 805: '佐賀',
     806: '熊本', 807: '宮崎', 808: '鹿児島', 809: '大隅・トカラ', 810: '奄美', 901: '沖縄本島', 902: '大東島', 903: '宮古島', 904: '八重山'}
-NO_COMMENT = {'ROYN'}  # JMA publishes no commentary for Yonaguni
 
 
 def catalogue():
@@ -96,18 +96,18 @@ def catalogue():
     add('fxjp106', 'hazard', '国内航空路予想断面図 FXJP106・112', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面。上段が6時間後、下段が12時間後です。', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', 30,
         [cycle('latest', '6・12時間後', DATA + 'pict/nwp/fxjp106_{HH}.png', 3, 2.4)])
     add('low', 'hazard', '下層悪天予想図', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線。', DATA + 'awfo_low-level_sigwx.html', 30,
-        [cycle(f'{a}{o:02d}', f'{label} {o}時間後', f'{DATA}pict/low-level_sigwx/{a}{o:02d}.png', 3, 1.4, o, 4) for a, label in AREAS.items() for o in (3, 6, 9)])
+        [cycle(f'{a}{o:02d}', f'{label} {o}時間後', f'{DATA}pict/low-level_sigwx/{a}{o:02d}.png', 3, 1.2, o, 4) for a, label in AREAS.items() for o in (3, 6, 9)])
     add('low-detail', 'hazard', '下層悪天予想図（詳細版）', '府県ほどの範囲ごとの、下層の風、雲、視程、発雷の1時間ごとの予想。', DATA + 'awfo_low-level_detailed-sigwx.html', 30,
         [file(f'fig{n}', label, f'{DATA}pict/low-level_sigwx_p/Lsigp_Fig{n}.png') for n, label in DETAILED.items()])
     add('ash', 'hazard', '火山灰情報（東京VAAC）', '火山灰の拡散予測と実況のうち、最も新しいもの。日本以外の火山のこともあります。新しい噴火がなければ、古い図のままです。', VAAC + 'vaac_listj.html', 30,
         [{'key': k, 'label': label, 'kind': 'ash', 'sheet': s} for k, label, s in (('vag', '拡散予測図', 'VAG'), ('vagi', '実況図', 'VAGI'), ('vagfn', '狭域拡散予測図', 'VAGFN'))])
 
-    airport = lambda code: f"{STATIONS[code]}（{code}）"
+    airport = lambda code: f"{PLACES[code]['name']}（{code}）"
     comment = DATA + 'awfo_comment.html'
     add('commentary', 'aerodrome', '飛行場気象解説情報', '気象台による留意事項と、時系列の風・ウインドシアー・視程・シーリング。', comment, 30,
-        [file(c, airport(c), f'{DATA}pict/comment/ADJH01_{c}.png') for c in STATIONS if c not in NO_COMMENT])
+        [file(c, airport(c), f'{DATA}pict/comment/ADJH01_{c}.png') for c in with_jma('comment')])
     for cid, name, sheet, what in (('sequence-1', '飛行場時系列予報', 'QMCD98', '空港の予報を1時間ごとに並べた表（前半）。'), ('sequence-2', '飛行場時系列情報', 'QMCJ98', '空港の予報を3時間ごとに並べた表（後半）。')):
-        add(cid, 'aerodrome', name, what + '風、横風成分、視程、シーリング、天気。', DATA + 'awfo_taf.html', 30, [file(c, airport(c), f'{DATA}pict/taf/{sheet}_{c}.png') for c in STATIONS])
+        add(cid, 'aerodrome', name, what + '風、横風成分、視程、シーリング、天気。', DATA + 'awfo_taf.html', 30, [file(c, airport(c), f'{DATA}pict/taf/{sheet}_{c}.png') for c in with_jma('table')])
     parts = ('北海道', '東北', '関東・中部', '近畿・中国・四国', '九州 Part1', '九州 Part2', '沖縄')
     add('digest', 'aerodrome', '全国航空気象解説報', '全国の飛行場のカテゴリー予想と地域別の解説、福岡FIRと国内空域の解説。', DATA + 'awfo_ajpn_cmnt_aerodrome.html', 30,
         [file('category', '飛行場 カテゴリー予想', DATA + 'pict/ajpn_cmnt/qyya86-0.png'), *(file(f'area{i}', '飛行場 ' + p, f'{DATA}pict/ajpn_cmnt/qyya87-{i}.png') for i, p in enumerate(parts)),
@@ -180,6 +180,10 @@ def barb(x, y, u, v, size=34):
         out.append(f'M{at(place, 0)}L{at(place + reach * .35, reach)}')
         left, place = left - 10, place - 6
     return f'<path d="{"".join(out)}" fill="#0d2233" stroke="#0d2233" stroke-width="2.2"/><circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="#0d2233"/>'
+
+
+class NoIssue(ValueError):
+    """The provider still holds an earlier issue: normal at night for charts drawn only by day."""
 
 
 class Atlas:
@@ -323,7 +327,7 @@ class Atlas:
             s['error'] = '提供元にまだ図がありません' if exc.code == 404 else f'提供元のエラー（{exc.code}）'
         except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as exc:
             lost = isinstance(exc, OSError)
-            s['error'] = '提供元につながりません' if lost else '図を読み取れません'
+            s['error'] = '新しい発表がまだありません' if isinstance(exc, NoIssue) else '提供元につながりません' if lost else '図を読み取れません'
         finally:
             fresh.unlink(missing_ok=True)
         if s['error']:
@@ -362,7 +366,7 @@ class Atlas:
                 charts.to_png(raw, fresh)
             s.update(url=url, stamp=stamp, base=base, valid=valid, modified_at=changed, note=v.get('note'))
             return
-        raise missing or ValueError('no current issue')
+        raise missing or NoIssue('no current issue')
 
     def publish(self, key, fresh):
         thumb = self.folder / f'new-{key}.jpg'

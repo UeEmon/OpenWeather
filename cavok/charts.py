@@ -19,16 +19,18 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from . import mapsvg, taf
-from .collector import STATIONS, USER_AGENT
+from .collector import USER_AGENT
 from .flight import epoch
+from .places import PLACES, nearest, with_jma
 
 AIRINFO = 'https://www.data.jma.go.jp/airinfo/'
 BOSAI = 'https://www.jma.go.jp/bosai/'
 H = 3600
-LOW_LEVEL_FT = 15000
+LOW_LEVEL_FT, HELICOPTER_FT = 15000, 3000  # a helicopter without a planned altitude is taken to fly low
 CACHE_SECONDS = 600
 WORKERS = 4
 LIMIT = 8 * 1024 * 1024
+AREA_CODES = [c for c, p in PLACES.items() if c.isalpha() and p['kind'] == 'civil']
 GROUPS = {'observe': '実況をつかむ', 'upper': '上空の構造を読む', 'hazard': '悪天域を高度つきで特定する', 'aerodrome': '空港の予報を時刻に当てはめる'}
 LEVELS = {'standard': '標準', 'plan': '計画による', 'detail': '詳細'}
 _cache, _lock = {}, threading.Lock()
@@ -75,15 +77,16 @@ def issues(url, now, every, lag, offsets, target, keep=24):
 
 
 def region(code):
-    if code == 'RJKA':
+    """The low-level chart whose table of aerodromes holds this one."""
+    if code[:3] == 'RJK' or code in ('RJFC', 'RJFG', 'RORY'):
         return 'fbkg', '奄美'
     if code.startswith('RO'):
         return 'fbok', '沖縄'
     if code[:3] in ('RJC', 'RJE'):
         return 'fbsp', '北海道'
-    if code[:3] == 'RJS' and code != 'RJSN':
+    if code[:3] == 'RJS' and code not in ('RJSN', 'RJSD'):
         return 'fbsn', '東北'
-    return ('fbtk', '東日本') if code[:3] in ('RJA', 'RJT', 'RJN', 'RJG', 'RJS') else ('fbos', '西日本')
+    return ('fbtk', '東日本') if code[:3] in ('RJA', 'RJT', 'RJN', 'RJG', 'RJS') and code != 'RJNO' else ('fbos', '西日本')
 
 
 def surface_map(now, target, get):
@@ -104,8 +107,11 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
 
     everything: the whole catalogue, for a question about the briefing. extra: more airports to cover.
     """
-    req = {**bundle['request'], **({'detail': True, 'altitude_ft': None} if everything else {})}
+    req = {**bundle['request'], **({'detail': True, 'altitude_ft': None, 'aircraft': None} if everything else {})}
     etd, eta, altitude = epoch(req['etd']), epoch(req['eta']), req.get('altitude_ft')
+    height = '巡航高度が指定されていないため' if altitude is None else f"巡航高度が{LOW_LEVEL_FT:,}ft{'より高い' if altitude > LOW_LEVEL_FT else '以下の'}ため"
+    if altitude is None and req.get('aircraft') == 'helicopter':
+        altitude, height = HELICOPTER_FT, 'ヘリコプターの飛行のため'
     middle = (etd + eta) / 2
     nwp = AIRINFO + 'data/pict/nwp/'
     upper = lambda name: lambda b, o: f'{BOSAI}numericmap/data/nwpmap/{name}_{hour(b)}.pdf'
@@ -157,25 +163,45 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         chart('section', '国内航空路予想断面図 FXJP106・112', 'hazard', 'plan', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面',
               '計画高度の風と気温を読み、太い破線（鉛直シアー）と波形の線（湿り）を避けられる高度を探します。上段が6時間後、下段が12時間後です。',
               issues(lambda b, o: f'{nwp}fxjp106_{hour(b)}.png', now, 3, 2.4 * H, [6, 12], middle),
-              '巡航高度が指定されていないため' if altitude is None else f'巡航高度が{LOW_LEVEL_FT:,}ftより高いため')
+              height)
     if altitude is None or altitude <= LOW_LEVEL_FT:
         areas = {}
         for role, when in (('departure', etd), ('arrival', eta)):
-            areas.setdefault(region(req[role]), (role, when))
+            a = bundle['airports'][role]
+            areas.setdefault(region(nearest(a['lat'], a['lon'], AREA_CODES, 5000)[0]), (role, when))
         for (area, label), (role, when) in areas.items():
             chart(f'low-{area}', f'下層悪天予想図 {label}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
                   '計画高度と雲底・雲頂、0℃線を比べます。数字は上段が雲頂、下段が雲底（100ft単位）です。',
-                  issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.4 * H, [3, 6, 9], when, 4),
-                  '巡航高度が指定されていないため' if altitude is None else f'巡航高度が{LOW_LEVEL_FT:,}ft以下のため', when, 4)
+                  issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], when, 4),
+                  height, when, 4)
     if detail:
         chart('elements', '国内悪天12時間予想図 FBJP112〜412', 'hazard', 'detail', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '左上からジェット軸と鉛直シアー、前線と湿り、着氷域と0℃線、雲量',
               '悪天予想図で気になった区域の、シアーの強さと着氷域を確かめます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], middle), reason)
+    seen = set()
     for role, name in (('departure', '出発'), ('arrival', '到着'), ('alternate', '代替'), *((c, '質問の') for c in extra if c not in req.values())):
-        if role in req or role in extra:
-            code = req.get(role, role)
-            chart(f'aerodrome-{code}', f'飛行場気象解説情報 {STATIONS[code]}', 'aerodrome', 'standard', f'{AIRINFO}data/awfo_comment.html?{code}',
+        if role not in req and role not in extra:
+            continue
+        place = PLACES[role] if role in extra else bundle['airports'][role]
+        own, why = req.get(role, role), f'{name}空港の見通しを気象台の解説で確かめるため'
+        have = PLACES.get(own, {}).get('jma', [])
+        code = own
+        if 'comment' not in have and 'table' not in have:
+            found = nearest(place['lat'], place['lon'], with_jma('comment'))
+            if not found:
+                continue
+            code, why = found[0], f"{place['name']}の図がなく、約{found[1]}km離れた最寄りの空港を参考にするため"
+        if code in seen:
+            continue
+        seen.add(code)
+        when = etd if role == 'departure' else eta
+        if 'comment' in PLACES[code]['jma']:
+            chart(f'aerodrome-{code}', f"飛行場気象解説情報 {PLACES[code]['name']}", 'aerodrome', 'standard', f'{AIRINFO}data/awfo_comment.html?{code}',
                   '気象台による留意事項と、時系列の風・横風・ウインドシアー・視程・シーリング', '予定時刻の列を縦に読み、留意事項とサブシナリオ（予想が外れたときの展開）を確かめます。',
-                  [(f'{AIRINFO}data/pict/comment/ADJH01_{code}.png', None, None)], f'{name}空港の見通しを気象台の解説で確かめるため', etd if role == 'departure' else eta, 'text')
+                  [(f'{AIRINFO}data/pict/comment/ADJH01_{code}.png', None, None)], why, when, 'text')
+        else:
+            chart(f'aerodrome-{code}', f"飛行場時系列予報 {PLACES[code]['name']}", 'aerodrome', 'standard', f'{AIRINFO}data/awfo_taf.html',
+                  '風・横風・視程・シーリング・天気の1時間ごとの予報', '予定時刻の列を縦に読みます。時刻はUTCです。',
+                  [(f'{AIRINFO}data/pict/taf/QMCD98_{code}.png', None, None)], why.replace('気象台の解説', '気象台の予報'), when, 'text')
     return out
 
 

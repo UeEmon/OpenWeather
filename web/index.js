@@ -1,8 +1,9 @@
-import {$, el, api, clock, level, failure, header} from './common.js';
+import {$, el, api, clock, level, failure, header, icao} from './common.js';
 
 header('/');
 const form = $('#plan'), list = $('#list');
-let stations = {}, timer;
+const ROLES = {departure: '出発地', arrival: '到着地', alternate: '代替地'}, SITE = 'site', sites = {};
+let known = {kinds: {}, places: {}}, timer;
 
 function when(minutes) {  // a wall-clock value for Japan, whatever the phone's own time zone is
   const step = 600000, t = new Date(Math.ceil((Date.now() + minutes * 60000) / step) * step + 9 * 3600000);
@@ -13,8 +14,8 @@ function row(item) {
   const r = item.request, busy = !['done', 'failed'].includes(item.step);
   const count = item.progress?.[1] ? `（${item.progress[0]}/${item.progress[1]}）` : '';
   return el('li', {}, el('a', {href: 'document.html?id=' + item.id},
-    el('b', {}, `${stations[r.departure] || r.departure} → ${stations[r.arrival] || r.arrival}`),
-    el('div', {}, `${clock(r.etd)}〜${clock(r.eta).split(' ')[1]}`, r.altitude_ft && `　${level(r.altitude_ft)}`),
+    el('b', {}, ['departure', 'arrival'].map(role => r.names?.[role] || known.places[r[role]]?.name || r[role]).join(' → ')),
+    el('div', {}, `${clock(r.etd)}〜${clock(r.eta).split(' ')[1]}`, r.altitude_ft && `　${level(r.altitude_ft)}`, r.aircraft === 'helicopter' && '　ヘリコプター'),
     el('span', {class: 'state ' + (item.step === 'failed' ? 'failed' : busy ? 'busy' : '')}, busy ? item.label + count : item.step === 'failed' ? '失敗' : `${clock(item.created_at)} 作成${item.video?.step === 'done' ? '・動画あり' : ''}`)));
 }
 
@@ -35,33 +36,97 @@ function waypoints(text) {
   });
 }
 
+const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* blocked storage */ } };
+const recall = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+
+// "35.64, 139.84" as map apps copy it, or degrees, minutes and seconds such as N35°38'12" E139°50'30".
+function position(text) {
+  const plain = text.normalize('NFKC').toUpperCase(), numbers = plain.match(/\d+(?:\.\d+)?/g)?.map(Number) || [];
+  if (numbers.length === 2) return {lat: numbers[0], lon: numbers[1]};
+  if (numbers.length === 6 || numbers.length === 4) {
+    const half = numbers.length / 2, degrees = part => part.reduce((sum, n, i) => sum + n / 60 ** i, 0);
+    return {lat: degrees(numbers.slice(0, half)), lon: degrees(numbers.slice(half))};
+  }
+  return null;
+}
+
+function siteBox(role) {
+  const name = el('input', {type: 'text', maxlength: '30', placeholder: '例 ○○グラウンド'}), place = el('input', {type: 'text', inputmode: 'text', placeholder: '例 35.6401, 139.8403'});
+  const words = el('input', {type: 'text', placeholder: '例 東京都江東区新木場4丁目', maxlength: '100'}), found = el('div', {class: 'found', 'aria-live': 'polite'});
+  const fill = s => { name.value = s.name; place.value = `${(+s.lat).toFixed(5)}, ${(+s.lon).toFixed(5)}`; found.replaceChildren(); };
+  const search = async () => {
+    if (!words.value.trim()) return;
+    found.replaceChildren(el('p', {class: 'working'}, '探しています'));
+    try {
+      const {places} = await api('place?q=' + encodeURIComponent(words.value.trim()));
+      found.replaceChildren(...(places.length ? places.map(p => el('button', {type: 'button', onclick: () => fill(p)}, p.name)) : [el('p', {class: 'muted'}, '見つかりません。緯度と経度を入れてください。')]));
+    } catch (error) { found.replaceChildren(failure(error)); }
+  };
+  words.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); search(); } };
+  const used = recall('cavok-sites') || [];
+  const box = el('div', {class: 'site stack', hidden: true}, el('b', {}, ROLES[role] + 'の場外離着陸場'),
+    used.length > 0 && el('label', {}, '前に使った場所', el('select', {onchange: event => { if (event.target.value) fill(used[+event.target.value]); }}, el('option', {value: ''}, '選んでください'), used.map((s, i) => el('option', {value: String(i)}, s.name)))),
+    el('label', {}, '住所や地名で探す', words), el('button', {type: 'button', class: 'button', onclick: search}, '探す'), found,
+    el('label', {}, '名前（任意）', name), el('label', {}, '緯度, 経度（地図アプリの座標をそのまま貼れます）', place));
+  sites[role] = {box, fill, read() {
+    const at = position(place.value);
+    if (!at) throw Error(`${ROLES[role]}の場外離着陸場は、「緯度, 経度」の形で入れてください。`);
+    return {name: name.value.trim(), ...at};
+  }};
+  return box;
+}
+
+const helicopter = () => form.elements.aircraft.value === 'helicopter';
+
+function choices(role) {
+  $('#permit').hidden = !helicopter();
+  const select = form.elements[role], before = select.value;
+  const groups = Object.entries(known.kinds).filter(([kind]) => helicopter() || !['public', 'private'].includes(kind));
+  select.replaceChildren(...(role === 'alternate' ? [el('option', {value: ''}, 'なし')] : []), ...(helicopter() ? [el('option', {value: SITE}, '場外離着陸場')] : []),
+    ...groups.map(([kind, label]) => el('optgroup', {label}, Object.entries(known.places).filter(([, p]) => p.kind === kind).map(([code, p]) => el('option', {value: code}, `${p.name} ${icao(code)}`)))));
+  choose(role, before);
+}
+
+function choose(role, code) {
+  const select = form.elements[role];
+  select.value = code;
+  if (select.selectedIndex < 0) select.value = {departure: 'RJTT', arrival: 'RJFF', alternate: ''}[role];
+  sites[role].box.hidden = select.value !== SITE;
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('button.main', form), f = form.elements;
   $('#message').replaceChildren();
   button.disabled = true;
   try {
-    const body = {departure: f.departure.value, arrival: f.arrival.value, etd: f.etd.value, eta: f.eta.value, waypoints: waypoints(f.waypoints.value), detail: f.detail.checked,
+    const place = role => f[role].value === SITE ? sites[role].read() : f[role].value;
+    const body = {aircraft: f.aircraft.value, departure: place('departure'), arrival: place('arrival'), etd: f.etd.value, eta: f.eta.value, waypoints: waypoints(f.waypoints.value), detail: f.detail.checked,
       ai: {writer: f.writer.value, checker: f.checker.value}};
-    if (f.alternate.value) body.alternate = f.alternate.value;
+    if (f.alternate.value) body.alternate = place('alternate');
     if (f.altitude.value) body.altitude_ft = Math.round(+f.altitude.value);
     const made = await api('documents', body);
-    localStorage.setItem('cavok-plan', JSON.stringify({departure: body.departure, arrival: body.arrival, alternate: f.alternate.value, altitude: f.altitude.value}));
+    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value});
+    const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
+    if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
     location.href = 'document.html?id=' + made.id;
   } catch (error) { $('#message').replaceChildren(failure(error)); button.disabled = false; }
 });
 
 try {
   const [names, ai] = await Promise.all([api('stations'), api('options')]);
-  stations = names;
-  let last = {};
-  try { last = JSON.parse(localStorage.getItem('cavok-plan')) || {}; } catch { /* first visit or blocked storage */ }
-  for (const role of ['departure', 'arrival', 'alternate']) {
-    const select = form.elements[role];
-    if (role === 'alternate') select.append(el('option', {value: ''}, 'なし'));
-    for (const [code, name] of Object.entries(names)) select.append(el('option', {value: code}, `${name} ${code}`));
-    select.value = last[role] ?? {departure: 'RJTT', arrival: 'RJFF', alternate: ''}[role];
+  known = names;
+  const last = recall('cavok-plan') || {};
+  form.elements.aircraft.value = last.aircraft || 'airplane';
+  for (const role of Object.keys(ROLES)) {
+    const select = form.elements[role], kept = last[role];
+    select.closest('label').after(siteBox(role));
+    choices(role);
+    if (kept && typeof kept === 'object') sites[role].fill(kept);
+    choose(role, kept && typeof kept === 'object' ? SITE : kept ?? '');
+    select.onchange = () => choose(role, select.value);
   }
+  for (const radio of form.elements.aircraft) radio.onchange = () => Object.keys(ROLES).forEach(choices);
   form.elements.altitude.value = last.altitude || '';
   form.elements.etd.value = when(120);
   form.elements.eta.value = when(210);

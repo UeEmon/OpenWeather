@@ -11,13 +11,12 @@ import logging
 import time
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
+from .places import STATIONS
 from .store import SOURCES
 
 BASE = 'https://aviationweather.gov/api/data/'
 USER_AGENT = 'CAVOK-Collector/2.0 (aviation weather outlook; server-side scheduled collection)'
-STATIONS = json.loads((Path(__file__).parent / 'stations.json').read_text(encoding='utf-8'))
 LIMIT = 4 * 1024 * 1024
 METAR_HOURS, METAR_MAX_AGE = 2, 3 * 3600
 AIREPORT_CENTER, AIREPORT_NM, AIREPORT_HOURS = 'RJTT', 900, 8

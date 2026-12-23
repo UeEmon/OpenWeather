@@ -1,0 +1,73 @@
+"""Where a flight can start and end: aerodromes, heliports and, for a helicopter, any point the operator names.
+
+places.json holds the aerodromes (four-letter ICAO codes) and the heliports of
+the ministry's lists (their positions come from the GSI address search, so they
+are approximate). Heliports without an ICAO code get a letter and their
+number in that list, so a code of four letters always means an ICAO code.
+"""
+import json
+import re
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import geo
+
+PLACES = json.loads((Path(__file__).parent / 'places.json').read_text(encoding='utf-8'))
+STATIONS = {code: p['name'] for code, p in PLACES.items() if code.isalpha()}  # those that can have a METAR or TAF
+KINDS = {'civil': '民間空港', 'military': '自衛隊・米軍の飛行場', 'general': '小型機の飛行場', 'public': '公共用ヘリポート', 'private': '非公共用ヘリポート'}
+HELIPORTS = {'public', 'private'}
+SITES = {'departure': 'S001', 'arrival': 'S002', 'alternate': 'S003'}  # a point named by the operator has no code of its own
+JAPAN = (20.0, 122.0, 46.5, 154.5)  # south, west, north, east
+NEAR_KM = 100
+GSI_SEARCH = 'https://msearch.gsi.go.jp/address-search/AddressSearch?q='
+
+
+def with_jma(product):
+    """Aerodromes for which JMA publishes this product: comment, table or climate."""
+    return [code for code, p in PLACES.items() if product in p['jma']]
+
+
+def is_icao(code):
+    return code.isalpha()
+
+
+def label(code, name):
+    return f'{name} {code}' if is_icao(code) else name
+
+
+def site(value):
+    """{name, lat, lon} of a landing site given by the operator, or ValueError in words for the screen."""
+    name = re.sub(r'\s+', ' ', str(value.get('name') or '')).strip()[:30]
+    try:
+        lat, lon = float(value['lat']), float(value['lon'])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('場外の地点は、緯度と経度を入れてください。') from None
+    if not (JAPAN[0] <= lat <= JAPAN[2] and JAPAN[1] <= lon <= JAPAN[3]):
+        raise ValueError('場外の地点が日本の範囲の外です。緯度と経度の順番を確かめてください。')
+    return {'name': name or f'場外（{lat:.3f}, {lon:.3f}）', 'lat': round(lat, 5), 'lon': round(lon, 5)}
+
+
+def nearest(lat, lon, codes, limit_km=NEAR_KM):
+    """(code, km) of the closest of these aerodromes, or None beyond the limit."""
+    found = min(((geo.distance_km((lat, lon), (PLACES[c]['lat'], PLACES[c]['lon'])), c) for c in codes if c in PLACES), default=None)
+    return (found[1], round(found[0])) if found and found[0] <= limit_km else None
+
+
+def fetch(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'CAVOK/2.0'})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return response.read(1 << 20)
+
+
+def search(words, get=fetch):
+    """Up to eight points in Japan that match an address or a place name, from the address search of GSI Maps."""
+    found = json.loads(get(GSI_SEARCH + urllib.parse.quote(words)))
+    out = []
+    for item in found if isinstance(found, list) else []:
+        lon, lat = item['geometry']['coordinates'][:2]
+        place = {'name': str(item['properties']['title'])[:60], 'lat': lat, 'lon': lon}
+        if place not in out:  # the same facility is often in two of GSI's lists
+            out.append(place)
+    out.sort(key=lambda place: words not in place['name'])  # GSI puts parts of the words (the town) before the facility itself
+    return out[:8]

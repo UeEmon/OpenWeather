@@ -15,13 +15,15 @@
 <h1>飛行計画から資料を作る</h1>
 <form id="plan" class="stack">
 <div class="fields">
-<label>出発空港<select name="departure" required></select></label>
-<label>到着空港<select name="arrival" required></select></label>
-<label class="wide">代替空港（任意）<select name="alternate"></select></label>
+<fieldset class="choice wide"><legend>機体</legend><label><input type="radio" name="aircraft" value="airplane" checked>飛行機</label><label><input type="radio" name="aircraft" value="helicopter">ヘリコプター</label></fieldset>
+<label>出発地<select name="departure" required></select></label>
+<label>到着地<select name="arrival" required></select></label>
+<label class="wide">代替地（任意）<select name="alternate"></select></label>
 <label>出発予定（日本時間）<input type="datetime-local" name="etd" required></label>
 <label>到着予定（日本時間）<input type="datetime-local" name="eta" required></label>
 <label class="wide">巡航高度 ft（任意）<input type="number" name="altitude" inputmode="numeric" min="500" max="60000" step="100" placeholder="例 24000"></label>
 </div>
+<p class="muted" id="permit" hidden>非公共用ヘリポートと場外離着陸場は、管理者の承諾と国の許可を別に確かめてください。CAVOKは確認しません。</p>
 <details>
 <summary>経由地点・図・AIを指定する</summary>
 <div class="stack">
