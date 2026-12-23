@@ -10,7 +10,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, charts, documents, forecaster, script, server, taf, video
+from cavok import analysis, charts, documents, forecaster, providers, script, server, taf, video
 from cavok.__main__ import App
 from tests.samples import PLAN, at, datasets, iso, png
 from tests.test_charts import bundle, offline
@@ -192,7 +192,7 @@ class EndToEnd(unittest.TestCase):
             yield '雷は [chart:aerodrome-RJSK] '
             raise RuntimeError('cut')
         choice = {'charts': ['chart:aerodrome-RJSK', 'chart:none'], 'queries': ['雷'], 'airports': ['RJSS', 'RJTT']}
-        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}):
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             events = list(forecaster.answer(self.app.documents, did, '雷は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))
         order = [e['type'] for e in events if e['type'] != 'step']
         self.assertEqual(order, ['changes', 'charts', 'docs', 'text', 'error', 'done'])

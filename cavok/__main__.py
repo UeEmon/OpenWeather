@@ -5,7 +5,7 @@ import signal
 import threading
 from pathlib import Path
 
-from . import collector, providers, routes, server
+from . import collector, routes, server
 from .atlas import Atlas
 from .documents import Documents
 from .library import Library
@@ -40,7 +40,7 @@ def main():
     signal.signal(signal.SIGINT, leave)
     for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop)):
         threading.Thread(target=work, daemon=True).start()
-    logging.info('CAVOK on port %s, AI keys: %s', port, ', '.join(providers.available()) or 'none')
+    logging.info('CAVOK on port %s', port)
     web.serve_forever()
 
 
