@@ -16,6 +16,8 @@ from . import collector
 URL = 'https://api.open-meteo.com/v1/forecast'
 LEVELS = [1000, 925, 850, 700, 500, 400, 300, 250, 200]
 FIELDS = ('temperature', 'relative_humidity', 'wind_speed', 'wind_direction')
+SURFACE = {'wind_speed_10m': 'wind_kt', 'wind_direction_10m': 'wind_dir', 'wind_gusts_10m': 'gust_kt', 'precipitation': 'rain_mm', 'weather_code': 'code', 'visibility': 'visibility_m',
+           'cloud_cover_low': 'low', 'cloud_cover_mid': 'mid', 'cloud_cover_high': 'high'}
 CACHE_SECONDS = 1800
 _cache, _lock = {}, threading.Lock()
 
@@ -54,6 +56,17 @@ def fetch(points, start, end, get=None, levels=LEVELS):
             _cache.clear()
         _cache[address] = (time.time(), data)
     return data
+
+
+def surface(place, start, end, get=None):
+    """Hourly model values at the surface of one point for the time of a stay; a value the model does not have is None."""
+    hour = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M')
+    address = URL + '?' + urllib.parse.urlencode({
+        'latitude': f"{place['lat']:.2f}", 'longitude': f"{place['lon']:.2f}", 'hourly': ','.join(SURFACE), 'wind_speed_unit': 'kn', 'timeformat': 'unixtime',
+        'timezone': 'GMT', 'start_hour': hour(start // 3600 * 3600), 'end_hour': hour(-(-end // 3600) * 3600)}, safe=',:')
+    hourly = json.loads((get or collector.download)(address))['hourly']
+    number = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return [{'time': t, **{name: number((hourly.get(field) or [None] * (i + 1))[i]) for field, name in SURFACE.items()}} for i, t in enumerate(hourly['time'])]
 
 
 def column(hourly, when):

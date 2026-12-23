@@ -315,6 +315,18 @@ def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
     return {**fact, 'available': True, 'points': out}
 
 
+def model_fact(role, place, get=None):
+    """Model values at the surface of a point with no forecast of an aerodrome nearby, for the time the flight stays there."""
+    fact = {'id': 'model:' + role.replace('_', '-'), 'type': '地点の数値予報', 'role': role, 'raw': None, 'note': 'Open-Meteoの数値予報の値で、観測値ではありません。'}
+    try:
+        hours = [{**h, 'time_jst': taf.label(h['time'])} for h in upper.surface(place, epoch(place['at']), epoch(place['until']), get)]
+    except Exception as exc:  # the charts are still there
+        logging.warning('model at a point failed: %s', type(exc).__name__)
+        hours = []
+    usable = any(v is not None for h in hours for k, v in h.items() if k not in ('time', 'time_jst'))
+    return {**fact, 'available': True, 'hours': hours} if usable else {**fact, 'available': False, 'note': '地点の数値予報を取得できていません。'}
+
+
 def add(points, level, place, title, detail, refs, rule):
     points.append({'level': level, 'place': place, 'title': title, 'detail': detail, 'refs': refs, 'rule': rule})
 
@@ -473,6 +485,7 @@ def gather(read, req, get_upper=None):
         if 'taf' in near:
             new += taf_facts(f'{role}-near', near['taf']['icao'], when, forecast)
         facts += [f for f in new if f['id'] not in {g['id'] for g in facts}]
+    facts += [model_fact(role, place, get_upper) for role, place in airports.items() if place['kind'] == 'point' and 'taf' not in place['near']]
     out, *back = flown
     if back:
         named = [('往路', out), ('復路', back[0])]
