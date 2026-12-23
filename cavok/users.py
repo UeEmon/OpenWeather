@@ -2,7 +2,8 @@
 
 Kept in their own SQLite file. Passwords are stored as salted scrypt hashes; sessions and the secrets in mail
 links only as hashes, so the file (and its backup) lets nobody in. Sign-up: address, then a link in a mail,
-then the password, then (unless switched off) an administrator's approval, because the AI costs money.
+then the password, then (unless switched off) an administrator's approval, because the terms of the weather data do not
+allow everybody in. AI keys belong to each person (providers.py).
 
 python -m cavok.users link ADDRESS    a link to set a new password, for when mail does not work
 """
