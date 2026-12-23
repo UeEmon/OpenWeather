@@ -150,5 +150,5 @@ input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;bor
 .rate{margin-top:12px}.rate>*+*{margin-top:10px}.verdicts{display:flex;gap:8px}.verdicts button{min-height:44px;padding:4px 12px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--soft);font-size:.82rem;cursor:pointer}.verdicts [aria-pressed=true]{border-color:var(--accent);background:var(--accent-wash);color:var(--accent);font-weight:700}
 .reasons{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 18px}.reasons legend{font-size:.88rem;font-weight:600;padding:0}.rate textarea{height:auto;resize:vertical}
 .told{padding:16px 0;border-top:1px solid var(--line)}.told>*+*{margin-top:8px}.words{white-space:pre-wrap;overflow-wrap:anywhere}.told .credit,#with span{overflow-wrap:anywhere}#with{font-size:.82rem;color:var(--soft)}#with input{flex:none}
-.foot{max-width:1240px;margin:auto;padding:0 16px 32px;font-size:.88rem}.foot a{display:inline-block;padding:10px 0}
+.foot{max-width:1240px;margin:auto;padding:0 16px 32px;font-size:.88rem}.foot a{display:inline-block;padding:10px 0;margin-right:24px}
 @media(max-width:1039px){body:has(.open-ask) .foot{padding-bottom:88px}}

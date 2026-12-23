@@ -46,5 +46,7 @@ export function header(current) {
   const pages = [['/', 'ブリーフィング'], ['/charts', '気象図'], ['/library', '資料'], ['/settings', '設定']];
   document.body.prepend(el('header', {class: 'top'}, el('div', {}, el('a', {class: 'brand', href: '/'}, 'CAVOK'),
     el('nav', {'aria-label': '画面'}, pages.map(([href, name]) => el('a', {href, 'aria-current': href === current ? 'page' : null}, name))))));
-  if (current !== '/feedback') document.body.append(el('footer', {class: 'foot no-print'}, el('a', {href: '/feedback?from=' + encodeURIComponent(location.pathname + location.search)}, 'CAVOKの不具合・改修の要望を送る')));
+  const foot = el('footer', {class: 'foot no-print'}, current !== '/feedback' && el('a', {href: '/feedback?from=' + encodeURIComponent(location.pathname + location.search)}, 'CAVOKの不具合・改修の要望を送る'));
+  document.body.append(foot);
+  api('me').then(({sponsor}) => web(sponsor) && foot.append(link(sponsor, 'GitHub Sponsorsで寄付する')), () => {});  // without it the screen still works
 }

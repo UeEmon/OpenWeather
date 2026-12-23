@@ -86,6 +86,11 @@ class Entrance(Site):
         for path in ('/login', '/setup', '/login.js', '/style.css', '/health', '/api/me'):
             self.assertEqual(self.call(path)[0], 200, path)
 
+    def test_sponsor_page_only_when_it_is_a_web_address(self):
+        for value, shown in (('', ''), ('https://github.com/sponsors/someone', 'https://github.com/sponsors/someone'), ('javascript:alert(1)', ''), ('http://example.com', '')):
+            with mock.patch.dict(os.environ, {'CAVOK_SPONSOR_URL': value}):
+                self.assertEqual(self.call('/api/me')[1]['sponsor'], shown, value)
+
     def test_first_administrator_only_once(self):
         self.assertEqual(self.call('/setup', {'email': ADMIN, 'password': 'short'})[0], 400)
         self.assertEqual(self.ask('register', ANN), 400)  # nobody signs up before there is an administrator

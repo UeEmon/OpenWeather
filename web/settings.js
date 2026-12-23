@@ -1,4 +1,4 @@
-import {$, el, api, local, link, failure, header} from './common.js';
+import {$, el, api, local, link, web, failure, header} from './common.js';
 
 header('/settings');
 let admin = false;  // only an administrator changes what is collected
@@ -58,7 +58,8 @@ form.addEventListener('submit', async event => {
 const held = a => $('#cycle').replaceChildren(`今の航空路データ: ${a.from}から有効（次の版は${a.until}から）`);
 api('airways').then(held, () => {});
 
-api('me').then(async ({user}) => {
+api('me').then(async ({user, sponsor}) => {
+  if (web(sponsor)) { $('#sponsor').append(link(sponsor, 'GitHub Sponsorsで寄付する')); $('#support').hidden = false; }
   admin = user?.role === 'admin';
   api('keys').then(keys, error => $('#keys').replaceChildren(failure(error)));
   sources(await api('sources'));
