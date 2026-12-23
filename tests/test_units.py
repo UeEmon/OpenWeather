@@ -12,11 +12,12 @@ class Wind(unittest.TestCase):
 
     def test_speeds_become_knots(self):
         for written, wanted in (('最大風速25m/s', '最大風速49kt'), ('海上で15〜20m/s', '海上で29〜39kt'), ('２５ｍ／ｓの風', '49ktの風'), ('風速18メートル', '風速35kt'), ('秒速10メートル', '19kt'),
-                                ('49kt（25m/s）', '49kt'), ('25m/s（約49kt）', '49kt'), ('10.5 m/s', '20kt'), ('毎秒20mの風', '39ktの風')):
+                                ('49kt（25m/s）', '49kt'), ('25m/s（約49kt）', '49kt'), ('10.5 m/s', '20kt'), ('毎秒20mの風', '39ktの風'),
+                                ('時速40kmで東へ進む', '22ktで東へ進む'), ('東へ約35km/h', '東へ約19kt'), ('時速約50キロで北上', '約27ktで北上'), ('毎時20〜30キロ', '11〜16kt'), ('60mph', '52kt'), ('20kt（37km/h）', '20kt')):
             self.assertEqual(units.in_knots(written), wanted)
 
     def test_other_figures_stay(self):
-        for text in ('視程2000m', '波の高さ4メートル', '高度300mで風速30kt', '1m/sは約1.94kt', '時速40kmで東へ進む', '30kt（最大45kt）', '積雪10m、視程800m'):
+        for text in ('視程2000m', '波の高さ4メートル', '高度300mで風速30kt', '1m/sは約1.94kt', '1時間に30mm/hの雨', '40km先', '1km/hは0.54kt', '30kt（最大45kt）', '積雪10m、視程800m'):
             self.assertEqual(units.in_knots(text), text)
 
     def test_the_text_for_the_ai_is_in_knots(self):

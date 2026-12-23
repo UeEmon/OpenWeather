@@ -1,14 +1,18 @@
-"""How wind is written everywhere: directions with three digits, speeds in knots."""
+"""How wind and speed are written everywhere: directions with three digits, every speed in knots."""
 import re
 
-KT_PER_MS = 3600 / 1852
+KT_PER_MS, KT_PER_KMH, KT_PER_MPH = 3600 / 1852, 1 / 1.852, 1.609344 / 1.852
 NUMBER = r'\d+(?:[.．]\d+)?'
 RANGE = rf'(?P<{{0}}low>{NUMBER})(?:(?P<{{0}}to> ?(?:〜|～|から|-|~) ?)(?P<{{0}}high>{NUMBER}))?'
 METRES = (rf"{RANGE.format('a')} ?(?:[mｍ] ?[/／] ?[sｓ]|MPS|メートル毎秒)(?![A-Za-z0-9²^])"
           rf"|(?:毎秒|秒速) ?{RANGE.format('b')} ?(?:メートル|[mｍ](?![A-Za-z]))"
           rf"|(?<=風速){RANGE.format('c')} ?(?:メートル|[mｍ](?![A-Za-z/／]))")
+KILOMETRES = (rf"{RANGE.format('d')} ?(?:(?:km|ｋｍ|㎞) ?[/／] ?[hｈ]|KMH|(?:キロ(?:メートル)?|km)毎時)(?![A-Za-z0-9])"
+              rf"|(?:毎時|時速) ?(?P<about>約|およそ)?{RANGE.format('e')} ?(?:キロ(?:メートル)?|km|ｋｍ|㎞)(?![A-Za-z/／])")
+MILES = rf"{RANGE.format('f')} ?(?:mph|MPH)(?![A-Za-z])"
+FACTORS = {'a': KT_PER_MS, 'b': KT_PER_MS, 'c': KT_PER_MS, 'd': KT_PER_KMH, 'e': KT_PER_KMH, 'f': KT_PER_MPH}
 KNOTS = r'\d+(?:\.\d+)? ?(?:kt|KT|ノット)'
-SPEED = re.compile(rf'(?<![\d.])(?:{METRES})(?! ?(?:=|＝|は ?約?{NUMBER} ?(?:kt|KT|ノット)))')
+SPEED = re.compile(rf'(?<![\d.])(?:{METRES}|{KILOMETRES}|{MILES})(?! ?(?:=|＝|は ?約?{NUMBER} ?(?:kt|KT|ノット)))')
 TWICE = re.compile(rf'(?P<kept>{KNOTS}) ?[（(](?:約|およそ)?{KNOTS}[）)]')
 
 
@@ -18,11 +22,12 @@ def bearing(degrees):
 
 
 def in_knots(text):
-    """Wind speeds in metres per second as knots; '49kt（25m/s）' keeps the knots only. Heights and distances in metres stay."""
+    """Speeds in m/s, km/h and mph as knots; '49kt（25m/s）' keeps the knots only. Heights, distances and rain (mm/h) stay."""
     def swap(match):
-        low, to, high = next(v for v in ([match[k + n] for n in ('low', 'to', 'high')] for k in 'abc') if v[0])
-        knots = lambda v: str(round(float(v.replace('．', '.')) * KT_PER_MS))
-        return knots(low) + (to + knots(high) if high else '') + 'kt'
+        kind = next(k for k in FACTORS if match[k + 'low'])
+        low, to, high = (match[kind + n] for n in ('low', 'to', 'high'))
+        knots = lambda v: str(round(float(v.replace('．', '.')) * FACTORS[kind]))
+        return (match['about'] or '') + knots(low) + (to + knots(high) if high else '') + 'kt'
     changed = SPEED.sub(swap, text)
     return text if changed == text else TWICE.sub(lambda m: m['kept'], changed)
 
