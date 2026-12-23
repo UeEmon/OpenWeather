@@ -7,19 +7,26 @@ Rules (the operator's decision, 2026-12-21 and 22):
 - Temporary changes (TEMPO, PROB) count when they cover the time, plus the last
   one before it and the first one after it, however far away they are. Elements a temporary group leaves out keep the prevailing value.
 
-The categories are the FAA ceiling/visibility display categories. They are not
-the Japanese VMC, landing minima or a go/no-go decision. An element the TAF
-does not give, or that the provider could not decode, stays unknown.
+VMC and IMC follow the take-off and landing conditions of Article 5 (iv) of Japan's
+Ordinance for Enforcement of the Civil Aeronautics Act: ground visibility of 5,000 m
+and a ceiling of 300 m. The Article allows a notice to raise them to 8,000 m and 450 m
+at named airports; no such notice is known here, so it is not applied. Visibility and
+distance from cloud in flight, landing minima and a go/no-go decision are not judged.
+VFR and IFR are flight rules, not weather, and are not used for it. An element the
+report does not give, or that the provider could not decode, stays unknown.
 """
 import datetime as dt
+import re
 
 from . import units
 
 JST = dt.timezone(dt.timedelta(hours=9))
-RANK = {'VFR': 0, 'MVFR': 1, 'IFR': 2, 'LIFR': 3}
+VMC_METRES, VMC_FEET = 5000, 1000  # cloud is reported in steps of 100 ft: 900 ft is below 300 m, 1,000 ft is above
+IMC = 2  # severity: 0 VMC, 1 VMC close to the limits, 2 IMC, 3 IMC with very low visibility or cloud
 PERMANENT = ('BECMG', 'FM')
 METRES_PER_MILE = 1609.344
-CATEGORY_NOTE = '区分は米国FAAの表示用で、日本のVMCの判定ではありません。'
+CATEGORY_NOTE = ('VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。'
+                 '飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')
 
 
 def label(epoch):
@@ -74,17 +81,38 @@ def elements(group):
     return out
 
 
-def category(state):
-    """Worst category supported by the known elements; None when a missing one could change a VFR answer."""
-    found = ['VFR']
+def severity(state):
+    """Worst severity supported by the known elements; None when a missing one could turn VMC into IMC."""
+    found = [0]
     if 'visibility' in state:
-        v = state['visibility']['miles']
-        found.append('LIFR' if v < 1 else 'IFR' if v < 3 else 'MVFR' if v <= 5 else 'VFR')
+        m = state['visibility']['metres']
+        found.append(3 if m < 1600 else IMC if m < VMC_METRES else 1 if m <= 8000 else 0)
     ft = state.get('ceiling', {}).get('ft')
     if ft is not None:
-        found.append('LIFR' if ft < 500 else 'IFR' if ft < 1000 else 'MVFR' if ft <= 3000 else 'VFR')
-    worst = max(found, key=RANK.get)
-    return None if worst == 'VFR' and not {'visibility', 'ceiling'} <= set(state) else worst
+        found.append(3 if ft < 500 else IMC if ft < VMC_FEET else 1 if ft <= 3000 else 0)
+    worst = max(found)
+    return None if worst < IMC and not {'visibility', 'ceiling'} <= set(state) else worst
+
+
+def named(level):
+    return None if level is None else 'IMC' if level >= IMC else 'VMC'
+
+
+def category(state):
+    return named(severity(state))
+
+
+def observed(item):
+    """Category of one METAR, from its values and not from the provider's American flight category."""
+    state = elements(item)
+    if 'ceiling' not in state and item.get('cover') in ('CAVOK', 'CLR', 'SKC', 'NSC', 'NCD'):
+        state['ceiling'] = {'ft': None}  # AWC gives a METAR without cloud an empty list
+    now = re.split(r'\b(?:TEMPO|BECMG|NOSIG|RMK)\b', item.get('rawOb') or '')[0]
+    if re.search(r'\b(?:BKN|OVC)///', now) and state.get('ceiling', {}).get('ft') is None:
+        # AWC drops a layer without a height. Layers are reported upwards, so it is above the last one given.
+        if max((c['base'] for c in item.get('clouds') or [] if c.get('base') is not None), default=0) < VMC_FEET:
+            state.pop('ceiling', None)
+    return category(state)
 
 
 def describe(state, full=True):
@@ -114,7 +142,7 @@ def describe(state, full=True):
 
 
 def condition(state):
-    return {**state, 'category': category(state), 'text': describe(state)}
+    return {**state, 'category': category(state), 'severity': severity(state), 'text': describe(state)}
 
 
 def prevailing_states(groups, end):
@@ -143,10 +171,9 @@ def worst_of(states):
     weather = []
     for s in states:
         weather += [w for w in s.get('weather', '').split() if w not in weather]
-    cats = [category(s) for s in states]
-    known = [c for c in cats if c]
-    worst = max(known, key=RANK.get) if known else None
-    if worst == 'VFR' and None in cats:
+    levels = [severity(s) for s in states]
+    worst = max((v for v in levels if v is not None), default=None)
+    if worst is not None and worst < IMC and None in levels:
         worst = None
     lowest = min(miles, key=lambda v: v['miles']) if miles else None
     seen, sky = '不明', '不明'
@@ -156,15 +183,15 @@ def worst_of(states):
         sky = f'{min(ceilings)}ft'
     elif all('ceiling' in s for s in states):
         sky = 'なし'
-    return {'category': worst, 'visibility': seen, 'ceiling': sky, 'max_wind_kt': max(winds) if winds else None,
+    return {'category': named(worst), 'severity': worst, 'visibility': seen, 'ceiling': sky, 'max_wind_kt': max(winds) if winds else None,
             'weather': weather, 'cb': any(s.get('cb') for s in states)}
 
 
 def compare(before, after):
-    a, b = category(before), category(after)
+    a, b = severity(before), severity(after)
     if a is None or b is None:
         return '比較不可'
-    return '悪化' if RANK[b] > RANK[a] else '好転' if RANK[b] < RANK[a] else '区分は同じ'
+    return '悪化' if b > a else '好転' if b < a else '区分は同じ'
 
 
 def changed_text(before, after):
@@ -220,8 +247,9 @@ def judge(item, when_iso):
             covering += [{**s['state'], **given} for s in now]
         change, prob = g['fcstChange'], g.get('probability')
         kind = change if not prob else f'PROB{prob}' if change == 'PROB' else f'PROB{prob} {change}'
+        worst = worst_of(both)
         temporary.append({'kind': kind, 'from': label(g['timeFrom']), 'to': label(stop), 'period': span(g['timeFrom'], stop),
-                          'position': position, 'category': worst_of(both)['category'],
+                          'position': position, 'category': worst['category'], 'severity': worst['severity'],
                           'given': given, 'text': describe(given, full=False)})
     out = {'available': True, 'time_jst': label(when),
            'at_time': [condition(s['state']) for s in now], 'permanent_changes': changes, 'temporary_changes': temporary,

@@ -86,7 +86,7 @@ def metar(text, station, ref):
         out['temp'], out['dewp'] = (int(v.replace('M', '-')) for v in m.groups())
     if m := re.search(r'\bQ(\d{4})\b', text):
         out['altim'] = int(m[1])
-    return {**out, 'icaoId': station, 'obsTime': observed, 'obsTimeIso': iso(observed), 'fltCat': taf.category(taf.elements(out)),
+    return {**out, 'icaoId': station, 'obsTime': observed, 'obsTimeIso': iso(observed),
             'rawOb': text if station in text else f'{station} {text}'}
 
 

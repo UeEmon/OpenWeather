@@ -21,7 +21,7 @@ TOP, BOTTOM, LEFT, RIGHT = 128, 596, 44, 1236  # the part of a slide below the t
 CAPTION_COLUMNS = 76
 INK, MUTED, GRID, CARD, BACK, ACCENT = '#eef4f7', '#a9bcc7', '#2b4553', '#16303c', '#0c1f29', '#ffb000'
 LEVELS = {'warning': ('警戒', '#d8453b', '#fff'), 'caution': ('注意', '#f2b632', '#1c1400'), 'info': ('参考', '#5fb3c8', '#06222b')}
-CATEGORIES = {'VFR': '#1f8a4c', 'MVFR': '#2f6fd0', 'IFR': '#c9372c', 'LIFR': '#9c35a0'}
+CATEGORIES = {'VMC': '#1f8a4c', 'IMC': '#c9372c'}
 ASS = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1280
