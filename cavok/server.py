@@ -17,11 +17,12 @@ from . import documents, forecaster, laws, mail, mapsvg, places, providers, rout
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
+from .spots import MAX_CSV
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|feedback/.+/state)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -74,6 +75,14 @@ def handler(app):
                     return self.json(200, {'laws': laws.find(law_title=words) if words else []})
                 except (OSError, ValueError, KeyError):
                     return self.json(502, {'error': 'e-Gov法令検索につながりません。時間をおいて、もう一度お試しください。'})
+            if path == '/api/spots':
+                return self.json(200, {'spots': app.spots.active()})
+            if path == '/api/spots/all' and self.user['role'] == 'admin':
+                return self.json(200, {'spots': app.spots.all()})
+            if path == '/api/spots.csv' and self.user['role'] == 'admin':
+                raw = app.spots.csv()
+                self.start(200, 'text/csv; charset=utf-8', 'no-store', len(raw), **{'Content-Disposition': 'attachment; filename="cavok-spots.csv"'})
+                return self.wfile.write(raw)
             if path == '/api/library/search':
                 words = (query.get('q') or [''])[0].strip()[:200]
                 return self.json(200, {'found': app.library.search([words], 9, STATIONS) if words else []})
@@ -132,6 +141,9 @@ def handler(app):
                     return self.refuse()
                 if path == '/api/library':
                     return self.upload()
+                if path == '/api/spots/import':
+                    count = app.spots.take(self.body(MAX_CSV))
+                    return self.json(200, {'count': count, 'spots': app.spots.all()})
                 if path == '/api/swim':
                     return self.swim()
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -174,6 +186,12 @@ def handler(app):
                 if m := re.fullmatch(r'/api/sources/([a-z]+)', path):
                     app.store.change(m[1], body)
                     return self.json(200, app.store.status())
+                if path == '/api/spots':
+                    app.spots.save(body)
+                    return self.json(200, {'spots': app.spots.all()})
+                if m := re.fullmatch(r'/api/spots/(\d{1,9})/delete', path):
+                    app.spots.remove(int(m[1]))
+                    return self.json(200, {'spots': app.spots.all()})
                 if path == '/api/library/again':
                     app.library.again()
                     return self.json(200, {'sources': app.library.status()})

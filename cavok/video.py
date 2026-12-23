@@ -404,7 +404,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     wav, made = folder / 'narration.wav', []
     try:
         progress('speaking', 0, len(listed))
-        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept), lambda n: progress('speaking', n, len(listed)))
+        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots')), lambda n: progress('speaking', n, len(listed)))
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'

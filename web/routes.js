@@ -6,6 +6,7 @@ const TAP = 24, DRAG = 6, NEAR_KM = 150, ZOOMS = [4, 8], JAPAN = [20, 122, 46, 1
 const xOf = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
 const yOf = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
 const km = (a, b) => 12742 * Math.asin(Math.sqrt(Math.min(1, Math.sin((b.lat - a.lat) * RAD / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin((b.lon - a.lon) * RAD / 2) ** 2)));
+const plain = name => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function draw(tag, props, ...children) {
@@ -30,8 +31,8 @@ function flags(r, planned) {
   return out.map(([level, text]) => el('span', {class: 'level ' + level}, text));
 }
 
-/* plan(): the plan with only the places it names as waypoints (those have hold_min and stay in every route), or an error when it is not complete; place(role): {name, lat, lon} of an end; id: for the names of this part's fields. */
-export function routePlanner(root, position, plan, place, id) {
+/* plan(): the plan with only the places it names as waypoints (those have hold_min and stay in every route), or an error when it is not complete; place(role): {name, lat, lon} of an end; id: for the names of this part's fields; spots(): the operator's own names for places. */
+export function routePlanner(root, position, plan, place, id, spots) {
   let network = null, found = [], areas = [], chosen = null, history = [], key = '', turn = 0, waiting = Promise.resolve(), view = null, offers = [];
   const message = el('div', {'aria-live': 'polite'}), list = el('div', {class: 'routes', role: 'radiogroup', 'aria-label': 'ルート候補'}), map = draw('svg', {class: 'map', role: 'img', 'aria-label': 'ルートの地図'});
   const line = el('ol', {class: 'legs'}), said = el('p', {class: 'muted', 'aria-live': 'polite'}), from = el('select', {'aria-label': '区間の始まり'}), to = el('select', {'aria-label': '区間の終わり'}), other = el('div', {class: 'routes'});
@@ -158,8 +159,9 @@ export function routePlanner(root, position, plan, place, id) {
   function typed() {
     const text = word.value.trim(), [lat, lon, ...rest] = text.split(/[,、，]+/).map(s => s.trim()), code = text.normalize('NFKC').toUpperCase(), fix = network.points[code];
     if (!text) return;
-    const spot = fix ? {name: code, lat: fix[0], lon: fix[1]} : lon !== undefined && position(`${lat}, ${lon}`);
-    if (!spot || !(Math.abs(spot.lat) <= 90 && Math.abs(spot.lon) <= 180)) { said.textContent = `「${text}」は航空路のデータにありません。「緯度, 経度, 名前」でも入れられます。`; return; }
+    const own = !fix && spots().find(s => [s.name, ...s.aliases].some(n => plain(n) === plain(text)));
+    const spot = fix ? {name: code, lat: fix[0], lon: fix[1]} : own ? {name: network.points[own.code] ? own.code : own.name, lat: own.lat, lon: own.lon} : lon !== undefined && position(`${lat}, ${lon}`);
+    if (!spot || !(Math.abs(spot.lat) <= 90 && Math.abs(spot.lon) <= 180)) { said.textContent = `「${text}」は、航空路のデータにも登録した呼称にもありません。「緯度, 経度, 名前」でも入れられます。`; return; }
     word.value = '';
     insert({...spot, name: (spot.name || rest.join(' ') || `${spot.lat.toFixed(2)}/${spot.lon.toFixed(2)}`).slice(0, 20)});
   }
@@ -232,7 +234,7 @@ export function routePlanner(root, position, plan, place, id) {
     message.replaceChildren(el('p', {class: 'working'}, 'ルート候補を探しています'));
     try {
       network ||= await api('airways');
-      if (!names.children.length) names.append(...Object.keys(network.points).map(value => el('option', {value})));
+      if (!names.children.length) names.append(...spots().map(s => el('option', {value: s.name})), ...Object.keys(network.points).map(value => el('option', {value})));
       const answer = await api('routes', body);
       if (now !== turn) return;
       const {current, from: start, until} = answer.data, day = text => text.replace(/-0?/g, '/');

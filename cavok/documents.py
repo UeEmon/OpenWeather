@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, video
+from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spots, video
 from .flight import RequestError
 from .taf import JST
 
@@ -87,8 +87,8 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library):
-        self.root, self.store, self.library = Path(root), store, library
+    def __init__(self, root, store, library, names=None):
+        self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
@@ -199,6 +199,7 @@ class Documents:
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
         read = point.facts(bundle, found)
         bundle['attention'], bundle['facts'] = point.points(bundle, read, found), bundle['facts'] + read
+        bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle))
         mapsvg.to_png(svg, folder / 'route.png')
 
@@ -232,7 +233,9 @@ class Documents:
         update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'voice': voice, **more})
         folder, ai = self.root / did, self.status(did)['ai']
         usable = lambda name: name if name in providers.available() else 'none'
-        made = video.make(read_json(folder / 'document.json'), folder, voice, length, usable(ai['writer']), usable(ai['checker']),
+        document = read_json(folder / 'document.json')
+        document['spots'] = spots.of_flight(self.spots.active(), document)  # a reading put right since then counts
+        made = video.make(document, folder, voice, length, usable(ai['writer']), usable(ai['checker']),
                           lambda step, *done: update(step, progress=list(done) or None))
         update('done', created_at=now_jst(), **made)
 

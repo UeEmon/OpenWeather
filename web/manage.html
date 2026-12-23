@@ -8,6 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="manage.js"></script>
+<script type="module" src="spots.js"></script>
 </head>
 <body>
 <main class="stack">
@@ -18,6 +19,10 @@
 <section class="sheet stack"><h2>資料の一覧</h2><div id="state" class="stack"></div>
 <div class="fields"><label>分類<select id="topic"></select></label><label>状態<select id="condition"></select></label></div>
 <div id="said" aria-live="polite"></div><div id="sources"></div></section>
+<section class="sheet stack" id="spots"><h2>地点の呼称</h2><p class="muted">地点の独自の呼び方と、その読みを登録します。全ての利用者が、飛行計画の経由地やルートで呼称から地点を選べます。AIの解説は、飛行に近い地点をこの呼称で書き、動画の音声は登録した読みで読みます。飛行に近い地点の呼称・位置・メモは、選んだAIの会社へ送られます。</p>
+<div class="row"><button type="button" class="button" id="spot-new">呼称を追加する</button><label class="button plain">CSVで取り込む<input type="file" id="spot-file" class="trap" accept=".csv,text/csv"></label><a class="button plain" href="/api/spots.csv">CSVに書き出す</a></div>
+<p class="muted">CSVの1行目は「呼称,読み,別の呼び方,位置,メモ」です。同じ呼称は新しい内容に替わります。書き出したCSVを直して、そのまま取り込めます。</p>
+<div id="spot-said" aria-live="polite"></div><form id="spot" class="stack" hidden></form><label id="spot-find">呼称を絞り込む<input type="search"></label><ul id="spot-list"></ul></section>
 <section class="sheet stack"><h2>法令を追加する</h2><p class="muted">e-Gov法令検索から、今施行されている条文を取ります。7日ごとに確かめ、改正が施行されると新しい条文に替わります。</p>
 <form id="law" class="row"><input type="search" name="q" aria-label="法令の名前" placeholder="例 電波法" style="flex:1;min-width:0;width:auto;margin:0" required><button class="button">探す</button></form><div id="laws"></div></section>
 <section class="sheet stack"><h2>ファイルを追加する</h2><p class="muted">社内規程、AIPのページ、教科書などのPDF、またはテキスト（64MBまで）。全ての利用者の検索と解析に使われます。文字だけを取り出してこのサーバーに保存します。質問に関係する部分は、選んだAIの会社へ送られます。</p>

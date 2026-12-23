@@ -12,6 +12,7 @@ from unittest import mock
 
 from cavok import analysis, charts, documents, forecaster, providers, script, server, taf, video
 from cavok.__main__ import App
+from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
 from tests.test_charts import bundle, offline
 from tests.test_swim import one
@@ -213,6 +214,32 @@ class EndToEnd(unittest.TestCase):
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             titles = [[d['title'] for d in ask(rules)[-1]['entry']['docs']] for rules in ([], ['着陸 滑走路視距離'])]
         self.assertEqual(titles, [[], ['運航規程']])
+
+    def test_own_names_of_places_reach_the_document_the_forecaster_and_the_voice(self):
+        place = PLACES['RJSK']
+        code, raw, _ = self.call('/api/spots', {'name': '北基地', 'reading': 'きたきち', 'aliases': 'ベース北', 'where': f"{place['lat']}, {place['lon']}", 'note': '集合場所'})
+        self.assertEqual(code, 200, raw)
+        self.assertEqual(self.call('/api/spots', {'name': '北基地', 'where': '1, 2'})[0], 400)
+        self.assertIn('北基地', self.call('/api/spots.csv')[1].decode('utf-8-sig'))
+        code, raw, _ = self.call('/api/spots/import', '呼称,位置\n遠い島,"24.0, 125.0"\n'.encode(), **{'Content-Type': 'text/csv'})
+        self.assertEqual((code, json.loads(raw)['count']), (200, 1))
+        did, sent = self.made(), {}
+        self.assertEqual([s['name'] for s in json.loads(self.call(f'/api/documents/{did}')[1])['document']['spots']], ['北基地'])
+
+        def stream(provider, system, parts):
+            sent['text'] = ' '.join(p for p in parts if isinstance(p, str))
+            yield '答え'
+        choice = {'charts': [], 'queries': ['霧'], 'rules': [], 'airports': []}
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
+            entry = list(forecaster.answer(self.app.documents, did, 'ベース北の霧は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))[-1]['entry']
+        self.assertEqual([(d['title'], d['heading']) for d in entry['docs']], [('地点の呼称', '北基地')])
+        self.assertIn('"name": "北基地"', sent['text'])
+        self.assertNotIn('遠い島', sent['text'])
+        for s in json.loads(self.call('/api/spots')[1])['spots']:
+            self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)
+        with mock.patch.object(video, 'make', side_effect=lambda document, *a: {'spots': document['spots']}):  # as registered now, not as it was
+            self.app.documents.film(did, ('none', 'short', 1))
+        self.assertEqual(self.app.documents.status(did)['video']['spots'], [])
 
     def test_restart_ends_a_running_job(self):
         did = json.loads(self.call('/api/documents', PLAN)[1])['id']
