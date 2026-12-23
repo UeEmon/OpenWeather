@@ -11,11 +11,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import documents, guard, mail, server, users
+from cavok import documents, guard, mail, providers, server, users
 from cavok.__main__ import App
 from tests.samples import PLAN, at, iso
 
 MAIL = {'CAVOK_SMTP_URL': 'smtp://us%40er:p%2Fw@mail.example:587', 'CAVOK_MAIL_FROM': 'CAVOK <noreply@example.com>', 'CAVOK_URL': 'https://cavok.example'}
+NO_KEYS = {k: '' for names in providers.KEYS.values() for k in names}
 ADMIN, ANN, BOB, WORD = 'admin@example.com', 'ann@example.com', 'bob@example.com', 'a long password'
 
 
@@ -24,7 +25,7 @@ class Site(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.sent = []
-        for patch in (mock.patch.dict(os.environ, {**MAIL, 'CAVOK_DATA': folder.name}), mock.patch('cavok.mail.send', side_effect=lambda *m: self.sent.append(m)),
+        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, **MAIL, 'CAVOK_DATA': folder.name}), mock.patch('cavok.mail.send', side_effect=lambda *m: self.sent.append(m)),
                       mock.patch.object(guard, 'BITS', 4), mock.patch.object(guard, 'YOUNGEST', 0)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -200,9 +201,8 @@ class People(Site):
     def test_what_a_user_may_not_do(self):
         admin = self.start()
         _, ann = self.join(ANN, admin)
-        for path in ('/api/keys', '/api/users'):
-            self.assertEqual(self.call(path, cookie=ann)[0], 403, path)
-        for path in ('/api/keys', '/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/sources/metar'):
+        self.assertEqual(self.call('/api/users', cookie=ann)[0], 403)
+        for path in ('/api/users', '/api/users/1', '/api/library', '/api/library/own-1/delete', '/api/sources/metar'):
             self.assertEqual(self.call(path, {}, ann)[0], 403, path)
         self.assertEqual(self.call('/api/swim', {}, ann)[0], 400)  # NOTAMs for the own flight are allowed
 
@@ -245,6 +245,35 @@ class People(Site):
         did = self.call(f"/api/plans/{made['id']}/now", {}, ann)[1]['plan']['building']
         self.assertEqual(self.app.documents.status(did)['owner'], ann_id)
         self.assertEqual([self.call(f'/api/documents/{did}/news', cookie=c)[0] for c in (ann, bob)], [400, 404])
+
+    def test_each_job_uses_the_keys_of_who_pays(self):
+        admin = self.start()
+        (ann_id, ann), (bob_id, bob) = self.join(ANN, admin), self.join(BOB, admin)
+        self.assertEqual(self.call('/api/keys', {'claude': 'sk-admins-key-1111'}, admin)[0], 200)
+        self.assertEqual(self.call('/api/keys', {'gemini': 'sk-anns-key-2222'}, ann)[1]['gemini']['hint'], '…2222')
+        have = lambda who: [k for k, v in self.call('/api/keys', cookie=who)[1].items() if v['set']]
+        self.assertEqual([have(admin), have(ann), have(bob)], [['claude'], ['gemini'], []])
+        self.assertEqual(self.call('/api/options', cookie=bob)[1]['writer']['choices'], ['none'])
+        self.assertEqual(self.call('/api/documents', {**PLAN, 'ai': {'writer': 'claude'}}, ann)[0], 400)
+        made = self.call('/api/documents', PLAN, ann)[1]
+        self.assertEqual(made['ai'], {'writer': 'gemini', 'checker': 'gemini'})
+        self.app.documents.status(made['id'], step='done')
+        self.assertEqual(self.call(f"/api/documents/{made['id']}/video", {'voice': 'gemini'}, admin)[0], 400)  # the administrator has no such key
+        self.assertEqual(self.call(f"/api/documents/{made['id']}/video", {'voice': 'none'}, admin)[0], 202)
+        used, stop = [], threading.Event()
+        def job(kind):
+            return lambda *_: (used.append((kind, providers.available())), stop.set() if len(used) == 2 else None)
+        asked = lambda *_: iter([{'type': 'done', 'keys': providers.available()}])
+        with mock.patch.object(self.app.documents, 'build', job('document')), mock.patch.object(self.app.documents, 'film', job('video')):
+            self.app.documents.work(stop)
+        self.assertEqual(used, [('document', ['gemini']), ('video', ['claude'])])
+        with mock.patch('cavok.forecaster.answer', asked):
+            self.assertIn(b'claude', self.call(f"/api/documents/{made['id']}/ask", {'question': 'x'}, admin)[1])
+        plan = self.app.schedule.add({**PLAN, 'brief_at': iso(22, 4)}, ann_id, now=at(22, 0))
+        self.assertEqual(self.app.schedule.plans[plan['id']]['body']['ai']['writer'], 'gemini')
+        for what in ('now', 'time'):
+            self.assertEqual(self.call(f"/api/plans/{plan['id']}/{what}", {}, admin)[0], 403, what)
+        self.assertEqual(self.call(f"/api/plans/{plan['id']}/delete", {}, admin)[0], 200)
 
     def test_a_stopped_persons_plan_waits(self):
         admin = self.start()

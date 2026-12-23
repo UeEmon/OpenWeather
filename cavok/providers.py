@@ -5,6 +5,8 @@ Input is a list of parts: text, or the path of a PNG chart. Model IDs are settin
 change them in the environment when a provider retires or renames a model.
 """
 import base64
+import contextlib
+import contextvars
 import io
 import json
 import os
@@ -70,17 +72,36 @@ def explain(exc):
     return f'{name}: {why}（{code}）'
 
 
-# Keys entered on the settings screen. They live in the data volume (not in Git, not in the daily backup),
-# readable only by the service user, and win over the environment. The API never returns a saved key.
+# Everybody pays for their own AI: each person's keys are entered on the settings screen and used only for that
+# person's work. They live in the data volume (not in Git, not in the daily backup), readable only by the service
+# user. The API never returns a saved key, not even to an administrator.
+# The first administrator also has the keys of the environment, and those saved before there were users.
+FIRST = 1
+_person = contextvars.ContextVar('person', default=None)  # nobody: work that does not say for whom it is gets no key
+
+
+@contextlib.contextmanager
+def paid_by(uid):
+    """The AI calls inside use this person's keys. Work from before there were users (None) is the first administrator's."""
+    before = _person.set(uid or FIRST)
+    try:
+        yield
+    finally:
+        _person.reset(before)
+
+
 _keys_lock = threading.Lock()
 KEY_PATTERN = re.compile(r'^[\x21-\x7e]{10,300}$')
 
 
 def keys_file():
-    return Path(os.environ.get('CAVOK_DATA', '/data')) / 'settings/keys.json'
+    uid = _person.get()
+    return Path(os.environ.get('CAVOK_DATA', '/data')) / 'settings' / ('keys.json' if uid == FIRST else f'keys-{uid}.json')
 
 
 def _saved():
+    if _person.get() is None:
+        return {}
     try:
         data = json.loads(keys_file().read_text(encoding='utf-8'))
     except (FileNotFoundError, ValueError):
@@ -89,10 +110,12 @@ def _saved():
 
 
 def api_key(name):
-    """The key to use: the one saved on the screen, else the environment."""
+    """The key of the person this work is for: the one saved on the screen, else (first administrator only) the environment."""
     saved = _saved().get(name)
     if saved:
         return saved
+    if _person.get() != FIRST:
+        return None
     return next((os.environ[k] for k in KEYS.get(name, ()) if os.environ.get(k)), None)
 
 
@@ -114,6 +137,8 @@ def save_keys(changes):
     for name, value in changes.items():
         if not isinstance(value, str) or value and not KEY_PATTERN.match(value.strip()):
             raise ValueError(f'{LABELS[name]}のAPIキーの形式が不正です（空白を含まない10〜300文字）。')
+    if _person.get() is None:
+        raise ValueError('誰のキーかが分かりません。')
     with _keys_lock:
         data = _saved()
         for name, value in changes.items():
