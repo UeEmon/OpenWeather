@@ -107,7 +107,7 @@ class Requests(unittest.TestCase):
                     list(providers.stream_text(name, 'system', ['x']))
                 self.assertEqual([c['step'] for c in calls], ['fact_check', 'answer'])
                 for c in calls:
-                    self.assertEqual((c['input'], c['cached'], c['written'], c['output']), (321, 20, 300 if name == 'claude' else 0, 2))
+                    self.assertEqual((c['input'], c['cached'], c['written'], c['output']), (321, 20, {'claude': 300, 'openai': 40}.get(name, 0), 2))
 
     def test_a_beginning_that_is_sent_again_is_marked(self):
         data = providers.Repeated('data')
@@ -120,6 +120,14 @@ class Requests(unittest.TestCase):
             providers.generate_json('openai', 'system', [self.picture, data, task], SCHEMA)
             keys.append(self.fake.requests[-1][1]['prompt_cache_key'])
         self.assertEqual(*keys)
+        body = self.fake.requests[-1][1]
+        self.assertEqual([p.get('prompt_cache_breakpoint') for p in body['input'][0]['content']], [None, {'mode': 'explicit'}, None])
+        self.assertEqual(body['prompt_cache_options'], {'mode': 'explicit'})
+        providers.generate_json('openai', 'system', ['task'], SCHEMA)  # nothing marked, nothing stored
+        self.assertEqual((self.fake.requests[-1][1]['prompt_cache_options'], 'breakpoint' in str(self.fake.requests[-1][1]['input'])), ({'mode': 'explicit'}, False))
+        providers.generate_json('openai', 'system', [data, 'task'], SCHEMA, model='gpt-5.5')  # it knows neither
+        self.assertNotIn('prompt_cache_options', self.fake.requests[-1][1])
+        self.assertNotIn('breakpoint', str(self.fake.requests[-1][1]['input']))
         data.since -= providers.CACHE_SECONDS  # too late to be read again
         providers.generate_json('claude', 'system', [data], SCHEMA)
         self.assertNotIn('cache_control', str(self.fake.requests[-1][1]))
@@ -189,6 +197,29 @@ class Requests(unittest.TestCase):
     def test_a_voice_that_is_no_longer_served_is_not_offered(self):
         with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.dict(providers.TTS_MODELS, openai='gpt-4o-mini-tts'):
             self.assertEqual([providers.speakers(day) for day in ('2027-01-05', '2027-01-06')], [['gemini', 'openai'], ['gemini']])
+
+    def test_slower_answers_for_half_the_price(self):
+        said, calls = [], []
+
+        def slow(provider, request, flex=None):
+            said.append(flex)
+            if flex and len(said) == 1:
+                raise RuntimeError('busy')
+            return usual(provider, request, flex)
+        usual, spare = providers.call_now, providers.Spare(time.time() + 300)
+        with mock.patch.object(providers, 'call_now', slow), providers.unhurried(spare), providers.metered(calls.append):
+            with self.assertLogs(level='WARNING'):
+                providers.generate_json('openai', 'system', ['x'], SCHEMA)  # refused, then in the ordinary way
+            providers.generate_json('openai', 'system', ['x'], SCHEMA)
+            self.assertEqual(self.fake.requests[-1][1]['service_tier'], 'flex')
+            providers.generate_json('gemini', 'system', ['x'], SCHEMA)
+            self.assertEqual(self.fake.requests[-1][1]['serviceTier'], 'flex')
+            providers.generate_json('claude', 'system', ['x'], SCHEMA)
+            spare.until = time.time() + 5
+            providers.generate_json('openai', 'system', ['x'], SCHEMA)
+        self.assertEqual([bool(f) for f in said], [True, False, True, True, False, False])
+        self.assertEqual([c['batch'] for c in calls], [False, True, True, False, False])
+        self.assertEqual(spare.waited, 0)
 
     def test_speech_waits_for_the_limit_per_minute(self):
         self.fake.failures = [(429, 'GenerateRequestsPerMinutePerProjectPerModel')] * 2

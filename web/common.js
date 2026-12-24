@@ -44,13 +44,13 @@ export function forecast(e, film, cheap = false) {
   if (!all[1]) return 'AIを使わないので、費用はかかりません。';
   return `費用の目安: ${about(all)}` + (film ? `（資料 ${about(text)}、動画 ${about(e.video)}）` : '');
 }
-export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答'};
+export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答', checker_trial: '確認のAIの比較'};
 export const cost = (u, rate) => (u.usd ? about([u.usd * rate, u.usd * rate]) : u.unknown ? '' : '0円') + (u.unknown ? '（料金の分からない分を除く）' : '');
 export function usageRows(usage, rate) {
   const n = v => v.toLocaleString('ja-JP');
   return el('ul', {class: 'stack'}, Object.entries(usage).map(([key, u]) => {
     const [step, model, batch] = key.split('/');
-    return el('li', {}, `${WORK[step] || step}（${model}${batch ? '、割安プラン' : ''}）${u.calls}回　${cost(u, rate)}`,
+    return el('li', {}, `${WORK[step] || step}（${model}${batch ? '、半額の処理' : ''}）${u.calls}回　${cost(u, rate)}`,
       el('div', {class: 'muted'}, u.seconds ? `音声 ${Math.round(u.seconds)}秒` : `入力 ${n(u.input)}${u.cached ? `（うち割引 ${n(u.cached)}）` : ''}、出力 ${n(u.output)}トークン`));
   }));
 }

@@ -16,7 +16,7 @@ from .feedback import flight_name
 from .taf import JST
 
 YEN = float(os.environ.get('CAVOK_YEN') or 162)  # for one US dollar
-CHECKED = '2026-12-24'  # when the prices below were last looked up
+CHECKED = '2026-12-25'  # when the prices below were last looked up
 BATCH = 0.5  # all three services
 # US dollars for a million tokens: (from which day, input, read again from the cache, stored in the cache, output).
 # Gemini's price for what is read again could not be confirmed, so it counts in full.
@@ -24,7 +24,7 @@ PRICES = {
     'claude-opus-5-6': [('', 4, 0.2, 5, 20)], 'claude-opus-5-5': [('', 4, 0.2, 5, 20)],
     'claude-opus-5': [('', 5, 0.5, 6.25, 25)], 'claude-opus-4-8': [('', 5, 0.5, 6.25, 25)],
     'claude-sonnet-5-6': [('', 2, 0.1, 2.5, 10)], 'claude-sonnet-5-5': [('', 2, 0.1, 2.5, 10)],
-    'gpt-5.5': [('', 5, 0.5, 5, 30)],
+    'gpt-6.1-sol': [('', 2, 0.1, 2.5, 10)], 'gpt-6.1-terra': [('', 1, 0.05, 1.25, 5)], 'gpt-5.5': [('', 5, 0.5, 5, 30)],
     'gemini-3.8-flash': [('', 0.75, 0.75, 0.75, 3.75), ('2027-01-01', 1.5, 1.5, 1.5, 7.5)],
     'gemini-3.8-flash-tts': [('', 0.5, 0.5, 0.5, 9), ('2027-01-01', 1, 1, 1, 18)],
 }
@@ -60,15 +60,20 @@ def shape(body):
     return [k for k, on in (('detail', body.get('detail')), ('return', body.get('return') is not None), ('helicopter', body.get('aircraft') == 'helicopter')) if on]
 
 
-METHOD = '3'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
+METHOD = '4'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
 
 
 def kind(ai, body):
     return '/'.join([METHOD, ai['writer'], ai['checker'], ai.get('quality') or 'standard', '+'.join(shape(body))])
 
 
-def guess(ai, body, batch):
-    """(US dollars without a revision, with as many as the quality allows), or None for a model without a known price."""
+def kind_of(status):
+    """One that only brings an earlier document up to date is no example for the next estimate."""
+    return kind(status['ai'], status['request']) + ('/since' if status.get('since') else '')
+
+
+def guess(ai, body, batch, flex=False):
+    """flex: with the slower service where there is one. (US dollars without a revision, with as many as the quality allows), or None for a model without a known price."""
     writer, checker, quality = ai['writer'], ai['checker'], ai.get('quality') or 'standard'
     parts = ['', *shape(body)]
     rows = [SENT[k] for k in parts]
@@ -79,11 +84,11 @@ def guess(ai, body, batch):
         size = CLAUDE_TEXT if provider == 'claude' else 1
         common = text * size + (pixels if provider == 'claude' else pictures * PICTURE[provider])
         return dollars({'model': model, 'input': common + more * size, 'cached': common if cached else 0, 'written': common if written else 0,
-                        'output': out * size + thinking, 'batch': batch})
+                        'output': out * size + thinking, 'batch': batch or flex and provider in providers.FLEX})
     how = providers.writing(writer, quality)
     model, thinking = how.get('model') or providers.MODELS[writer], THINKING['standard' if 'model' in how else quality]
-    check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept) if checker != 'none' else 0
-    first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer == 'claude'), check(False)]
+    check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept, written=not again and kept and checker != 'gemini') if checker != 'none' else 0
+    first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer != 'gemini'), check(False)]
     again = [call(writer, model, WRITTEN, PART, thinking / 2, cached=kept), check(True)] if checker != 'none' else [0]
     if None in first:
         return None
@@ -143,7 +148,7 @@ class Spending:
         usd = dollars(call, day)
         with self.connect() as db:
             db.execute('INSERT INTO call(at,month,person,did,flight,kind,step,provider,model,batch,input,cached,written,output,seconds,usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (now, day[:7], providers.payer(), status['id'], flight_name(req, {k: {'name': v} for k, v in (req.get('names') or {}).items()}), kind(status['ai'], req),
+                       (now, day[:7], providers.payer(), status['id'], flight_name(req, {k: {'name': v} for k, v in (req.get('names') or {}).items()}), kind_of(status),
                         call['step'], call['provider'], call['model'], bool(call.get('batch')), call['input'], call['cached'], call['written'], call['output'], call.get('seconds'), usd))
         return usd
 
@@ -155,9 +160,9 @@ class Spending:
         return [r['usd'] for r in rows if r['usd'] and not r['unknown']]
 
     def estimate(self, ai, body, person, film=None):
-        """For the screen, in yen: {'normal': [least, most], 'cheap': [...], 'video': [...], 'from': how many past documents it rests on}. None where no price is known."""
+        """For the screen, in yen: {'normal': [least, most], 'cheap': [...], 'spare': [...] (planned, with the slower service), 'video': [...], 'from': how many past documents it rests on}. None where no price is known."""
         told = lambda pair: pair and [round(v * YEN) for v in pair]
-        out = {'yen': YEN, 'checked': CHECKED, 'from': 0, 'normal': [0, 0], 'cheap': [0, 0], 'video': told(guess_film(ai, film)) if film else [0, 0]}
+        out = {'yen': YEN, 'checked': CHECKED, 'from': 0, 'normal': [0, 0], 'cheap': [0, 0], 'spare': [0, 0], 'video': told(guess_film(ai, film)) if film else [0, 0]}
         if ai['writer'] == 'none':
             return out
         past = self.past(person, kind(ai, body))
@@ -166,7 +171,9 @@ class Spending:
             out['from'] = len(past)
         else:
             normal, cheap = guess(ai, body, False), guess(ai, body, True)
-        return {**out, 'normal': told(normal), 'cheap': told(cheap)}
+        usual, slower = guess(ai, body, False), guess(ai, body, False, True)
+        spare = normal and usual and slower and [n * s / u for n, s, u in zip(normal, slower, usual)]
+        return {**out, 'normal': told(normal), 'cheap': told(cheap), 'spare': told(spare)}
 
     def book(self, person, month=None):
         """One month of a person's calls, by document and by company."""
