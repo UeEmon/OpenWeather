@@ -85,6 +85,7 @@ def spoken(text):
     text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
     text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
