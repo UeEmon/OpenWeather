@@ -80,13 +80,11 @@ def changed(old, new):
     return out
 
 
-def answer(documents, did, question, generate=providers.generate_json, stream=providers.stream_text, get=charts.http_get, who='hiyori'):
+def answer(documents, did, question, generate=providers.generate_json, stream=providers.stream_text, get=charts.http_get):
     """Yield events for the screen and keep the finished exchange with the document."""
     question = re.sub(r'\s+', ' ', str(question or '')).strip()
     if not question or len(question) > MAX_QUESTION:
         raise RequestError(f'質問は1〜{MAX_QUESTION}文字で入れてください。')
-    if who not in GUIDES:
-        raise RequestError('答える人の指定が正しくありません。')
     folder = documents.folder(did)
     document = read_json(folder / 'document.json')
     if not document:
@@ -96,7 +94,7 @@ def answer(documents, did, question, generate=providers.generate_json, stream=pr
         raise RequestError(f'1つの資料への質問は{MAX_ROUNDS}件までです。新しい資料を作ってください。')
     if not busy.acquire(blocking=False):
         raise RequestError('ほかの質問に答えています。少し待ってから、もう一度お試しください。')
-    return _answer(documents, folder, document, chat, question, who, generate, stream, get)
+    return _answer(documents, folder, document, chat, question, documents.status(did)['guide'], generate, stream, get)
 
 
 def _answer(documents, folder, document, chat, question, who, generate, stream, get):

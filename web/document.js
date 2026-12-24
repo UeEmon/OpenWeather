@@ -1,7 +1,7 @@
-import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage, voices, voiceOf} from './common.js';
+import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage, sound} from './common.js';
 import {rate, rated} from './rate.js';
 import {tafBox} from './taf.js';
-import {GUIDES, chosen, chooser, face, signed} from './guides.js';
+import {GUIDES, face, onDuty, signed} from './guides.js';
 
 header('/');
 const id = new URLSearchParams(location.search).get('id') || '', base = `/api/documents/${id}/`;
@@ -10,7 +10,7 @@ const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '
 for (let i = 1; i <= 5; i++) { ROLES[`stop${i}`] = `経由${i}`; ROLES[`return_stop${i}`] = `復路経由${i}`; }
 const LETTERS = 'ABCDEF', OFFERS = 3;  // as on the map: the way back goes on with D
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
-let tafs = {}, doc, facts, charts, passages, ai, step, usage, dollar, planFilm, stations = {};
+let tafs = {}, doc, facts, charts, passages, ai, step, usage, dollar, planFilm, guide, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
 // Documents made before VMC and IMC were judged keep the American categories they were written with.
@@ -185,6 +185,7 @@ function planned() {
   if (q.alternate) body.alternate = end('alternate');
   if (q.return) body.return = {...q.return};
   if (planFilm) body.video = planFilm;
+  if (guide) body.guide = guide;
   return body;
 }
 
@@ -315,10 +316,10 @@ function trialBox(trial) {
 }
 
 function film(video) {
-  const box = el('div', {class: 'stack', id: 'video'}), pick = name => el('select', {'aria-label': name, style: 'width:auto;margin:0'}), voice = pick('音声'), length = pick('長さ');
+  const box = el('div', {class: 'stack', id: 'video'}), pick = name => el('select', {'aria-label': name, style: 'width:auto;margin:0'}), said = el('p', {class: 'muted'}), length = pick('長さ');
   const make = el('button', {class: 'button', onclick: async () => {
     make.disabled = true;
-    try { await api(`documents/${id}/video`, {...voiceOf(voice), length: length.value || 'standard'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
+    try { await api(`documents/${id}/video`, {length: length.value || 'standard'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
   }}, video?.step === 'done' ? '動画を作り直す' : 'ブリーフィング動画を作る');
   if (video && !['done', 'failed'].includes(video.step)) {
     box.append(el('p', {class: 'working', role: 'status'}, `動画: ${video.label}${video.progress ? `（${video.progress[0]}/${video.progress[1]}）` : ''}`));
@@ -333,10 +334,10 @@ function film(video) {
     if (list.length) box.append(el('ol', {class: 'chapters'}, list.map(c => el('li', {}, el('button', {type: 'button', onclick: () => { player.currentTime = c.start + 0.05; player.play(); }}, el('span', {}, time(c.start)), c.title)))),
       el('details', {}, el('summary', {}, '読み原稿を見る'), list.map(c => [el('h4', {}, c.title), el('p', {}, c.text)]), el('p', {class: 'muted'}, `原稿: ${video.script_by}`)));
   }
-  const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {...voiceOf(voice), length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
-  length.onchange = voice.onchange = ask;
-  box.append(fee, el('div', {class: 'row'}, length, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
-  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voices(voice, o, video?.speaker ? `${video.voice}/${video.speaker}` : video?.voice); ask(); });
+  const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
+  length.onchange = ask;
+  box.append(said, fee, el('div', {class: 'row'}, length, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
+  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); said.textContent = sound(o, GUIDES[guide]?.name); ask(); });
   return box;
 }
 
@@ -365,15 +366,11 @@ const shots = list => list?.some(c => c.available) && el('div', {class: 'shots'}
 const used = entry => entry.docs?.length > 0 && el('details', {}, el('summary', {}, `調べた参考資料 ${entry.docs.length}件`), entry.docs.map(passage));
 const prose = (value, extra) => value.split(/\n\s*\n/).map(part => el('p', {}, part.split(/(\[[a-z]+:[A-Za-z0-9-]+(?:\]|$)|\[(?:upper|detour)(?:-return)?\])/).map(bit => /^\[[a-z]+(-return)?(:|\])/.test(bit) ? cite(bit.replace(/[[\]]/g, ''), extra) : bit)));
 
-let who = chosen();
-// The button that opens the questions on a small screen shows who will answer.
-const openers = () => $('.open-ask')?.replaceChildren(face(who), GUIDES[who].name + 'に質問する');
-
 function ask(chat) {
   const talk = el('div', {class: 'talk', 'aria-live': 'polite'}), input = el('textarea', {'aria-label': '質問', rows: '1', maxLength: 500, placeholder: '質問を入れる'}), send = el('button', {class: 'button main'}, '聞く');
   const first = doc.result.points[0];
   const hints = [first && `「${first.title}」の原因を、天気図で説明して`, `${doc.airports.arrival.name}の天気は、到着が1時間遅れるとどう変わる？`, '計画高度で揺れや着氷に注意する区間は？'].filter(Boolean);
-  const panel = el('aside', {class: 'ask', 'aria-label': 'AIへの質問'}, el('header', {}, el('h2', {}, 'AIに質問する'), el('button', {type: 'button', class: 'button plain close-ask', onclick: () => panel.classList.remove('open')}, '閉じる')), chooser(key => { who = key; openers(); }), talk,
+  const panel = el('aside', {class: 'ask', 'aria-label': 'AIへの質問'}, el('header', {}, face(guide), el('h2', {}, GUIDES[guide].name + 'に質問する'), el('button', {type: 'button', class: 'button plain close-ask', onclick: () => panel.classList.remove('open')}, '閉じる')), talk,
     el('form', {onsubmit: event => { event.preventDefault(); if (input.value.trim() && !send.disabled) question(input.value.trim()); }}, el('div', {class: 'row'}, input, send)));
   const intro = el('div', {class: 'stack'}, el('p', {}, '気象図と参考資料を開きながら、この資料への質問に答えます。'), el('div', {class: 'hints'}, hints.map(h => el('button', {type: 'button', onclick: () => question(h)}, h))));
   talk.append(...(chat.length ? chat.map(answered) : [intro]));
@@ -382,7 +379,7 @@ function ask(chat) {
   async function question(q) {
     intro.remove();
     send.disabled = true;
-    const entry = {question: q, answer: '', charts: [], docs: [], who};
+    const entry = {question: q, answer: '', charts: [], docs: [], who: guide};
     const step = el('p', {class: 'working'}, '質問を送っています'), seen = el('div'), pictures = el('div'), words = el('div', {class: 'a'}), rest = el('div');
     const box = el('article', {}, el('p', {class: 'q'}, q), el('div', {class: 'a'}, signed(entry.who), seen, pictures, words, step, rest));
     talk.append(box);
@@ -397,7 +394,7 @@ function ask(chat) {
       done: e => box.replaceWith(answered(e.entry)),
     };
     try {
-      const response = await fetch(base + 'ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q, who: entry.who})});
+      const response = await fetch(base + 'ask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q})});
       if (!response.ok) throw Error((await response.json()).error);
       input.value = '';
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -472,6 +469,7 @@ function render(status) {
   usage = status.usage;
   dollar = status.yen;
   planFilm = status.film;
+  guide = status.guide;
   facts = new Map(doc.facts.map(f => [f.id, f]));
   charts = new Map(doc.charts.map(c => [c.id, c]));
   passages = new Map(doc.library.map(p => [p.id, p]));
@@ -484,7 +482,7 @@ function render(status) {
       el('p', {}, `${doc.back ? '往路　' : ''}${clock(r.etd)} 出発　${clock(r.eta)} 到着${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}　${doc.distance_nm}NM${doc.airports.alternate ? '　代替 ' + doc.airports.alternate.name : ''}`),
       doc.route_text && r.waypoints.length > 0 && el('p', {class: 'muted'}, 'ルート ' + doc.route_text),
       doc.back && [el('p', {}, `復路　${clock(r.return.etd)} 出発　${clock(r.return.eta)} 到着${r.return.altitude_ft ? '　' + level(r.return.altitude_ft) : ''}　${doc.back.distance_nm}NM`), r.return.waypoints.length > 0 && el('p', {class: 'muted'}, '復路のルート ' + doc.back.route_text)],
-      el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`),
+      el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`), onDuty(guide),
       el('div', {id: 'news', class: 'no-print', 'aria-live': 'polite'}, status.step === 'failed' ? failure(status.error) : status.step !== 'done' ? el('div', {class: 'notice'}, el('p', {}, el('b', {}, '電文・気象図・規則による注意点を先に出しています。')), el('p', {class: 'working'}, status.label), el('p', {}, '解析と解説は、できたら加えます。')) : el('p', {class: 'working'}, '新しい発表を確かめています'))),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
@@ -506,8 +504,7 @@ function render(status) {
       el('p', {}, 'この資料は意思決定を助ける参考情報です。運航の判断は、気象庁と航空局の正式な情報で行ってください。'),
       el('p', {class: 'credit'}, '電文: 気象庁ほか（NOAA/NWS Aviation Weather Center経由）。上空の予報: Open-Meteo。気象図・解説: 気象庁ホームページの公共データを加工して作成。'))),
     panel);
-  document.body.append(el('button', {class: 'button main open-ask no-print', onclick: () => { panel.classList.add('open'); }}));
-  openers();
+  document.body.append(el('button', {class: 'button main open-ask no-print', onclick: () => { panel.classList.add('open'); }}, face(guide), GUIDES[guide].name + 'に質問する'));
 }
 
 async function load() {

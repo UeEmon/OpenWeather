@@ -18,7 +18,7 @@ import time
 import wave
 from pathlib import Path
 
-from . import batches
+from . import batches, guides
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
@@ -38,18 +38,6 @@ TTS_MODELS = {
     'openai': os.environ.get('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
     'gemini': os.environ.get('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
 }
-TTS_VOICES = {
-    'openai': os.environ.get('OPENAI_TTS_VOICE', 'onyx'),
-    'gemini': os.environ.get('GEMINI_TTS_VOICE', 'Charon'),
-}
-# The voices to choose from. Google tells the sex and the manner of its voices; OpenAI tells neither.
-VOICES = {
-    'gemini': {'Charon': '男性・説明向き', 'Iapetus': '男性・明瞭', 'Orus': '男性・きっぱり', 'Algieba': '男性・なめらか', 'Schedar': '男性・むらのない調子',
-               'Kore': '女性・きっぱり', 'Erinome': '女性・明瞭', 'Despina': '女性・なめらか', 'Sulafat': '女性・温かい', 'Gacrux': '女性・大人びた'},
-    'openai': {'onyx': '', 'cedar': '', 'marin': '', 'coral': ''},
-}
-for _name, _voice in TTS_VOICES.items():
-    VOICES[_name].setdefault(_voice, '')  # the operator's own choice
 TTS_ENDS = {'gpt-4o-mini-tts': '2027-01-06'}  # the day on which the service stops a model
 KEYS = {
     'claude': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
@@ -487,9 +475,9 @@ def wav_bytes(pcm, rate, channels=1, width=2):
 
 
 def speak(provider, text, voice=None):
-    """Return WAV bytes of synthetic speech for text. voice: one of VOICES, else the usual one."""
+    """Return WAV bytes of synthetic speech for text. voice: a name the provider knows, else that of the first guide."""
     need(provider)
-    voice = voice or TTS_VOICES[provider]
+    voice = voice or next(iter(guides.VOICES.values()))[provider]
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(

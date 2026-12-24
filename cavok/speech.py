@@ -159,7 +159,7 @@ def keeping(folder, synth=None, readings=None, voice=None):
         if engine == 'none':
             return synth(engine, text)
         text = spots.read_aloud(text, readings)
-        chosen = (engine, providers.TTS_MODELS.get(engine), voice or providers.TTS_VOICES.get(engine), text)
+        chosen = (engine, providers.TTS_MODELS.get(engine), voice, text)
         kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
         if not kept.exists():
             folder.mkdir(exist_ok=True)
@@ -174,9 +174,9 @@ def forget(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def credit(engine):
+def credit(engine, name):
     if engine in providers.LABELS:
-        return f'音声: {providers.LABELS[engine]}によるAI合成音声'
+        return f'音声: {providers.LABELS[engine]}によるAI合成音声（担当 {name}）'
     return '音声なし（字幕のみ）'
 
 

@@ -11,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, batches, charts, documents, feedback, forecaster, guides, providers, script, server, taf, trial, video
+from cavok import analysis, batches, charts, documents, feedback, forecaster, guides, providers, script, server, speech, taf, trial, video
 from cavok.__main__ import App
 from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
@@ -375,23 +375,35 @@ class EndToEnd(Running):
         self.assertTrue(forecaster.busy.acquire(blocking=False))
         forecaster.busy.release()
 
-    def test_the_chosen_guide_answers_and_signs(self):
-        did, sent = self.made(), []
+    def test_who_briefs_is_chosen_or_drawn_and_answers(self):
+        self.assertEqual(self.call('/api/documents', {**PLAN, 'guide': 'nobody'})[0], 400)
+        with mock.patch('cavok.guides.secrets.choice', return_value='aoto') as draw:
+            anyone, same = self.made(), json.loads(self.call('/api/documents', {**PLAN, 'guide': 'nagisa'})[1])['id']
+            draw.assert_called_once()
+        self.app.documents.build(same)
+        self.assertEqual([self.app.documents.status(d)['guide'] for d in (anyone, same)], ['aoto', 'nagisa'])
+        self.assertEqual(self.app.documents.submit(PLAN, since=same)['guide'], 'nagisa')  # brought up to date by the same one
+        sent = []
 
         def stream(provider, system, parts):
             sent.append(parts[-1])
             yield '答え'
-        ask = lambda **who: list(forecaster.answer(self.app.documents, did, '霧は?', lambda *a: ({'charts': [], 'queries': [], 'rules': [], 'airports': []}, 'm'), stream, lambda url: (png(), 1766360000), **who))[-1]['entry']
+        ask = lambda did: list(forecaster.answer(self.app.documents, did, '霧は?', lambda *a: ({'charts': [], 'queries': [], 'rules': [], 'airports': []}, 'm'), stream, lambda url: (png(), 1766360000)))[-1]['entry']
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
-            entries = [ask(), ask(who='nagisa')]
-        self.assertEqual([e['who'] for e in entries], ['hiyori', 'nagisa'])
+            entries = [ask(anyone), ask(same)]
+        self.assertEqual([e['who'] for e in entries], ['aoto', 'nagisa'])
         self.assertIn('「なぎさ」', sent[1])
-        self.assertEqual(sent[0].replace('ひより', 'なぎさ'), sent[1])  # nothing but the name differs
-        found = self.app.documents.read(did)
-        self.assertEqual(feedback.part(found, 'answer-' + entries[0]['at'])[0], 'ひよりの回答「霧は?」')
-        self.assertEqual(self.call(f'/api/documents/{did}/ask', {'question': '霧は?', 'who': 'nobody'})[0], 400)
-        code, raw, _ = self.call(f'/api/documents/{did}/ask', {'question': '霧は?', 'who': 'akane'})
-        self.assertEqual((code, json.loads(raw.splitlines()[-1])['entry']['who']), (200, 'akane'))
+        self.assertEqual(sent[0].replace('あおと', 'なぎさ'), sent[1])  # nothing but the name differs
+        self.assertEqual(feedback.part(self.app.documents.read(same), 'answer-' + entries[1]['at'])[0], 'なぎさの回答「霧は?」')
+
+    def test_a_document_from_before_the_guides_gets_one_for_good(self):
+        did = self.made()
+        path = self.app.documents.root / did / 'status.json'
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text(encoding='utf-8')).items() if k != 'guide'}), encoding='utf-8')
+        again = lambda: documents.Documents(self.app.documents.root, self.app.store, self.app.library).status(did)['guide']
+        given = again()
+        self.assertIn(given, guides.GUIDES)
+        self.assertEqual({again() for _ in range(5)}, {given})
 
     def test_every_guide_has_a_name_and_a_picture_on_the_screen(self):
         screen = (server.WEB / 'guides.js').read_text(encoding='utf-8')
@@ -400,6 +412,8 @@ class EndToEnd(Running):
             code, raw, headers = self.call(f'/{key}.svg')
             self.assertEqual((code, headers['Content-Type'].split(';')[0]), (200, 'image/svg+xml'))
             self.assertIn(name.encode(), raw)
+        for engine in providers.TTS_MODELS:  # six different voices
+            self.assertEqual(len({guides.VOICES[key][engine] for key in guides.GUIDES}), len(guides.GUIDES))
 
     def test_forecaster_looks_up_rules_only_when_they_are_needed(self):
         did = self.made()
@@ -491,19 +505,22 @@ class EndToEnd(Running):
             self.app.documents.trial(did)
         self.assertEqual(self.app.documents.status(did)['trial']['step'], 'done')
 
-    def test_the_voice_of_the_video(self):
-        did = self.made()
+    def test_the_video_has_the_voice_of_who_briefs(self):
+        did = json.loads(self.call('/api/documents', {**PLAN, 'guide': 'asahi'})[1])['id']
         self.app.documents.build(self.app.documents.jobs.get_nowait()[1])
         with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.object(providers, 'speakers', return_value=['gemini']):
-            self.assertIn('Kore', json.loads(self.call('/api/options')[1])['voice']['speakers']['gemini']['choices'])
-            for body in ({'voice': 'gemini', 'speaker': 'onyx'}, {'voice': 'gemini', 'speaker': ['Kore']}, {'voice': 'openai', 'speaker': 'onyx'}):
-                self.assertEqual(self.call(f'/api/documents/{did}/video', body)[0], 400, body)
-            self.assertEqual(documents.choose_film({'voice': 'gemini'})['speaker'], providers.TTS_VOICES['gemini'])
-            self.assertEqual(self.call(f'/api/documents/{did}/video', {'voice': 'gemini', 'speaker': 'Kore'})[0], 202)
+            self.assertEqual(json.loads(self.call('/api/options')[1])['voice']['default'], 'gemini')
+            self.assertEqual(self.call(f'/api/documents/{did}/video', {'voice': 'openai'})[0], 400)
+            self.assertEqual(documents.choose_film({'voice': 'gemini', 'speaker': 'Kore'}), {'voice': 'gemini', 'length': 'standard'})  # planned while it was a choice
+            self.assertEqual(self.call(f'/api/documents/{did}/video', {'length': 'short'})[0], 202)
             with mock.patch.object(video, 'make', return_value={}) as make:
                 self.app.documents.film(*self.app.documents.jobs.get_nowait()[1:])
-        self.assertEqual((make.call_args[0][2], make.call_args[0][-1]), ('gemini', 'Kore'))
-        self.assertEqual(self.app.documents.status(did)['video']['speaker'], 'Kore')
+        self.assertEqual((make.call_args[0][2], make.call_args[0][-1]), ('gemini', 'asahi'))
+        spoken = []
+        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, voice: spoken.append(voice) or bytes(48000)), mock.patch.object(speech.providers, 'available', return_value=['gemini']):
+            document, folder = documents.read_json(self.app.documents.folder(did) / 'document.json'), self.app.documents.folder(did)
+            video.make(document, folder, 'gemini', 'short', guide='asahi')
+        self.assertEqual(set(spoken), {guides.VOICES['asahi']['gemini']})
 
     def test_a_video_is_made_checked_and_described(self):
         did = self.made()

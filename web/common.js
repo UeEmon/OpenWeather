@@ -54,16 +54,10 @@ export function usageRows(usage, rate) {
       el('div', {class: 'muted'}, u.seconds ? `音声 ${Math.round(u.seconds)}秒` : `入力 ${n(u.input)}${u.cached ? `（うち割引 ${n(u.cached)}）` : ''}、出力 ${n(u.output)}トークン`));
   }));
 }
-// One list of every voice of every AI. Its value is 'AI/voice', or 'none'.
-export function voices(select, ai, last) {
-  const {choices, speakers, default: usual} = ai.voice, held = Object.entries(speakers).flatMap(([k, s]) => Object.keys(s.choices).map(v => `${k}/${v}`));
-  select.replaceChildren(...choices.map(k => k === 'none' ? el('option', {value: k}, 'なし（字幕のみ）') : el('optgroup', {label: ai.labels[k] + (speakers[k].until ? `（${speakers[k].until.replaceAll('-', '/')}に提供終了）` : '')},
-    Object.entries(speakers[k].choices).map(([v, told]) => el('option', {value: `${k}/${v}`}, v + (told && `（${told}）`))))));
-  select.value = last === 'none' || held.includes(last) ? last : usual === 'none' ? usual : `${usual}/${speakers[usual].default}`;
-}
-export function voiceOf(select) {
-  const [voice, speaker] = (select.value || 'none').split('/');
-  return {voice, ...(speaker && {speaker})};
+// How the video will sound: the voice belongs to who briefs, so there is nothing to choose.
+export function sound(ai, name) {
+  const {default: usual, until} = ai.voice, whose = name ? `${name}の声` : '担当の声';
+  return usual === 'none' ? '音声を作れるAIのキーがないため、字幕だけの動画になります。' : `音声は、${whose}です（${ai.labels[usual]}の合成音声）。` + (until[usual] ? `${ai.labels[usual]}の音声は${until[usual].replaceAll('-', '/')}に提供が終わります。` : '');
 }
 export const failure = error => el('p', {class: 'error', role: 'alert'}, error.message || String(error));
 

@@ -13,6 +13,7 @@ from xml.sax.saxutils import escape
 
 from . import script, speech
 from .flight import ROLES, feet, jst, ways, when_of
+from .guides import GUIDES, VOICES
 from .mapsvg import FONT
 from .taf import JST
 
@@ -390,8 +391,8 @@ def check(path, seconds):
     run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], 300)
 
 
-def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None, speaker=None):
-    """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, speaker: which of its voices."""
+def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None, guide='hiyori'):
+    """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, guide: whose voice it is."""
     kept = folder / 'speech'  # the script and the finished speech stay until the video is done, so another try goes on from there
     kept.mkdir(exist_ok=True)
     progress('writing')
@@ -400,11 +401,11 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     if not about['note']:
         draft.write_text(json.dumps([listed, about], ensure_ascii=False), encoding='utf-8')
     credit = f"{about['by']['label']}（{about['by']['model']}）" + (f"、確認 {about['checked']}" if about['checked'] else '') if about['by'] else 'データから規則で作成'
-    document = {**document, 'voice_credit': speech.credit(voice), 'script_credit': credit}
+    document = {**document, 'voice_credit': speech.credit(voice, GUIDES[guide]), 'script_credit': credit}
     wav, made = folder / 'narration.wav', []
     try:
         progress('speaking', 0, len(listed))
-        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), voice=speaker), lambda n: progress('speaking', n, len(listed)))
+        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), voice=VOICES[guide].get(voice)), lambda n: progress('speaking', n, len(listed)))
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'

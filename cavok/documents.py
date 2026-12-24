@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, trial, typed, video
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, spending, spots, trial, typed, video
 from .flight import RequestError
 from .taf import JST
 
@@ -47,7 +47,7 @@ def options():
             'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none']),
-                      'speakers': {k: {'default': providers.TTS_VOICES[k], 'choices': providers.VOICES[k], 'until': providers.TTS_ENDS.get(providers.TTS_MODELS[k])} for k in speakers}},
+                      'until': {k: providers.TTS_ENDS.get(providers.TTS_MODELS[k]) for k in speakers}},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
             'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
 
@@ -72,7 +72,7 @@ WANTED = ('writer', 'checker', 'quality')
 
 
 def take_wishes(body):
-    """Split what the screen sent into the flight plan, the AIs and the video ({'voice', 'length', 'speaker'}, or None for none). Call it inside providers.paid_by."""
+    """Split what the screen sent into the flight plan, the AIs and the video ({'voice', 'length'}, or None for none). Call it inside providers.paid_by."""
     if not isinstance(body, dict):
         raise RequestError('飛行計画の形式が不正です。')
     plan = dict(body)
@@ -80,18 +80,26 @@ def take_wishes(body):
     return plan, ai, None if film is None else choose_film(film)
 
 
+def take_guide(body):
+    """Split what the screen sent into the rest and who briefs, or None when that was left open."""
+    if not isinstance(body, dict):
+        raise RequestError('飛行計画の形式が不正です。')
+    body = dict(body)
+    wanted = body.pop('guide', None) or None
+    try:
+        return body, wanted and guides.assign(wanted)
+    except ValueError as exc:
+        raise RequestError(str(exc)) from None
+
+
 def choose_film(data):
     data = dict(data) if isinstance(data, dict) else data
     length = (data.pop('length', None) if isinstance(data, dict) else None) or 'standard'
     if length not in script.LENGTHS:
         raise RequestError('動画の長さの指定が不正です。')
-    speaker = data.pop('speaker', None) if isinstance(data, dict) else None
-    voice = choose(data, ('voice',))['voice']
-    if voice == 'none':
-        return {'voice': voice, 'length': length}
-    if speaker is not None and speaker not in list(providers.VOICES[voice]):
-        raise RequestError('声の指定が不正です。')
-    return {'voice': voice, 'length': length, 'speaker': speaker or providers.TTS_VOICES[voice]}
+    if isinstance(data, dict):
+        data.pop('speaker', None)  # planned while the voice was still a choice
+    return {'voice': choose(data, ('voice',))['voice'], 'length': length}
 
 
 def write_json(path, data):
@@ -128,6 +136,8 @@ class Documents:
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
+            if item.get('guide') not in guides.GUIDES:  # from before every document had one
+                self.status(item['id'], guide=guides.assign())
             if item['step'] not in ('done', 'failed'):
                 self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
             if (item.get('trial') or {}).get('step') == 'running':
@@ -199,12 +209,14 @@ class Documents:
         until: epoch seconds up to which the AIs may take their time for half the price (batches).
         spare: the same for an answer at once that is only slower (flex). since: id of the document that this one brings up to date.
         """
+        body, guide = take_guide(body)
         with providers.paid_by(owner):
             body, ai, film = take_wishes(body)
         req = flight.validate(body)
+        guide = guide or since and self.status(since).get('guide') or guides.assign()
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
-        status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai,
+        status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai, guide=guide,
                              **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}),
                              **({'spare': spare} if spare else {}), **({'since': since} if since else {}))
         try:
@@ -375,7 +387,7 @@ class Documents:
         document = read_json(folder / 'document.json')
         document['spots'] = spots.of_flight(self.spots.active(), document)  # a reading put right since then counts
         made = video.make(document, folder, wanted['voice'], wanted['length'], usable(ai['writer']), usable(ai['checker']),
-                          lambda step, *done: update(step, progress=list(done) or None), wanted.get('speaker'))
+                          lambda step, *done: update(step, progress=list(done) or None), self.status(did)['guide'])
         update('done', created_at=now_jst(), **made)
 
     def prune(self):

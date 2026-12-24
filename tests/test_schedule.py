@@ -118,6 +118,17 @@ class Planned(unittest.TestCase):
                 with self.assertRaises(RequestError, msg=bad):
                     self.add(**bad)
 
+    def test_one_guide_keeps_a_briefing(self):
+        pid = self.add(guide='akane')
+        with mock.patch('cavok.guides.secrets.choice', return_value='aoto'):
+            drawn = self.add()
+        self.assertEqual([self.one(p)['guide'] for p in (pid, drawn)], ['akane', 'aoto'])
+        for p in (pid, drawn, drawn):
+            self.plans.act(p, 'now', {})
+            self.assertEqual(self.app.documents.status(self.one(p)['building'])['guide'], self.one(p)['guide'])
+        with self.assertRaises(RequestError):
+            self.add(guide='nobody')
+
     def test_a_video_is_asked_for_with_the_plan(self):
         pid, plain = self.add(video={'voice': 'none', 'length': 'short'}), self.add()
         self.assertEqual(self.one(pid)['wishes']['video'], {'voice': 'none', 'length': 'short'})
