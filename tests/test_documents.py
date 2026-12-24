@@ -11,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, batches, charts, documents, forecaster, providers, script, server, taf, video
+from cavok import analysis, batches, charts, documents, feedback, forecaster, guides, providers, script, server, taf, video
 from cavok.__main__ import App
 from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
@@ -331,6 +331,32 @@ class EndToEnd(Running):
         self.assertTrue(any(isinstance(p, Path) for p in sent['parts']))
         self.assertTrue(forecaster.busy.acquire(blocking=False))
         forecaster.busy.release()
+
+    def test_the_chosen_guide_answers_and_signs(self):
+        did, sent = self.made(), []
+
+        def stream(provider, system, parts):
+            sent.append(parts[-1])
+            yield '答え'
+        ask = lambda **who: list(forecaster.answer(self.app.documents, did, '霧は?', lambda *a: ({'charts': [], 'queries': [], 'rules': [], 'airports': []}, 'm'), stream, lambda url: (png(), 1766360000), **who))[-1]['entry']
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
+            entries = [ask(), ask(who='nagisa')]
+        self.assertEqual([e['who'] for e in entries], ['hiyori', 'nagisa'])
+        self.assertIn('「なぎさ」', sent[1])
+        self.assertEqual(sent[0].replace('ひより', 'なぎさ'), sent[1])  # nothing but the name differs
+        found = self.app.documents.read(did)
+        self.assertEqual(feedback.part(found, 'answer-' + entries[0]['at'])[0], 'ひよりの回答「霧は?」')
+        self.assertEqual(self.call(f'/api/documents/{did}/ask', {'question': '霧は?', 'who': 'nobody'})[0], 400)
+        code, raw, _ = self.call(f'/api/documents/{did}/ask', {'question': '霧は?', 'who': 'akane'})
+        self.assertEqual((code, json.loads(raw.splitlines()[-1])['entry']['who']), (200, 'akane'))
+
+    def test_every_guide_has_a_name_and_a_picture_on_the_screen(self):
+        screen = (server.WEB / 'guides.js').read_text(encoding='utf-8')
+        for key, name in guides.GUIDES.items():
+            self.assertIn(f"{key}: {{name: '{name}'", screen)
+            code, raw, headers = self.call(f'/{key}.svg')
+            self.assertEqual((code, headers['Content-Type'].split(';')[0]), (200, 'image/svg+xml'))
+            self.assertIn(name.encode(), raw)
 
     def test_forecaster_looks_up_rules_only_when_they_are_needed(self):
         did = self.made()

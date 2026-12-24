@@ -272,7 +272,7 @@ class People(Site):
         used, stop = [], threading.Event()
         def job(kind):
             return lambda *_: (used.append((kind, providers.available())), stop.set() if len(used) == 2 else None)
-        asked = lambda *_: iter([{'type': 'done', 'keys': providers.available()}])
+        asked = lambda *_, **__: iter([{'type': 'done', 'keys': providers.available()}])
         with mock.patch.object(self.app.documents, 'build', job('document')), mock.patch.object(self.app.documents, 'film', job('video')):
             self.app.documents.work(stop)
         self.assertEqual(used, [('document', ['gemini']), ('video', ['claude'])])
