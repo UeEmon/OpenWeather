@@ -35,6 +35,9 @@ def now_jst():
     return dt.datetime.now(JST).isoformat(timespec='seconds')
 
 
+USUAL, ANSWER = 1.2, 0.35  # US dollars: a standard document with a revision, and one question, so that an allowance is not overdrawn
+
+
 def options():
     """Which AI can do each step with the keys that are set."""
     keys = providers.available()
@@ -121,7 +124,8 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library, names=None, book=None):
+    def __init__(self, root, store, library, names=None, book=None, sponsors=None):
+        self.sponsors, self.purse = sponsors, threading.RLock()
         self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
         self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
@@ -157,8 +161,11 @@ class Documents:
             status = read_json(path)
             if not status:
                 return  # deleted in the meantime
-            usd = self.book.add(status, call)
-            spending.count(status.setdefault('usage', {}).setdefault(spending.name(call), dict(spending.EMPTY)), {**call, 'usd': usd})
+            fund = providers.fund()
+            usd = self.book.add(status, {**call, 'fund': bool(fund)})
+            if fund and usd:
+                self.sponsors.use(fund, providers.payer(), did, usd)
+            spending.count(status.setdefault('usage', {}).setdefault(spending.name(call), dict(spending.EMPTY)), {**call, 'usd': usd, 'fund': bool(fund)})
             write_json(path, status)
         logging.info('AI used %s %s', did, json.dumps(call))
 
@@ -193,19 +200,74 @@ class Documents:
         except queue.Full:
             raise Busy('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
 
+    # ---- the allowance for a donation ----
+    def allowance(self, person):
+        """(the donor whose allowance this person may use, US dollars that no work under way may still need)."""
+        sponsor, free = self.sponsors.purse(person or providers.FIRST) if self.sponsors else (None, 0)
+        if not sponsor:
+            return None, 0
+        for s in self.list():
+            for part, over in ((s, s['step'] in ('done', 'failed')), (s.get('video') or {}, (s.get('video') or {}).get('step') in (None, 'done', 'failed'))):
+                held = part.get('fund') or {}
+                free -= held['usd'] if held.get('sponsor') == sponsor and not over else 0
+        return sponsor, max(0, free)
+
+    def usual_fund(self, person):
+        """The allowance, when it is enough for a usual document or the person has no keys. For the choices on the screen."""
+        sponsor, free = self.allowance(person)
+        with providers.paid_by(person):
+            return sponsor if free >= USUAL or free > 0 and not providers.available() else None
+
+    def answer_fund(self, person):
+        sponsor, free = self.allowance(person)
+        return sponsor if free >= ANSWER else None
+
+    def wishes(self, body, owner, strict=True):
+        """take_wishes with the AIs that the allowance or else the person's own keys offer: (plan, ai, film, fund, free).
+
+        fund: {'sponsor', 'usd'} when the allowance covers the most it may cost, else None. Not strict: an answer also when nothing can pay.
+        """
+        sponsor, free = self.allowance(owner)
+        funded = short = None
+        if sponsor:
+            try:
+                with providers.paid_by(owner, sponsor):
+                    funded = take_wishes(body)
+                most = self.book.most(funded[1], funded[0], owner or providers.FIRST, funded[2])
+                if most and most <= free:
+                    return *funded, {'sponsor': sponsor, 'usd': most}, free
+                short = most
+            except RequestError:
+                pass  # the operator does not have this AI; the person may
+        try:
+            with providers.paid_by(owner):
+                own = take_wishes(body)
+            if short and own[1]['writer'] == 'none' != funded[1]['writer']:  # nobody asked for a document without AI
+                raise RequestError('AIのAPIキーがありません。')
+            return *own, None, free
+        except RequestError:
+            if not short:
+                raise
+            if not strict:
+                return *funded, None, free
+            raise RequestError(f'寄付の利用枠が足りません（使える残り 約{free * spending.YEN:.0f}円、必要な額 最大で約{short * spending.YEN:.0f}円）。質を「節約」にするか、設定画面で自分のAPIキーを入れてください。') from None
+
     def submit(self, body, owner=None, plan=None, until=None, spare=None, since=None):
         """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for.
 
         until: epoch seconds up to which the AIs may take their time for half the price (batches).
         spare: the same for an answer at once that is only slower (flex). since: id of the document that this one brings up to date.
         """
-        with providers.paid_by(owner):
-            body, ai, film = take_wishes(body)
+        with self.purse:  # two at once must not count on the same money
+            return self._submit(body, owner, plan, until, spare, since)
+
+    def _submit(self, body, owner, plan, until, spare, since):
+        body, ai, film, fund, _ = self.wishes(body, owner)
         req = flight.validate(body)
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai,
-                             **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}),
+                             **({'fund': fund} if fund else {}), **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}),
                              **({'spare': spare} if spare else {}), **({'since': since} if since else {}))
         try:
             self.enqueue(('document', did, None))
@@ -224,10 +286,24 @@ class Documents:
         facts = (read_json(self.folder(did) / 'document.json') or {}).get('facts', [])
         if any('worst_at_time' in f and 'severity' not in f['worst_at_time'] for f in facts):
             raise RequestError('この資料は、気象状態をVMC・IMCに直す前のものです。資料を作り直してから、動画を作ってください。')
+        with self.purse:
+            wanted, fund = self.film_wishes(status['ai'], body, by)
+            self.enqueue(('video', did, (wanted, by, fund)))
+            return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], **wanted, **({'fund': fund} if fund else {})})
+
+    def film_wishes(self, ai, body, by):
+        sponsor, free = self.allowance(by)
+        if sponsor:
+            try:
+                with providers.paid_by(by, sponsor):
+                    wanted = choose_film(body)
+                most = (spending.guess_film(ai, wanted) or (0, 0))[1]
+                if 0 < most <= free:
+                    return wanted, {'sponsor': sponsor, 'usd': most}
+            except RequestError:
+                pass
         with providers.paid_by(by):
-            wanted = choose_film(body)
-        self.enqueue(('video', did, (wanted, by)))
-        return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], **wanted})
+            return choose_film(body), None
 
     def remove(self, did):
         status = self.status(did)
@@ -360,7 +436,7 @@ class Documents:
         with providers.paid_by(by):
             if not providers.configured('openai'):
                 raise RequestError('ChatGPTのAPIキーが設定されていません。')
-        self.enqueue(('trial', did, (None, by)))
+        self.enqueue(('trial', did, (None, by, None)))
         return self.status(did, trial={'step': 'running'})
 
     def trial(self, did):
@@ -368,8 +444,8 @@ class Documents:
         self.status(did, trial={'step': 'done', 'at': now_jst(), **trial.run(read_json(folder / 'document.json'), folder)})
 
     def film(self, did, wanted):
-        wanted, _ = wanted  # and who pays
-        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], **wanted, **more})
+        wanted, _, fund = wanted  # and who pays
+        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], **wanted, **({'fund': fund} if fund else {}), **more})
         folder, ai = self.root / did, self.status(did)['ai']
         usable = lambda name: name if name in providers.available() else 'none'
         document = read_json(folder / 'document.json')
@@ -393,7 +469,9 @@ class Documents:
             except queue.Empty:
                 continue
             try:
-                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[1]), providers.metered(lambda call: self.used(did, call)):
+                status = self.status(did)
+                who, fund = (status.get('owner'), status.get('fund')) if kind == 'document' else wanted[1:]
+                with providers.paid_by(who, fund and fund['sponsor']), providers.metered(lambda call: self.used(did, call)):
                     {'document': lambda: self.build(did), 'video': lambda: self.film(did, wanted), 'trial': lambda: self.trial(did)}[kind]()
             except Exception as exc:  # keep the worker alive and tell the operator
                 self.failed(kind, did, exc)

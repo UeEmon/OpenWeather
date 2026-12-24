@@ -118,20 +118,31 @@ def explain(exc):
 # The first administrator also has the keys of the environment, and those saved before there were users.
 FIRST = 1
 _person = contextvars.ContextVar('person', default=None)  # nobody: work that does not say for whom it is gets no key
+_fund = contextvars.ContextVar('fund', default=None)  # the donor (sponsors.py) whose allowance pays; the keys are then the operator's
 
 
 @contextlib.contextmanager
-def paid_by(uid):
-    """The AI calls inside use this person's keys. Work from before there were users (None) is the first administrator's."""
-    before = _person.set(uid or FIRST)
+def paid_by(uid, fund=None):
+    """The AI calls inside use this person's keys, or the operator's when an allowance pays. Work from before there were users (None) is the first administrator's."""
+    before, purse = _person.set(uid or FIRST), _fund.set(fund)
     try:
         yield
     finally:
         _person.reset(before)
+        _fund.reset(purse)
 
 
 def payer():
     return _person.get()
+
+
+def fund():
+    return _fund.get()
+
+
+def _holder():
+    """Whose keys are used."""
+    return FIRST if _fund.get() else _person.get()
 
 
 _keys_lock = threading.Lock()
@@ -139,7 +150,7 @@ KEY_PATTERN = re.compile(r'^[\x21-\x7e]{10,300}$')
 
 
 def keys_file():
-    uid = _person.get()
+    uid = _holder()
     return Path(os.environ.get('CAVOK_DATA', '/data')) / 'settings' / ('keys.json' if uid == FIRST else f'keys-{uid}.json')
 
 
@@ -158,7 +169,7 @@ def api_key(name):
     saved = _saved().get(name)
     if saved:
         return saved
-    if _person.get() != FIRST:
+    if _holder() != FIRST:
         return None
     return next((os.environ[k] for k in KEYS.get(name, ()) if os.environ.get(k)), None)
 
@@ -181,7 +192,7 @@ def save_keys(changes):
     for name, value in changes.items():
         if not isinstance(value, str) or value and not KEY_PATTERN.match(value.strip()):
             raise ValueError(f'{LABELS[name]}のAPIキーの形式が不正です（空白を含まない10〜300文字）。')
-    if _person.get() is None:
+    if _person.get() is None or _fund.get():
         raise ValueError('誰のキーかが分かりません。')
     with _keys_lock:
         data = _saved()

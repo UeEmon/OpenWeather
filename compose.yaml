@@ -22,6 +22,7 @@ services:
       CAVOK_URL: "${CAVOK_URL:-http://localhost:3000}"
       # Donation page (GitHub Sponsors) linked at the foot of the screens; empty shows nothing.
       CAVOK_SPONSOR_URL: "${CAVOK_SPONSOR_URL:-}"
+      CAVOK_SPONSORS_WEBHOOK_SECRET: "${CAVOK_SPONSORS_WEBHOOK_SECRET:-}"
     ports:
       - "127.0.0.1:3000:8080"
     volumes:
