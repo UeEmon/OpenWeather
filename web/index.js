@@ -182,7 +182,8 @@ function estimate() {
       const none = f.writer.value === 'none', twice = f.start.value === 'later' && !cheap && !none;
       box.replaceChildren(el('p', {}, el('b', {}, forecast(e, Boolean(body.video), cheap))),
         !none && e.normal && el('p', {class: 'muted'}, `${e.from ? `自分の同じ条件の資料、直近${e.from}件の実績から出しました。` : '標準的な分量から計算した目安です。幅は、指摘を受けた書き直しの有無によります。'}1ドル${e.yen}円。`,
-          twice && '予定時刻までに新しい発表があって作り直すと、もう1回分かかります。', cheap && e.normal && `間に合わず通常で作ると、${forecast(e, false).replace('費用の目安: ', '')}です。`));
+          twice && e.normal && e.spare?.[1] < e.normal[1] && `ChatGPTとGeminiには、間に合えば半額の処理で頼みます。全て間に合うと、${forecast({...e, normal: e.spare}, false).replace('費用の目安: ', '')}です（資料）。`,
+          twice && '予定時刻までに新しい発表があれば、変わった所だけを書き直す費用が加わります。変わった所が多いときは、もう1回分かかります。', cheap && e.normal && `間に合わず通常で作ると、${forecast(e, false).replace('費用の目安: ', '')}です。`));
       box.hidden = false;
     } catch { box.hidden = true; }  // the flight can be planned without it
   }, 250);

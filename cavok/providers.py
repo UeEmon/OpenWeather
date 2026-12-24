@@ -231,6 +231,10 @@ def metered(tell):
         _meter.reset(before)
 
 
+def meter():
+    return _meter.get()
+
+
 def note_usage(step, provider, model, usage, batch=False):
     tell = _meter.get()
     if not tell or not usage:
@@ -321,6 +325,33 @@ def patient(patience):
         _patience.reset(before)
 
 
+# Half the price for the same answer at once, but slower and refused when the service is busy. Claude has nothing like it.
+FLEX = ('openai', 'gemini')
+FLEX_LEAST, FLEX_MOST, FLEX_USUAL = 60, 900, 120  # seconds: worth trying, the longest wait, and what an ordinary call takes
+
+
+class Spare:
+    """Time that may be spent on slower answers. waited: how much of it was."""
+
+    def __init__(self, until):
+        self.until, self.waited = until or 0, 0
+
+    def left(self):
+        return min(FLEX_MOST, self.until - time.time())
+
+
+_spare = contextvars.ContextVar('spare', default=None)
+
+
+@contextlib.contextmanager
+def unhurried(spare):
+    before = _spare.set(spare)
+    try:
+        yield
+    finally:
+        _spare.reset(before)
+
+
 def request_of(provider, system, parts, schema, name, effort, model):
     """The arguments of the provider's call for an answer in the shape of schema."""
     if provider == 'claude':
@@ -336,17 +367,29 @@ def request_of(provider, system, parts, schema, name, effort, model):
         **({} if effort == 'medium' else {'thinking_config': types.ThinkingConfig(thinking_level=effort)}))}
 
 
-def call_now(provider, request):
+def call_now(provider, request, flex=None):
+    """flex: seconds the slower service may take."""
     if provider == 'claude':
         import anthropic
         with anthropic.Anthropic(api_key=api_key('claude')).beta.messages.stream(**request) as stream:
             return stream.get_final_message()
     if provider == 'openai':
         import openai
+        if flex:
+            return openai.OpenAI(api_key=api_key('openai'), timeout=flex, max_retries=0).responses.create(**request, service_tier='flex')
         return openai.OpenAI(api_key=api_key('openai')).responses.create(**request)
     from google import genai
+    if flex:
+        from google.genai import types
+        request = {**request, 'config': request['config'].model_copy(update={'service_tier': types.ServiceTier.FLEX, 'http_options': types.HttpOptions(timeout=int(flex * 1000))})}
     client = genai.Client(api_key=api_key('gemini'))  # kept in a name: the SDK closes a client that nobody holds
     return client.models.generate_content(**request)
+
+
+def at_half(provider, answer):
+    """Was the slower service really used? The answer says which one was."""
+    tier = getattr(answer, 'service_tier', None) if provider == 'openai' else getattr(answer.usage_metadata, 'service_tier', None) or 'flex'
+    return str(getattr(tier, 'value', tier)).lower() == 'flex'
 
 
 def read_json(provider, answer, name, model, batch=False):
@@ -384,7 +427,17 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
                 raise
         except Exception as exc:  # refused, or something the batch service cannot do: the ordinary call can
             logging.warning('batch failed, asking in the ordinary way: %s %s', type(exc).__name__, exc if isinstance(exc, RuntimeError) else '')
-    return read_json(provider, call_now(provider, request_of(provider, system, parts, schema, name, effort, model)), name, model)
+    request, spare = request_of(provider, system, parts, schema, name, effort, model), _spare.get()
+    if spare and provider in FLEX and spare.left() >= FLEX_LEAST:
+        began = time.time()
+        try:
+            answer = call_now(provider, request, flex=spare.left())
+            return read_json(provider, answer, name, model, batch=at_half(provider, answer))
+        except Exception as exc:  # busy, too slow, or a model without it
+            logging.warning('flex failed, asking in the ordinary way: %s', type(exc).__name__)
+        finally:
+            spare.waited += max(0, time.time() - began - FLEX_USUAL)
+    return read_json(provider, call_now(provider, request), name, model)
 
 
 def stream_text(provider, system, parts, effort='medium', name='answer'):

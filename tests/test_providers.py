@@ -198,6 +198,29 @@ class Requests(unittest.TestCase):
         with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.dict(providers.TTS_MODELS, openai='gpt-4o-mini-tts'):
             self.assertEqual([providers.speakers(day) for day in ('2027-01-05', '2027-01-06')], [['gemini', 'openai'], ['gemini']])
 
+    def test_slower_answers_for_half_the_price(self):
+        said, calls = [], []
+
+        def slow(provider, request, flex=None):
+            said.append(flex)
+            if flex and len(said) == 1:
+                raise RuntimeError('busy')
+            return usual(provider, request, flex)
+        usual, spare = providers.call_now, providers.Spare(time.time() + 300)
+        with mock.patch.object(providers, 'call_now', slow), providers.unhurried(spare), providers.metered(calls.append):
+            with self.assertLogs(level='WARNING'):
+                providers.generate_json('openai', 'system', ['x'], SCHEMA)  # refused, then in the ordinary way
+            providers.generate_json('openai', 'system', ['x'], SCHEMA)
+            self.assertEqual(self.fake.requests[-1][1]['service_tier'], 'flex')
+            providers.generate_json('gemini', 'system', ['x'], SCHEMA)
+            self.assertEqual(self.fake.requests[-1][1]['serviceTier'], 'flex')
+            providers.generate_json('claude', 'system', ['x'], SCHEMA)
+            spare.until = time.time() + 5
+            providers.generate_json('openai', 'system', ['x'], SCHEMA)
+        self.assertEqual([bool(f) for f in said], [True, False, True, True, False, False])
+        self.assertEqual([c['batch'] for c in calls], [False, True, True, False, False])
+        self.assertEqual(spare.waited, 0)
+
     def test_speech_waits_for_the_limit_per_minute(self):
         self.fake.failures = [(429, 'GenerateRequestsPerMinutePerProjectPerModel')] * 2
         with mock.patch.object(providers, 'RETRY_SECONDS', 0.01):
