@@ -1,4 +1,4 @@
-"""Two models check the same document with known errors in it: which of them finds what, how long it takes and what it costs.
+"""Several models check the same document with known errors in it: which of them finds what, how long it takes and what it costs.
 
 The errors are put in by code at places where the document had passed its check. Whether an issue names an error is
 judged by simple rules, so the reader also gets every issue in full.
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import analysis, providers, spending
 
-MODELS = ('gpt-6.1-sol', 'gpt-6.1-terra')
+MODELS = (('gemini', providers.MODELS['gemini']), ('openai', 'gpt-6.1-sol'), ('openai', 'gpt-6.1-terra'))  # a provider without a key is left out
 EACH = 2  # errors of one kind
 SHIFT = 5  # degrees of longitude a mark is moved: more than twice what the check has to object to
 
@@ -68,16 +68,18 @@ def names(issue, error):
     return wrong in text and (right in text or error['wrong'][-14:].strip() in text or error['where'] in text or error['where'].removeprefix('図 ') in text)
 
 
-def run(document, folder, models=MODELS, generate=providers.generate_json):
+def run(document, folder, generate=providers.generate_json):
     """What each model said about the document with errors: {'planted': [...], 'models': [{'model', 'issues', 'found', 'seconds', 'usd'}]}."""
     result, planted = plant({k: v for k, v in document['result'].items() if k != 'by'})
     out = []
     with tempfile.TemporaryDirectory() as work:
         parts = analysis.parts_to_check(document, document['charts'], document['library'], result, folder, Path(work))
-        for model in models:
+        for provider, model in MODELS:
+            if not providers.configured(provider):
+                continue
             calls, began, outer = [], time.time(), providers.meter()
             with providers.metered(lambda call: (calls.append(call), outer and outer(call))):
-                found, _ = generate('openai', analysis.CHECK_SYSTEM, parts, analysis.CHECK_SCHEMA, 'checker_trial', model=model)
+                found, _ = generate(provider, analysis.CHECK_SYSTEM, parts, analysis.CHECK_SCHEMA, 'checker_trial', model=model)
             issues = [i for i in found['issues'] if i['problem'].strip()]
             hits = [any(names(i, e) for i in issues) for e in planted]
             paid = [spending.dollars(c) for c in calls]

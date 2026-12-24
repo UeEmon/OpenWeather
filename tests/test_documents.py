@@ -147,10 +147,13 @@ class Analysis(unittest.TestCase):
         self.assertEqual((wrong['charts'][0]['finding'], wrong['study']['marks'][0]['points'][0]['lon'], result['study']['marks'][0]['points'][0]['lon']), ('寒気は-53℃', 135, 130))
 
         def generate(provider, system, parts, schema, name, model):
+            self.assertEqual(provider, 'gemini' if 'gemini' in model else 'openai')
             self.assertIn('-53℃', parts[-1])
             return {'issues': [{'where': '図 chart:a', 'problem': '-53℃は-36℃の誤り'}] + ([{'where': 'study.marks 印3', 'problem': '谷がずれている'}, {'where': 'x', 'problem': '文が長い'}] if 'sol' in model else [])}, model
-        found = trial.run(document, self.folder, generate=generate)
-        self.assertEqual([(sum(m['found']), m['other']) for m in found['models']], [(2, 1), (1, 0)])
+        for keys, names in ((('openai',), ['gpt-6.1-sol', 'gpt-6.1-terra']), (('gemini', 'openai'), [providers.MODELS['gemini'], 'gpt-6.1-sol', 'gpt-6.1-terra'])):
+            with mock.patch.object(providers, 'configured', lambda name: name in keys):
+                found = trial.run(document, self.folder, generate=generate)['models']
+            self.assertEqual([(m['model'], sum(m['found']), m['other']) for m in found], [(n, 2, 1) if 'sol' in n else (n, 1, 0) for n in names])
 
     def test_a_revision_that_breaks_the_rules_leaves_the_first_text(self):
         texts, doubts = iter([written(self.bundle, self.charts), written(self.bundle, self.charts, headline='RJOOへ')]), [{'where': '見出し', 'problem': '時刻が違う'}]
