@@ -243,13 +243,22 @@ function study() {
       el('p', {class: 'muted'}, 'Open-Meteoの数値予報からの計算です。観測値ではなく、高度の間隔が粗いため、薄い層は現れません。')));
 }
 
+function notice(n) {
+  const outside = n.in_hours === false;  // its schedule does not touch the flight
+  return el('div', {class: 'offer'}, el('p', {}, n.level && !outside && el('span', {class: 'level ' + (n.level === 'warning' && n.schedule && !n.in_hours ? 'caution' : n.level)}, n.title), n.period,
+    outside && el('span', {class: 'muted'}, `　この飛行の時間帯の外${n.title ? `（${n.title}）` : ''}`)), el('p', {class: 'raw'}, n.raw));
+}
+
 function notams() {
   const places = [...Object.keys(ROLES).filter(p => p in PLACED || doc.notams.some(n => n.place === p)), 'route'], name = p => p === 'route' ? '経路と福岡FIR' : `${ROLES[p]}　${doc.airports[p].name}`;
   return el('section', {class: 'sheet stack', id: 'notam'}, el('h2', {}, 'NOTAM'), el('p', {class: facts.get('notam').stale || !facts.get('notam').available ? 'notice' : 'muted'}, facts.get('notam').note),
-    places.map(p => [p, doc.notams.filter(n => n.place === p)]).filter(([p, items]) => items.length || facts.get('notam').available && (p === 'route' || icao(doc.airports[p]?.icao))).map(([p, items]) => el('details', {open: items.some(n => n.level)},
-      el('summary', {}, `${name(p)}（${items.length}件）`), items.length ? items.map(n => el('div', {class: 'offer'}, el('p', {}, n.level && el('span', {class: 'level ' + (n.level === 'warning' && n.schedule ? 'caution' : n.level)}, n.title), `${n.period}`), el('p', {class: 'raw'}, n.raw)))
-        : el('p', {class: 'muted'}, '入れたファイルにはありません。発表がないことの保証ではありません。'))),
-    facts.get('notam').available && el('p', {class: 'muted'}, '原文の時刻は世界時（UTC）、見出しの期間は日本時間です。印は、NOTAMの符号（Qコード）から付けたもので、時間帯（D項）は計算していません。'),
+    places.map(p => [p, doc.notams.filter(n => n.place === p)]).filter(([p, items]) => items.length || facts.get('notam').available && (p === 'route' || icao(doc.airports[p]?.icao))).map(([p, items]) => {
+      const marked = items.filter(n => n.level && n.in_hours !== false), rest = items.filter(n => !marked.includes(n));
+      return el('details', {open: marked.length > 0}, el('summary', {}, `${name(p)}（${items.length}件${marked.length ? `、うち印のあるもの${marked.length}件` : ''}）`),
+        items.length ? marked.map(notice) : el('p', {class: 'muted'}, '入れたファイルにはありません。発表がないことの保証ではありません。'),
+        rest.length > 0 && (marked.length ? el('details', {}, el('summary', {}, `印のないもの（${rest.length}件）`), rest.map(notice)) : rest.map(notice)));
+    }),
+    facts.get('notam').available && el('p', {class: 'muted'}, '原文の時刻は世界時（UTC）、見出しの期間は日本時間です。印は、NOTAMの符号（Qコード）から付けました。時間帯（D項）が、出発地では出発、到着地では到着の前後1時間、ほかでは飛行の前後1時間までにかからないものは、印を外しています。読み取れない時間帯は、かかるものとして扱います。'),
     el('p', {class: 'credit'}, '国土交通省航空局のデジタルノータム（SWIM）を、CAVOKが飛行に合わせて選びました。国が作成した資料ではありません。'));
 }
 
