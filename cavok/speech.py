@@ -21,14 +21,37 @@ def clock(hour, minute):
     return f'{int(hour)}時' + (f'{int(minute)}分' if minute != '00' else '')
 
 
-TENS = ('', 'じゅう', 'にじゅう', 'さんじゅう', 'よんじゅう', 'ごじゅう', 'ろくじゅう', 'ななじゅう', 'はちじゅう', 'きゅうじゅう')
-ONES = ('', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう')
+DIGITS = ('ゼロ', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
+SOFTENED = {'サンヒャク': 'サンビャク', 'ロクヒャク': 'ロッピャク', 'ハチヒャク': 'ハッピャク', 'サンセン': 'サンゼン', 'ハチセン': 'ハッセン'}
+FIGURE = re.compile(r'(?<![\d.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?!つ|(?<![\d.,][12])(?<=[12])人)')
+
+
+def whole(n):
+    """A whole number below 100,000,000 as aviators say it: 120 -> ヒャクフタジュウ."""
+    if n >= 10000:
+        return whole(n // 10000) + 'マン' + (whole(n % 10000) if n % 10000 else '')
+    out = ''
+    for size, name in ((1000, 'セン'), (100, 'ヒャク'), (10, 'ジュウ')):
+        count, n = divmod(n, size)
+        if count:
+            said = ('' if count == 1 else DIGITS[count]) + name
+            out += SOFTENED.get(said, said)
+    return out + DIGITS[n] if n or not out else out
+
+
+def figure(match):
+    """A figure in words. One digit at a time after a letter (a name such as FBJP112) and when it starts with 0."""
+    digits = match[1].replace(',', '')
+    named = match.start() and re.match('[A-Za-z]', match.string[match.start() - 1])
+    apart = named or len(digits) > 8 or len(digits) > 1 and digits[0] == '0'
+    each = lambda t: ''.join(DIGITS[int(d)] for d in t)
+    return (each(digits) if apart else whole(int(digits))) + ('テン' + each(match[2]) if match[2] else '')
 
 
 def bearing(digits):
-    """A wind direction in words: 010 -> まるじゅう, 130 -> 130, and 0 -> 360."""
+    """A wind direction in words: 010 -> まるジュウ, 120 -> ヒャクフタジュウ, and 0 -> サンビャクロクジュウ."""
     n = int(digits) % 360 or 360
-    return str(n) if n >= 100 else 'まる' + ('' if n >= 10 else 'まる') + TENS[n // 10] + ONES[n % 10]
+    return ('' if n >= 100 else 'まる' if n >= 10 else 'まるまる') + whole(n)
 
 
 # A figure is a wind direction when it carries °, has three digits from 0, or follows 風向. Latitudes such as 北緯35° or 35°N are not.
@@ -47,10 +70,14 @@ def spoken(text):
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
-    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('m', 'メートル'), ('NM', '海里')):
+    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
-    return re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
+    text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
+    for unit, read in (('月', 'ガツ'), ('日', 'ニチ'), ('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
+        text = re.sub(rf'(?<=\d){unit}', read, text)
+    text = re.sub(r'(?<=ニチ)(?=\d)', '、', text)
+    return FIGURE.sub(figure, text)
 
 
 def to_pcm(audio):
