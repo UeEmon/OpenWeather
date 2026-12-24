@@ -1,4 +1,4 @@
-import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage} from './common.js';
+import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage, voices, voiceOf} from './common.js';
 import {rate, rated} from './rate.js';
 import {tafBox} from './taf.js';
 
@@ -284,7 +284,7 @@ function film(video) {
   const box = el('div', {class: 'stack', id: 'video'}), pick = name => el('select', {'aria-label': name, style: 'width:auto;margin:0'}), voice = pick('音声'), length = pick('長さ');
   const make = el('button', {class: 'button', onclick: async () => {
     make.disabled = true;
-    try { await api(`documents/${id}/video`, {voice: voice.value || 'none', length: length.value || 'standard'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
+    try { await api(`documents/${id}/video`, {...voiceOf(voice), length: length.value || 'standard'}); watch(); } catch (error) { box.append(failure(error)); make.disabled = false; }
   }}, video?.step === 'done' ? '動画を作り直す' : 'ブリーフィング動画を作る');
   if (video && !['done', 'failed'].includes(video.step)) {
     box.append(el('p', {class: 'working', role: 'status'}, `動画: ${video.label}${video.progress ? `（${video.progress[0]}/${video.progress[1]}）` : ''}`));
@@ -299,10 +299,10 @@ function film(video) {
     if (list.length) box.append(el('ol', {class: 'chapters'}, list.map(c => el('li', {}, el('button', {type: 'button', onclick: () => { player.currentTime = c.start + 0.05; player.play(); }}, el('span', {}, time(c.start)), c.title)))),
       el('details', {}, el('summary', {}, '読み原稿を見る'), list.map(c => [el('h4', {}, c.title), el('p', {}, c.text)]), el('p', {class: 'muted'}, `原稿: ${video.script_by}`)));
   }
-  const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {voice: voice.value || 'none', length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
+  const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {...voiceOf(voice), length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
   length.onchange = voice.onchange = ask;
   box.append(fee, el('div', {class: 'row'}, length, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
-  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))); ask(); });
+  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voices(voice, o, video?.speaker ? `${video.voice}/${video.speaker}` : video?.voice); ask(); });
   return box;
 }
 

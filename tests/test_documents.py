@@ -363,7 +363,7 @@ class EndToEnd(Running):
         for s in json.loads(self.call('/api/spots')[1])['spots']:
             self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)
         with mock.patch.object(video, 'make', side_effect=lambda document, *a: {'spots': document['spots']}):  # as registered now, not as it was
-            self.app.documents.film(did, ('none', 'short', 1))
+            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1))
         self.assertEqual(self.app.documents.status(did)['video']['spots'], [])
 
     def test_restart_ends_a_running_job(self):
@@ -406,6 +406,20 @@ class EndToEnd(Running):
         self.assertEqual((code, raw, headers['Content-Range']), (206, b'234', 'bytes 2-4/10'))
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=-3')[1], b'789')
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=20-')[0], 416)
+
+    def test_the_voice_of_the_video(self):
+        did = self.made()
+        self.app.documents.build(self.app.documents.jobs.get_nowait()[1])
+        with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.object(providers, 'speakers', return_value=['gemini']):
+            self.assertIn('Kore', json.loads(self.call('/api/options')[1])['voice']['speakers']['gemini']['choices'])
+            for body in ({'voice': 'gemini', 'speaker': 'onyx'}, {'voice': 'gemini', 'speaker': ['Kore']}, {'voice': 'openai', 'speaker': 'onyx'}):
+                self.assertEqual(self.call(f'/api/documents/{did}/video', body)[0], 400, body)
+            self.assertEqual(documents.choose_film({'voice': 'gemini'})['speaker'], providers.TTS_VOICES['gemini'])
+            self.assertEqual(self.call(f'/api/documents/{did}/video', {'voice': 'gemini', 'speaker': 'Kore'})[0], 202)
+            with mock.patch.object(video, 'make', return_value={}) as make:
+                self.app.documents.film(*self.app.documents.jobs.get_nowait()[1:])
+        self.assertEqual((make.call_args[0][2], make.call_args[0][-1]), ('gemini', 'Kore'))
+        self.assertEqual(self.app.documents.status(did)['video']['speaker'], 'Kore')
 
     def test_a_video_is_made_checked_and_described(self):
         did = self.made()

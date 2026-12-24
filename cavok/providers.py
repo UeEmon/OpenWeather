@@ -42,6 +42,15 @@ TTS_VOICES = {
     'openai': os.environ.get('OPENAI_TTS_VOICE', 'onyx'),
     'gemini': os.environ.get('GEMINI_TTS_VOICE', 'Charon'),
 }
+# The voices to choose from. Google tells the sex and the manner of its voices; OpenAI tells neither.
+VOICES = {
+    'gemini': {'Charon': '男性・説明向き', 'Iapetus': '男性・明瞭', 'Orus': '男性・きっぱり', 'Algieba': '男性・なめらか', 'Schedar': '男性・むらのない調子',
+               'Kore': '女性・きっぱり', 'Erinome': '女性・明瞭', 'Despina': '女性・なめらか', 'Sulafat': '女性・温かい', 'Gacrux': '女性・大人びた'},
+    'openai': {'onyx': '', 'cedar': '', 'marin': '', 'coral': ''},
+}
+for _name, _voice in TTS_VOICES.items():
+    VOICES[_name].setdefault(_voice, '')  # the operator's own choice
+TTS_ENDS = {'gpt-4o-mini-tts': '2027-01-06'}  # the day on which the service stops a model
 KEYS = {
     'claude': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
     'openai': ('OPENAI_API_KEY',),
@@ -190,6 +199,12 @@ def configured(name):
 
 def available():
     return [name for name in KEYS if configured(name)]
+
+
+def speakers(day=None):
+    """The AIs that can speak with the keys that are set, the usual one first."""
+    day = day or time.strftime('%Y-%m-%d', time.gmtime())
+    return [k for k in ('gemini', 'openai') if configured(k) and day < TTS_ENDS.get(TTS_MODELS[k], '9999')]
 
 
 def need(provider):
@@ -410,13 +425,14 @@ def wav_bytes(pcm, rate, channels=1, width=2):
     return out.getvalue()
 
 
-def speak(provider, text):
-    """Return WAV bytes of synthetic speech for text."""
+def speak(provider, text, voice=None):
+    """Return WAV bytes of synthetic speech for text. voice: one of VOICES, else the usual one."""
     need(provider)
+    voice = voice or TTS_VOICES[provider]
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(
-            model=TTS_MODELS['openai'], voice=TTS_VOICES['openai'], input=text,
+            model=TTS_MODELS['openai'], voice=voice, input=text,
             instructions=TTS_INSTRUCTIONS, response_format='wav')
         raw, tell = response.read(), _meter.get()
         if tell:  # no tokens are reported; it is paid by the length, 24,000 samples of two bytes a second
@@ -434,7 +450,7 @@ def speak(provider, text):
             config=types.GenerateContentConfig(
                 response_modalities=['AUDIO'],
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=TTS_VOICES['gemini'])))))
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)))))
         note_usage('speech', provider, TTS_MODELS['gemini'], response.usage_metadata)
         content = response.candidates[0].content if response.candidates else None
         part = next((p.inline_data for p in (content and content.parts) or [] if p.inline_data and p.inline_data.data), None)
