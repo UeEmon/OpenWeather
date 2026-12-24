@@ -14,7 +14,7 @@ LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and
 
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
-            ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('°C', '度'), ('〜', 'から')]
+            ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から')]
 
 
 TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -74,11 +74,15 @@ def level(digits):
     return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
 
 
+def everyday(n):
+    return whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
+
+
 def aircraft(match):
     """An aircraft type the everyday way: C-130 -> シーヒャクサンジュウ, F-15 -> エフジュウゴ, and one digit in English: C-2 -> シーツー."""
     names = lambda letters: ''.join(LETTER_NAMES[c] for c in letters)
     n = int(match[2])
-    said = LEVEL_DIGITS[n].replace('ナイナー', 'ナイン') if n < 10 else whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
+    said = LEVEL_DIGITS[n].replace('ナイナー', 'ナイン') if n < 10 else everyday(n)
     return names(match[1]) + said + names(match[3])
 
 
@@ -93,8 +97,12 @@ DIRECTION = re.compile(r'(?<![\d.,/緯経-])(?:(\d{1,3}) ?°(?! ?[NSEWC\d])|(\d{
 FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3} ?[°度])')
 
 
+HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:')
+
+
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
+    text = text.translate(HALF_WIDTH)
     text = AIRCRAFT_TYPE.sub(aircraft, text)
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
@@ -103,16 +111,19 @@ def spoken(text):
     text = re.sub(r'(?<![\d.])(\d+(?:\.\d+)?) ?° ?([NSEW])(?![A-Za-z])', lambda m: HEMISPHERES[m[2]] + m[1] + '度', text)
     text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
-    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'(?<![\d/-])(\d{4})([/-])(\d{1,2})\2(\d{1,2})(?![\d/-])', r'\1年\3月\4日', text)
+    text = re.sub(r'(?<![\d/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\d/]|以上|以下|程度|件)', r'\1月\2日', text)
+    text = re.sub(r'(?<=\d日) ?[(（]([月火水木金土日])(?:曜日?)?[)）]', r'、\1曜日', text)
+    text = re.sub(r'((?<=日)\s*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: ('' if m[1] is None else '、') + clock(m[2], m[3]), text)
     text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
-    text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
+    text = re.sub(r'(?:(?<=\d)(日\s*)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
-    text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + ('、' + clock(m[3], m[4]) if m[3] else ''), text)
     # Dates are said the everyday way, unlike the other figures.
+    text = re.sub(r'(?<!\d)(\d{4})年', lambda m: everyday(int(m[1])) + '年', text)
     text = re.sub(r'(?<![\d.,])(1[0-2]|0?[1-9])月', lambda m: MONTHS[int(m[1]) - 1] + 'ガツ', text)
     text = re.sub(r'(?<![\d.,])1日(?=[間中])', 'イチニチ', text)
     text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日', lambda m: DAYS[int(m[1]) - 1], text)
