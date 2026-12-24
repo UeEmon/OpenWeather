@@ -17,18 +17,58 @@ READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タ�
             ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('〜', 'から')]
 
 
+TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
+
+
 def clock(hour, minute):
-    return f'{int(hour)}時' + (f'{int(minute)}分' if minute != '00' else '')
+    """A time of day in four digits: 15:00 -> ヒトゴウマルマル."""
+    return ''.join(TIME_DIGITS[int(d)] for d in f'{int(hour):02d}{int(minute):02d}')
 
 
-TENS = ('', 'じゅう', 'にじゅう', 'さんじゅう', 'よんじゅう', 'ごじゅう', 'ろくじゅう', 'ななじゅう', 'はちじゅう', 'きゅうじゅう')
-ONES = ('', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう')
+DIGITS = ('ゼロ', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
+SOFTENED = {'サンヒャク': 'サンビャク', 'ロクヒャク': 'ロッピャク', 'ハチヒャク': 'ハッピャク', 'サンセン': 'サンゼン', 'ハチセン': 'ハッセン'}
+FIGURE = re.compile(r'(?<![\d.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?!つ|(?<![\d.,][12])(?<=[12])人)')
+
+
+def whole(n):
+    """A whole number below 100,000,000 as aviators say it: 120 -> ヒャクフタジュウ, 12,000 -> イチマンフタセン."""
+    if n >= 10000:
+        return ('イチ' if n < 20000 else whole(n // 10000)) + 'マン' + (whole(n % 10000) if n % 10000 else '')
+    out = ''
+    for size, name in ((1000, 'セン'), (100, 'ヒャク'), (10, 'ジュウ')):
+        count, n = divmod(n, size)
+        if count:
+            said = ('' if count == 1 else DIGITS[count]) + name
+            out += SOFTENED.get(said, said)
+    return out + DIGITS[n] if n or not out else out
+
+
+def figure(match):
+    """A figure in words. One digit at a time after a letter (a name such as FBJP112) and when it starts with 0."""
+    digits = match[1].replace(',', '')
+    named = match.start() and re.match('[A-Za-z]', match.string[match.start() - 1])
+    apart = named or len(digits) > 8 or len(digits) > 1 and digits[0] == '0'
+    each = lambda t: ''.join(DIGITS[int(d)] for d in t)
+    return (each(digits) if apart else whole(int(digits))) + ('テン' + each(match[2]) if match[2] else '')
+
+
+MONTHS = 'イチ ニ サン シ ゴ ロク シチ ハチ ク ジュウ ジュウイチ ジュウニ'.split()
+DAYS = ('ツイタチ フツカ ミッカ ヨッカ イツカ ムイカ ナノカ ヨウカ ココノカ トオカ ジュウイチニチ ジュウニニチ ジュウサンニチ ジュウヨッカ ジュウゴニチ ジュウロクニチ ジュウシチニチ ジュウハチニチ ジュウクニチ ハツカ '
+        'ニジュウイチニチ ニジュウニニチ ニジュウサンニチ ニジュウヨッカ ニジュウゴニチ ニジュウロクニチ ニジュウシチニチ ニジュウハチニチ ニジュウクニチ サンジュウニチ サンジュウイチニチ').split()
+LEVEL_DIGITS = ('ゼロ', 'ワン', 'ツー', 'スリー', 'フォー', 'ファイブ', 'シックス', 'セブン', 'エイト', 'ナイナー')
+# FL350, フライトレベル350 or FL200/380; a second figure with a unit, as in FL350から100kt, is not a level.
+FLIGHT_LEVEL = re.compile(r'(?<![A-Za-z])(?:フライトレベル ?(?:FL ?)?|FL ?)(\d{2,3})(?!\d)(?:(?:/|から|-)(\d{3})(?! ?[\d,.A-Za-z°度℃%％ノフメキヘ]))?')
+
+
+def level(digits):
+    """A flight level in words, one digit at a time in English: 350 -> フライトレベルスリーファイブゼロ."""
+    return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
 
 
 def bearing(digits):
-    """A wind direction in words: 010 -> まるじゅう, 130 -> 130, and 0 -> 360."""
+    """A wind direction in words: 010 -> まるジュウ, 120 -> ヒャクフタジュウ, and 0 -> サンビャクロクジュウ."""
     n = int(digits) % 360 or 360
-    return str(n) if n >= 100 else 'まる' + ('' if n >= 10 else 'まる') + TENS[n // 10] + ONES[n % 10]
+    return ('' if n >= 100 else 'まる' if n >= 10 else 'まるまる') + whole(n)
 
 
 # A figure is a wind direction when it carries °, has three digits from 0, or follows 風向. Latitudes such as 北緯35° or 35°N are not.
@@ -42,15 +82,23 @@ def spoken(text):
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
     for written, read in READINGS:
         text = text.replace(written, read)
-    text = re.sub(r'(?<![A-Za-z])(FL ?\d{2,3})/(?=(?:FL ?)?\d{2,3}(?!\d))', r'\1から', text)
-    text = re.sub(r'(?:フライトレベル ?)?(?<![A-Za-z])FL ?(?=\d)', 'フライトレベル', text)
+    text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
-    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
+    text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
-    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('m', 'メートル'), ('NM', '海里')):
+    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
-    return re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
+    text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + ('、' + clock(m[3], m[4]) if m[3] else ''), text)
+    # Dates are said the everyday way, unlike the other figures.
+    text = re.sub(r'(?<![\d.,])(1[0-2]|0?[1-9])月', lambda m: MONTHS[int(m[1]) - 1] + 'ガツ', text)
+    text = re.sub(r'(?<![\d.,])1日(?=[間中])', 'イチニチ', text)
+    text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日', lambda m: DAYS[int(m[1]) - 1], text)
+    for unit, read in (('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
+        text = re.sub(rf'(?<=\d){unit}', read, text)
+    return FIGURE.sub(figure, text)
 
 
 def to_pcm(audio):
