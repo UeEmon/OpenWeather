@@ -16,6 +16,7 @@ CLOUD = re.compile(r'(FEW|SCT|BKN|OVC)(\d{3}|///)(CB|TCU|///)?')
 WEATHER = re.compile(r'(?:[+-]|VC)?(?:MI|BC|PR|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS|IC){0,3}')
 SKIPPED = re.compile(r'\d{3}V\d{3}|\d{6}|T[XN]M?\d{2}/\d{4}Z|QNH\d{4}INS|(?:NIL|AMD|COR|AUTO)')
 SPAN = re.compile(r'(\d{2})(\d{2})/(\d{2})(\d{2})')
+REMARKS = re.compile(r'\b(?:RMK|LAST NO AMDS?|NO AMDS?|AMDS? (?:NOT SKED|LTD|LIMITED)|LIMITED METWATCH|FCST BY|(?:AMD|COR) \d{4})\b')  # what follows is no forecast; its times must not be read as visibility
 LEVEL = r'(?:SFC|FL\d{3}|\d{4,5}FT|\d{4}M)'
 
 
@@ -67,6 +68,8 @@ def conditions(words):
             weather.append(word)
         elif not SKIPPED.fullmatch(word):
             left.append(word)
+            if m := re.match(r'BKN|OVC|VV', word):  # a ceiling is there, only its height is not known
+                clouds.append({'cover': 'OVX' if m[0] == 'VV' else m[0], 'base': None, 'type': None})
     out['clouds'] = clouds
     if weather:
         out['wxString'] = ' '.join(weather)
@@ -98,9 +101,9 @@ def forecast(text, station, ref):
     at = near(ref, *map(int, issued.groups()))
     start = near(at, *map(int, valid.groups()[:2]))
     end = near(start + 43200, *map(int, valid.groups()[2:]))
-    heads = r'(?=\b(?:PROB\d{2}(?: TEMPO)?|TEMPO|BECMG) \d{4}/\d{4}\b|\bFM\d{6}\b)'
+    heads = r'(?=\b(?:PROB\d{2}(?: TEMPO)?|(?<!PROB\d\d )TEMPO|BECMG) \d{4}/\d{4}\b|\bFM\d{6}\b)'
     groups = []
-    for part in re.split(heads, re.split(r'\bRMK\b', text[valid.end():])[0]):
+    for part in re.split(heads, REMARKS.split(text[valid.end():])[0]):
         head = re.match(r'(?:PROB(\d{2}) ?)?(TEMPO|BECMG)? ?(\d{2})(\d{2})/(\d{2})(\d{2})\b|FM(\d{2})(\d{2})(\d{2})\b', part)
         fields, left = conditions(part[head.end() if head else 0:].split())
         group = {**fields, 'timeFrom': start, 'timeTo': end, 'timeBec': None, 'fcstChange': None, 'probability': None, 'notDecoded': ' '.join(left) or None}

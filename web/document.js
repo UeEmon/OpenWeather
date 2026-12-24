@@ -1,5 +1,6 @@
 import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage} from './common.js';
 import {rate, rated} from './rate.js';
+import {tafBox} from './taf.js';
 
 header('/');
 const id = new URLSearchParams(location.search).get('id') || '', base = `/api/documents/${id}/`;
@@ -8,7 +9,7 @@ const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '
 for (let i = 1; i <= 5; i++) { ROLES[`stop${i}`] = `経由${i}`; ROLES[`return_stop${i}`] = `復路経由${i}`; }
 const LETTERS = 'ABCDEF', OFFERS = 3;  // as on the map: the way back goes on with D
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
-let doc, facts, charts, passages, ai, step, usage, dollar, planFilm, stations = {};
+let tafs = {}, doc, facts, charts, passages, ai, step, usage, dollar, planFilm, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
 // Documents made before VMC and IMC were judged keep the American categories they were written with.
@@ -70,8 +71,8 @@ function timeline(j) {
 function nearby(a, role) {
   const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
   if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(observed(m)), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
-  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), el('p', {class: 'raw'}, t.raw)); }
-  return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, 'この場所の電文がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。'), out);
+  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), t.source && el('p', {class: 'notice'}, `手で入力したTAFです（${t.typed}に入力）。CAVOKが取得したものではありません。`), el('p', {class: 'raw'}, t.raw)); }
+  return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, `この場所の${near.metar && near.taf ? '電文' : near.taf ? '予報' : '実況'}がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。`), out);
 }
 
 // The weather at a point with no aerodrome nearby, item by item: the AI's reading of the charts, then what the code read and the model says.
@@ -92,6 +93,19 @@ function over(role) {
     nearby(a, role), read ? reading(read) : a.near?.taf ? null : el('p', {class: 'muted'}, '100km以内の空港に、実況も予報もありません。気象図と「経路と上空」で確かめてください。'));
 }
 
+// A TAF for an aerodrome without one. The document itself stays as it was made; the news then offers a new one.
+function typing(code) {
+  const box = el('div', {class: 'stack'}), put = () => box.replaceChildren(tafBox(code, tafs[code], async found => {
+    tafs = found;
+    put();
+    if (!tafs[code].typed) box.append(el('p', {class: 'muted', role: 'status'}, '入力を消しました。この資料は変わりません。'));
+    $('#news').replaceChildren(fresh(await api(`documents/${id}/news`)));
+    if (tafs[code].typed) $('#news').scrollIntoView({block: 'center'});
+  }));
+  put();
+  return el('details', {class: 'no-print'}, el('summary', {}, tafs[code].typed ? '入力したTAFを直す' : 'TAFを入力する'), box);
+}
+
 function airport(role) {
   if (doc.airports[role].kind === 'point') return over(role);
   const a = doc.airports[role], first = Object.keys(doc.airports).find(r => doc.airports[r].icao === a.icao) === role, metar = facts.get('metar:' + a.icao), tafFact = facts.get('taf:' + a.icao), j = facts.get('judge:' + role), climate = facts.get('climate:' + role);
@@ -105,11 +119,13 @@ function airport(role) {
       cell(metar.available ? `実況 ${metar.time_jst.slice(6, 11)}` : '実況', metar.available ? cat(observed(metar)) : 'なし'),
       cell('予定時刻の予報', j.available ? j.at_time.map(s => [cat(s.category), ' ']) : 'なし'),
       cell('予定時刻の最低', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
+    tafFact.source && el('p', {class: 'notice'}, `手で入力したTAFです（${tafFact.typed}に入力）。CAVOKが取得したものではありません。発表元の原文と見比べてください。`),
     said && [text(said.explanation), judge('airport-' + role)],
     j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
     nearby(a, role),
     changes.length > 0 && el('ul', {class: 'changes'}, changes.map(([c, note]) => el('li', {}, el('b', {}, c.kind + ' ', el('br'), c.period), el('div', {}, cat(c.category), ` ${c.text}`, note && el('span', {class: 'muted'}, `　${note}`))))),
     j.available && j.limits.map(l => el('p', {class: 'muted'}, l)),
+    first && tafs[a.icao] && !tafs[a.icao].collected && typing(a.icao),
     climate && el('p', {class: 'muted'}, link(climate.url, climate.title), `　${climate.note}`),
     el('details', {}, el('summary', {}, '電文の原文'), el('div', {class: 'stack'}, [metar, tafFact].map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
 }
@@ -460,6 +476,9 @@ async function load() {
     const status = await api('documents/' + id);
     if (status.document) {
       [{places: stations}] = await Promise.all([api('stations'), rated(id)]);
+      const {request, step, owner} = status, coming = Date.parse((request.return || request).eta) > Date.now();
+      // What a person types counts only in that person's own documents; one without an owner is the first administrator's.
+      if (step === 'done' && coming && (await api('me')).user?.id === (owner || 1)) tafs = await api('tafs').then(t => t.stations, () => ({}));
       render(status);
       if (status.step === 'done') follow(); else if (status.step !== 'failed') wait();
       if (status.video && !['done', 'failed'].includes(status.video.step)) setTimeout(watch, 3000);

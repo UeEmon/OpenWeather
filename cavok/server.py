@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, swim, users
+from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -68,6 +68,8 @@ def handler(app):
                 return self.tile(*map(int, m.groups()))
             if path == '/api/sources':
                 return self.json(200, app.store.status())
+            if path == '/api/tafs':
+                return self.json(200, typed.overview(app.store, self.user['id']))
             if path == '/api/options':
                 with providers.paid_by(self.user['id']):
                     return self.json(200, documents.options())
@@ -180,6 +182,14 @@ def handler(app):
                     return self.json(200, self.told())
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
                     return self.json(200, {'rated': app.feedback.rate(self.user['id'], app.documents.read(m[1]), body)})
+                if path == '/api/tafs' or re.fullmatch(r'/api/tafs/(check|delete)', path):
+                    if not isinstance(body, dict):
+                        raise ValueError('JSONの形式が不正です。')
+                    station, text = str(body.get('station')), body.get('text')
+                    if path.endswith('check'):
+                        return self.json(200, typed.shown(typed.read(text, station)))
+                    typed.remove(app.store, self.user['id'], station) if path.endswith('delete') else typed.save(app.store, self.user['id'], station, text)
+                    return self.json(200, typed.overview(app.store, self.user['id']))
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))

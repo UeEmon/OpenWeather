@@ -127,7 +127,9 @@ class Analysis(unittest.TestCase):
             self.assertEqual(analysis.table(uneven), uneven)
 
 
-class EndToEnd(unittest.TestCase):
+class Running(unittest.TestCase):
+    """The whole app behind its server, without the network."""
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -159,6 +161,8 @@ class EndToEnd(unittest.TestCase):
         self.app.documents.build(did)
         return did
 
+
+class EndToEnd(Running):
     def test_route_candidates_and_map_background(self):
         with mock.patch('cavok.collector.download', side_effect=OSError):
             code, raw, _ = self.call('/api/routes', PLAN)

@@ -46,6 +46,7 @@ class Store:
             db.execute('CREATE TABLE IF NOT EXISTS dataset(kind TEXT PRIMARY KEY, payload TEXT, fetched REAL, attempted REAL, '
                        'error TEXT, failures INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0)')
             db.execute('CREATE TABLE IF NOT EXISTS setting(kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL, interval INTEGER NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS typed_taf(owner INTEGER, station TEXT, payload TEXT NOT NULL, ends REAL NOT NULL, PRIMARY KEY(owner, station))')
 
     @contextlib.contextmanager
     def connect(self):

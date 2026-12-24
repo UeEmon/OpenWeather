@@ -166,7 +166,7 @@ class Schedule:
                      'building': plan.get('building') if (plan.get('building') or '') > did else None}
         if time.time() > last(found['request'], 'eta'):
             return {**newer, 'over': True, 'at': None, 'changes': [], 'missed': []}
-        return {**newer, 'over': False, **self.check(did, found['document'], self.documents.store)}
+        return {**newer, 'over': False, **self.check(did, found['document'], self.documents.seen_by(did))}
 
     # the clock
 
@@ -188,7 +188,7 @@ class Schedule:
             document = (self.documents.read(did) or {}).get('document')
             if not document:
                 continue
-            news = self.check(did, document, self.documents.store)
+            news = self.check(did, document, self.documents.seen_by(did))
             with self.lock:
                 plan = self.plans.get(pid)
                 if not plan or (plan['document'], plan['brief_at'], plan['building']) != (did, brief_at, None):

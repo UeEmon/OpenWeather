@@ -153,3 +153,5 @@ input[type=email]{width:100%;min-height:44px;padding:8px 10px;margin-top:4px;bor
 .foot{max-width:1240px;margin:auto;padding:0 16px 32px;font-size:.88rem}.foot a{display:inline-block;padding:10px 0;margin-right:24px}
 @media(max-width:1039px){body:has(.open-ask) .foot{padding-bottom:88px}}
 label.button{position:relative;font-size:1rem}label.button:focus-within{outline:3px solid #ffb000;outline-offset:2px}
+/* typed TAF */
+.typed{padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.typed .changes{list-style:none;margin:0;padding:0}.telegram{height:auto;resize:vertical;font-family:var(--mono)!important}

@@ -96,7 +96,7 @@ def airport_words(document, role):
         start += f"電文がないため、約{near['km']}km離れた{near['name']}の予報を参考にします。"
     else:
         start = f"{ROLES[role]}の{airport['name']}の、"
-    out = [start + f"予定時刻の予報は、一時的な変化を含む最低で{condition(judged['worst_at_time'])}です。"]
+    out = [start + f"{'利用者が入力した電文による、' if judged.get('source') else ''}予定時刻の予報は、一時的な変化を含む最低で{condition(judged['worst_at_time'])}です。"]
     worse = [c for c in judged['temporary_changes'] if (c.get('severity') or 0) > 0 and c['position'] != 'at_time'][:2]
     for c in worse:
         out.append(f"{c['period']}には、一時的に{'IMCになる' if c['category'] == 'IMC' else 'VMCのまま視程か雲が低めになる'}予報です。")

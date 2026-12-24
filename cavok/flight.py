@@ -31,6 +31,7 @@ STOPS = {f'stop{i}': f'経由{i}' for i in range(1, MAX_STOPS + 1)}
 ROLES = {**PLACED, **STOPS, **{BACK + role: '復路' + name for role, name in {**PLACED, **STOPS}.items() if role != 'alternate'}}
 HAZARDS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '雷電', 'TSGR': 'ひょうを伴う雷電', 'VA': '火山灰', 'TC': '熱帯低気圧',
            'MTW': '山岳波', 'DS': '砂じん嵐', 'SS': '砂嵐', 'RDOACT': '放射性物質'}
+TYPED = '利用者が手で入力した電文。CAVOKは取得していない'
 NOT_CONNECTED = {
     'navwarn': ('航行警報', '航行警報は未接続です。海上保安庁の航行警報を必ず確認してください。'),
 }
@@ -238,6 +239,9 @@ def taf_facts(role, code, when, data):
         return [{**raw, 'available': False, 'raw': None, 'note': note}, {**judged, 'available': False, 'note': note}]
     groups = [{'kind': g.get('fcstChange') or 'BASE', 'from': g['timeFrom'], 'to': g.get('timeTo'), 'settled': g.get('timeBec')}
               for g in item.get('fcsts') or [] if g.get('timeFrom')]
+    if item.get('typed'):
+        raw['typed'] = taf.label(item['typed'])
+        raw['source'] = judged['source'] = f"{TYPED}（{raw['typed']}に入力）"
     times = [when] if isinstance(when, str) else when
     judgements = [(t, taf.judge(item, t)) for t in times]
     usable = [(t, j) for t, j in judgements if j['available']]
@@ -249,7 +253,7 @@ def taf_facts(role, code, when, data):
         judged['bars'] = [{'kind': s['change'] or '', 'from': s['settled'], 'to': s['end'], 'category': taf.category(s['state']),
                            'text': taf.describe(s['state'])} for s in states]
         judged['bars_from'], judged['bars_to'], judged['at'] = epoch(item['validFromIso']), epoch(item['validToIso']), epoch(when)
-    return [{**raw, 'available': True, 'raw': item['rawTAF'], 'stale': data.get('stale', False), 'groups': groups,
+    return [{**raw, 'available': True, 'raw': item['rawTAF'], 'stale': data.get('stale', False) and not item.get('typed'), 'groups': groups,
              'valid': f"{jst(item['validFromIso'])}〜{jst(item['validToIso'])}"}, {**judged, **result}]
 
 
@@ -341,7 +345,7 @@ def airport_points(points, place, name, judged):
         return add(points, 'unknown', place, f'{name}の予報を判定できていません', judged['note'], refs, 'データなし')
     now, overall = judged['worst_at_time'], judged['worst_overall']
     text = lambda w: f"視程{w['visibility']}・シーリング{w['ceiling']}" + (f"・{' '.join(w['weather'])}" if w['weather'] else '')
-    rule = 'TAFのBECMG・FMは全て、TEMPO・PROBは予定時刻と直前・直後のもの。' + LIMITS
+    rule = 'TAFのBECMG・FMは全て、TEMPO・PROBは予定時刻と直前・直後のもの。' + LIMITS + (f"。{judged['source']}" if judged.get('source') else '')
     storm = any('TS' in w for w in now['weather']) or now['cb']
     if storm:
         add(points, 'warning', place, f'{name}の予定時刻に雷か積乱雲の予報', text(now), refs, rule)
