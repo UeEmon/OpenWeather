@@ -14,6 +14,18 @@ from pathlib import Path
 from . import geo
 
 PLACES = json.loads((Path(__file__).parent / 'places.json').read_text(encoding='utf-8'))
+# How the names that a voice may read in another way are read.
+NAME_READINGS = dict(zip(*[iter('''
+紋別 モンベツ 女満別 メマンベツ 中標津 ナカシベツ 丘珠 オカダマ 新千歳 シンチトセ 千歳 チトセ 奥尻 オクシリ 鹿部 シカベ
+大湊 オオミナト 三沢 ミサワ 八戸 ハチノヘ 大館能代 オオダテノシロ 花巻 ハナマキ 霞目 カスミノメ
+百里 ヒャクリ 霞ヶ浦 カスミガウラ 竜ヶ崎 リュウガサキ 入間 イルマ 下総 シモフサ 調布 チョウフ 木更津 キサラヅ 厚木 アツギ
+新島 ニイジマ 神津島 コウヅシマ 三宅島 ミヤケジマ 硫黄島 イオウトウ 南鳥島 ミナミトリシマ
+静浜 シズハマ 小牧 コマキ 明野 アケノ 伊丹 イタミ 八尾 ヤオ 但馬 タジマ 南紀白浜 ナンキシラハマ
+隠岐 オキ 米子 ヨナゴ 美保 ミホ 出雲 イズモ 石見 イワミ 岡南 コウナン 岩国 イワクニ 防府 ホウフ 小月 オヅキ
+芦屋 アシヤ 築城 ツイキ 目達原 メタバル 新田原 ニュウタバル 鹿屋 カノヤ 壱岐 イキ 対馬 ツシマ 小値賀 オヂカ 上五島 カミゴトウ 福江 フクエ 天草 アマクサ
+種子島 タネガシマ 屋久島 ヤクシマ 奄美 アマミ 喜界 キカイ 徳之島 トクノシマ 沖永良部 オキノエラブ 与論 ヨロン
+伊江島 イエジマ 粟国 アグニ 久米島 クメジマ 嘉手納 カデナ 普天間 フテンマ 慶良間 ケラマ 北大東 キタダイトウ 南大東 ミナミダイトウ 下地島 シモジシマ 多良間 タラマ 与那国 ヨナグニ 波照間 ハテルマ
+'''.split())] * 2))
 STATIONS = {code: p['name'] for code, p in PLACES.items() if code.isalpha()}  # those that can have a METAR or TAF
 KINDS = {'civil': '民間空港', 'military': '自衛隊・米軍の飛行場', 'general': '小型機の飛行場', 'public': '公共用ヘリポート', 'private': '非公共用ヘリポート'}
 HELIPORTS = {'public', 'private'}
