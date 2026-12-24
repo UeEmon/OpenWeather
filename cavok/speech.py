@@ -17,8 +17,12 @@ READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タ�
             ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('〜', 'から')]
 
 
+TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
+
+
 def clock(hour, minute):
-    return f'{int(hour)}時' + (f'{int(minute)}分' if minute != '00' else '')
+    """A time of day in four digits: 15:00 -> ヒトゴウマルマル."""
+    return ''.join(TIME_DIGITS[int(d)] for d in f'{int(hour):02d}{int(minute):02d}')
 
 
 DIGITS = ('ゼロ', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -80,16 +84,17 @@ def spoken(text):
         text = text.replace(written, read)
     text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
-    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
+    text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
-    text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
+    text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + ('、' + clock(m[3], m[4]) if m[3] else ''), text)
     # Dates are said the everyday way, unlike the other figures.
     text = re.sub(r'(?<![\d.,])(1[0-2]|0?[1-9])月', lambda m: MONTHS[int(m[1]) - 1] + 'ガツ', text)
     text = re.sub(r'(?<![\d.,])1日(?=[間中])', 'イチニチ', text)
-    text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日(?=(\d?))', lambda m: DAYS[int(m[1]) - 1] + ('、' if m[2] else ''), text)
+    text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日', lambda m: DAYS[int(m[1]) - 1], text)
     for unit, read in (('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
         text = re.sub(rf'(?<=\d){unit}', read, text)
     return FIGURE.sub(figure, text)
