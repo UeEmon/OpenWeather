@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 from cavok import charts, flight, point
 from tests.samples import PLAN, at, datasets, iso, png
@@ -57,6 +58,34 @@ class ForTheAI(unittest.TestCase):
         (self.folder / 'c.png').write_bytes(b'not a picture')
         with self.assertLogs(level='WARNING'):
             self.assertEqual(charts.for_ai({'id': 'chart:c', 'file': 'c.png'}, self.folder, self.work)[0], self.folder / 'c.png')
+
+
+    def test_of_a_page_given_as_text_only_its_picture_is_sent(self):
+        page, text = self.folder / 'discussion.png', '本文' * 150
+        self.assertEqual(charts.drawing(paper(1), text, page), 'discussion-drawing.png')
+        self.assertEqual(point.size_of(self.folder / 'discussion-drawing.png'), (3, 2))
+        picture, note = charts.for_ai({'id': 'chart:discussion', 'file': 'discussion.png', 'drawing': 'discussion-drawing.png'}, self.folder, self.work)
+        self.assertEqual(picture, self.folder / 'discussion-drawing.png')
+        self.assertIn('本文', note)
+        for raw, words in ((paper(0), text), (paper(2), text), (paper(1, pages=2), text), (paper(1), ''), (paper(1), '本' * charts.TEXT_MAX), (b'%PDF-broken', text)):
+            self.assertIsNone(charts.drawing(raw, words, page))
+        with mock.patch('subprocess.run', side_effect=OSError):
+            self.assertIsNone(charts.drawing(paper(1), text, page))
+
+
+def paper(pictures, pages=1):
+    """A PDF with this many pictures of 3 by 2 on its first page."""
+    names = range(4 + pages, 4 + pages + pictures)
+    draw = b''.join(b'/I%d Do\n' % n for n in names)
+    parts = [b'<</Type/Catalog/Pages 2 0 R>>', b'<</Type/Pages/Kids[%s]/Count %d>>' % (b' '.join(b'%d 0 R' % (3 + i) for i in range(pages)), pages)]
+    first = b'/Contents %d 0 R/Resources<</XObject<<%s>>>>' % (3 + pages, b''.join(b'/I%d %d 0 R' % (n, n) for n in names))
+    parts += [b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 99 99]%s>>' % (b'' if i else first) for i in range(pages)] + [b'<</Length %d>>stream\n%s\nendstream' % (len(draw), draw)]
+    parts += [b'<</Type/XObject/Subtype/Image/Width 3/Height 2/ColorSpace/DeviceGray/BitsPerComponent 8/Length 6>>stream\n%s\nendstream' % (b'%d' % n * 6)[:6] for n in names]
+    out, places = b'%PDF-1.4\n', []
+    for i, p in enumerate(parts, 1):
+        places.append(len(out))
+        out += b'%d 0 obj%s\nendobj\n' % (i, p)
+    return out + b'xref\n0 %d\n0000000000 65535 f \n' % (len(parts) + 1) + b''.join(b'%010d 00000 n \n' % n for n in places) + b'trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF' % (len(parts) + 1, len(out))
 
 
 class Charts(unittest.TestCase):

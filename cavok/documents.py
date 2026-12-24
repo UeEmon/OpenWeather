@@ -40,12 +40,14 @@ def options():
     keys = providers.available()
     writer = os.environ.get('CAVOK_WRITER') or ('claude' if 'claude' in keys else keys[0] if keys else 'none')
     checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
-    speakers = [k for k in ('gemini', 'openai') if k in keys]
+    speakers = providers.speakers()
     pick = lambda value, choices: value if value in choices else choices[0]
+    checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if q.get('checker') in keys}
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
-            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none'])},
+            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
-            'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none'])},
+            'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none']),
+                      'speakers': {k: {'default': providers.TTS_VOICES[k], 'choices': providers.VOICES[k], 'until': providers.TTS_ENDS.get(providers.TTS_MODELS[k])} for k in speakers}},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
             'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
 
@@ -60,6 +62,9 @@ def choose(data, roles):
         if value not in known[role]['choices']:
             raise RequestError(f"{known['labels'].get(value, value)}は使えません。設定画面でAPIキーを入れてください。")
         chosen[role] = value
+    if 'checker' in chosen and not (data or {}).get('checker'):  # nobody checks their own text while there is another
+        cheaper = known['checker']['of_quality'].get(chosen['quality'])
+        chosen['checker'] = cheaper if cheaper and cheaper != chosen['writer'] else chosen['checker']
     return chosen
 
 
@@ -67,7 +72,7 @@ WANTED = ('writer', 'checker', 'quality')
 
 
 def take_wishes(body):
-    """Split what the screen sent into the flight plan, the AIs and the video ({'voice', 'length'}, or None for none). Call it inside providers.paid_by."""
+    """Split what the screen sent into the flight plan, the AIs and the video ({'voice', 'length', 'speaker'}, or None for none). Call it inside providers.paid_by."""
     if not isinstance(body, dict):
         raise RequestError('飛行計画の形式が不正です。')
     plan = dict(body)
@@ -80,7 +85,13 @@ def choose_film(data):
     length = (data.pop('length', None) if isinstance(data, dict) else None) or 'standard'
     if length not in script.LENGTHS:
         raise RequestError('動画の長さの指定が不正です。')
-    return {'voice': choose(data, ('voice',))['voice'], 'length': length}
+    speaker = data.pop('speaker', None) if isinstance(data, dict) else None
+    voice = choose(data, ('voice',))['voice']
+    if voice == 'none':
+        return {'voice': voice, 'length': length}
+    if speaker is not None and speaker not in list(providers.VOICES[voice]):
+        raise RequestError('声の指定が不正です。')
+    return {'voice': voice, 'length': length, 'speaker': speaker or providers.TTS_VOICES[voice]}
 
 
 def write_json(path, data):
@@ -210,9 +221,9 @@ class Documents:
         if any('worst_at_time' in f and 'severity' not in f['worst_at_time'] for f in facts):
             raise RequestError('この資料は、気象状態をVMC・IMCに直す前のものです。資料を作り直してから、動画を作ってください。')
         with providers.paid_by(by):
-            voice, length = (choose_film(body)[k] for k in ('voice', 'length'))
-        self.enqueue(('video', did, (voice, length, by)))
-        return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], 'voice': voice})
+            wanted = choose_film(body)
+        self.enqueue(('video', did, (wanted, by)))
+        return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], **wanted})
 
     def remove(self, did):
         status = self.status(did)
@@ -318,14 +329,14 @@ class Documents:
                 self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': str(exc)})
 
     def film(self, did, wanted):
-        voice, length, _ = wanted
-        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'voice': voice, **more})
+        wanted, _ = wanted  # and who pays
+        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], **wanted, **more})
         folder, ai = self.root / did, self.status(did)['ai']
         usable = lambda name: name if name in providers.available() else 'none'
         document = read_json(folder / 'document.json')
         document['spots'] = spots.of_flight(self.spots.active(), document)  # a reading put right since then counts
-        made = video.make(document, folder, voice, length, usable(ai['writer']), usable(ai['checker']),
-                          lambda step, *done: update(step, progress=list(done) or None))
+        made = video.make(document, folder, wanted['voice'], wanted['length'], usable(ai['writer']), usable(ai['checker']),
+                          lambda step, *done: update(step, progress=list(done) or None), wanted.get('speaker'))
         update('done', created_at=now_jst(), **made)
 
     def prune(self):
@@ -343,7 +354,7 @@ class Documents:
             except queue.Empty:
                 continue
             try:
-                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[2]), providers.metered(lambda call: self.used(did, call)):
+                with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[1]), providers.metered(lambda call: self.used(did, call)):
                     self.build(did) if kind == 'document' else self.film(did, wanted)
             except Exception as exc:  # keep the worker alive and tell the operator
                 self.failed(kind, did, exc)

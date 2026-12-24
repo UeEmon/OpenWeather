@@ -1,4 +1,4 @@
-import {$, el, api, forecast, clock, level, failure, header, icao} from './common.js';
+import {$, el, api, forecast, clock, level, failure, header, icao, voices, voiceOf} from './common.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
@@ -156,10 +156,15 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
-  light: '安いモデルか短い考察で書きます。渡す図と数値、書く項目は標準と同じで、図の読み取りの細かさに差が出ることがあります。事実確認は、どの質でも同じです。'};
+  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、事実確認はGeminiが使えればGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
+let checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
+function checking() {
+  const f = form.elements, cheaper = checkers?.of_quality[f.quality.value];
+  if (checkers && !picked) f.checker.value = cheaper && cheaper !== f.writer.value ? cheaper : checkers.default;
+}
 const wishes = () => {
   const f = form.elements;
-  return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, voice: f.voice.value}})};
+  return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, ...voiceOf(f.voice)}})};
 };
 let asked = 0, asking;
 function estimate() {
@@ -182,7 +187,11 @@ function estimate() {
     } catch { box.hidden = true; }  // the flight can be planned without it
   }, 250);
 }
-form.addEventListener('change', estimate);
+form.addEventListener('change', event => {
+  if (event.target.name === 'checker') picked = true;
+  if (['quality', 'writer'].includes(event.target.name)) checking();
+  estimate();
+});
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -197,7 +206,7 @@ form.addEventListener('submit', async event => {
       body.return = {etd, eta, altitude_ft, waypoints: await routesBack.waypoints()};
     }
     const later = f.start.value === 'later', made = later ? await api('plans', {...body, brief_at: f.brief_at.value, cheap: f.cheap.value === 'yes'}) : await api('documents', body);
-    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
+    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, voice: f.voice.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
     if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
     if (!later) { location.href = 'document.html?id=' + made.id; return; }
@@ -237,8 +246,11 @@ try {
   }
   const pick = (name, label, options, chosen) => el('label', {}, label, el('select', {name}, options.map(([value, text]) => el('option', {value, selected: value === chosen}, text))));
   $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
-  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), pick('voice', '音声', ai.voice.choices.map(c => [c, c === 'none' ? 'なし（字幕のみ）' : ai.labels[c]]), ai.voice.default));
+  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), pick('voice', '音声', []));
+  voices(form.elements.voice, ai, last.voice);
   form.elements.film.value = last.film || 'no';
+  checkers = ai.checker;
+  checking();
   if (ai.writer.choices.length === 1) $('#quality').hidden = $('#cheap').hidden = true;
   estimate();
   routes.changed();

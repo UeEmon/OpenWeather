@@ -390,8 +390,8 @@ def check(path, seconds):
     run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], 300)
 
 
-def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None):
-    """Write video.mp4 into the document's folder and return what the screen shows about it."""
+def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None, speaker=None):
+    """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, speaker: which of its voices."""
     kept = folder / 'speech'  # the script and the finished speech stay until the video is done, so another try goes on from there
     kept.mkdir(exist_ok=True)
     progress('writing')
@@ -404,7 +404,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     wav, made = folder / 'narration.wav', []
     try:
         progress('speaking', 0, len(listed))
-        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots')), lambda n: progress('speaking', n, len(listed)))
+        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), voice=speaker), lambda n: progress('speaking', n, len(listed)))
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'

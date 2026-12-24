@@ -131,20 +131,22 @@ def to_pcm(audio):
     return done.stdout
 
 
-def synthesize(engine, text):
+def synthesize(engine, text, voice=None):
     if engine == 'none':
         seconds = max(3.0, len(text) / SILENT_CHARS_PER_SECOND)
         return b'\0\0' * int(seconds * RATE)
-    return to_pcm(providers.speak(engine, spoken(text)))
+    return to_pcm(providers.speak(engine, spoken(text), voice))
 
 
-def keeping(folder, synth=synthesize, readings=None):
-    """synth that keeps finished speech in the folder, so another try after a limit asks only for the rest."""
+def keeping(folder, synth=None, readings=None, voice=None):
+    """synth, or the ordinary speech in this voice, that keeps finished speech in the folder, so another try after a limit asks only for the rest."""
+    synth = synth or (lambda engine, text: synthesize(engine, text, voice))
+
     def speak(engine, text):
         if engine == 'none':
             return synth(engine, text)
         text = spots.read_aloud(text, readings)
-        chosen = (engine, providers.TTS_MODELS.get(engine), providers.TTS_VOICES.get(engine), text)
+        chosen = (engine, providers.TTS_MODELS.get(engine), voice or providers.TTS_VOICES.get(engine), text)
         kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
         if not kept.exists():
             folder.mkdir(exist_ok=True)

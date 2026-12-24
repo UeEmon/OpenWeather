@@ -178,6 +178,18 @@ class Requests(unittest.TestCase):
         self.assertEqual(part['text'], '羽田は晴れです。')  # the text is read aloud as it is
         self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS)
 
+    def test_the_chosen_voice_speaks(self):
+        for name, voice in (('gemini', 'Kore'), ('openai', 'marin')):
+            providers.speak(name, 'あ', voice)
+            self.assertIn(f"'{voice}'", str(self.fake.requests[-1][1]))
+        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, voice: voice.encode()):
+            folder = self.picture.parent / 'voices'
+            self.assertEqual([speech.keeping(folder, voice=v)('gemini', '一') for v in ('Kore', 'Orus', 'Kore')], [b'Kore', b'Orus', b'Kore'])
+
+    def test_a_voice_that_is_no_longer_served_is_not_offered(self):
+        with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.dict(providers.TTS_MODELS, openai='gpt-4o-mini-tts'):
+            self.assertEqual([providers.speakers(day) for day in ('2027-01-05', '2027-01-06')], [['gemini', 'openai'], ['gemini']])
+
     def test_speech_waits_for_the_limit_per_minute(self):
         self.fake.failures = [(429, 'GenerateRequestsPerMinutePerProjectPerModel')] * 2
         with mock.patch.object(providers, 'RETRY_SECONDS', 0.01):
