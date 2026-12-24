@@ -27,8 +27,11 @@ MODELS = {
 }
 # The first draft of the video script. Code and a second AI check it, and the model above writes the next one when they object.
 SCRIPT_MODELS = {'claude': os.environ.get('CLAUDE_SCRIPT_MODEL') or 'claude-sonnet-5-6'}
+# The model that checks what another AI wrote, where it is not the usual one. Terra found nearly as many planted errors as Sol at half
+# the price, and more than Gemini (trial.py).
+CHECK_MODELS = {'openai': os.environ.get('OPENAI_CHECK_MODEL') or 'gpt-6.1-terra'}
 # How much is spent on the explanations. 'light' saves with a cheaper model, or with less thought where the provider has none here,
-# and leaves the fact check to the cheapest AI. What the check looks at is the same for all of them.
+# and leaves the fact check to Gemini where ChatGPT is not the usual checker. What the check looks at is the same for all of them.
 QUALITY = {
     'high': {'label': '高め', 'effort': 'high', 'revisions': 2},
     'standard': {'label': '標準'},
@@ -68,6 +71,11 @@ def writing(provider, quality):
     if model := wanted.get('models', {}).get(provider):
         return {'model': model}
     return {'effort': wanted['effort']} if 'effort' in wanted else {}
+
+
+def checking(provider):
+    """{'model'} for a check by this provider, or nothing for its usual model."""
+    return {'model': CHECK_MODELS[provider]} if provider in CHECK_MODELS else {}
 
 
 class ProviderError(RuntimeError):

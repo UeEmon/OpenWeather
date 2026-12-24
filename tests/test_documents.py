@@ -86,13 +86,23 @@ class Analysis(unittest.TestCase):
             self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made with less thought
         self.assertEqual(providers.writing('openai', 'light'), {'effort': 'low'})
 
-    def test_the_light_quality_is_checked_by_the_cheapest_ai(self):
+    def test_chatgpt_checks_with_its_own_model_for_it(self):
+        seen = []
+
+        def generate(provider, *rest, **how):
+            seen.append((provider, how))
+            return ({'issues': []} if provider == 'openai' else written(self.bundle, self.charts)), 'm'
+        analysis.analyse('claude', 'openai', self.bundle, self.charts, [], self.folder, generate=generate)
+        self.assertEqual(seen, [('claude', {}), ('openai', {'model': providers.CHECK_MODELS['openai']})])
+
+    def test_chatgpt_checks_every_quality_and_gemini_the_light_one_without_it(self):
         def checker(keys, **ai):
             with mock.patch.object(providers, 'available', return_value=keys), mock.patch.dict(os.environ, NO_KEYS):
                 return documents.choose(ai, documents.WANTED)['checker']
         everyone = ['claude', 'openai', 'gemini']
-        self.assertEqual([checker(everyone, quality=q) for q in ('light', 'standard', 'high')], ['gemini', 'openai', 'openai'])
-        self.assertEqual(checker(everyone, quality='light', checker='openai'), 'openai')
+        self.assertEqual([checker(everyone, quality=q) for q in ('light', 'standard', 'high')], ['openai'] * 3)
+        self.assertEqual(checker(everyone, quality='light', checker='gemini'), 'gemini')
+        self.assertEqual(checker(['claude', 'gemini'], quality='light'), 'gemini')
         self.assertEqual(checker(everyone, quality='light', writer='gemini'), 'openai')
         self.assertEqual(checker(['claude', 'openai'], quality='light'), 'openai')
 

@@ -255,7 +255,7 @@ def write(document, length, writer='none', checker='none', generate=providers.ge
             found, checked = problems(texts, material), None
             if not found and checker != 'none':
                 compare = [{'chapter': k, 'material': c['plain'] + c['notes'], 'script': fill(texts[k], values)} for k, (c, values) in material.items()]
-                answer, _ = generate(checker, CHECK, [json.dumps(compare, ensure_ascii=False)], CHECK_SCHEMA, 'video_check')
+                answer, _ = generate(checker, CHECK, [json.dumps(compare, ensure_ascii=False)], CHECK_SCHEMA, 'video_check', **providers.checking(checker))
                 found, checked = [i for i in answer['issues'] if i['problem'].strip()][:10], providers.LABELS[checker]
             if not found:
                 for k, (c, values) in material.items():

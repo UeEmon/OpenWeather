@@ -42,7 +42,7 @@ def options():
     checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
     speakers = providers.speakers()
     pick = lambda value, choices: value if value in choices else choices[0]
-    checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if q.get('checker') in keys}
+    checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if checker != 'openai' and q.get('checker') in keys}
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
             'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
