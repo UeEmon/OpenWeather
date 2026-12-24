@@ -58,6 +58,9 @@ DAYS = ('ツイタチ フツカ ミッカ ヨッカ イツカ ムイカ ナノ�
 LETTERS = dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (
     'アルファ ブラボー チャーリー デルタ エコー フォックストロット ゴルフ ホテル インディア ジュリエット キロ リマ マイク '
     'ノベンバー オスカー パパ ケベック ロメオ シエラ タンゴ ユニフォーム ビクター ウイスキー エックスレイ ヤンキー ズールー').split()))
+LETTER_NAMES = dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (
+    'エー ビー シー ディー イー エフ ジー エイチ アイ ジェイ ケー エル エム エヌ オー ピー キュー アール エス ティー ユー ブイ ダブリュー エックス ワイ ゼット').split()))
+AIRCRAFT_TYPE = re.compile(r'(?<![A-Za-z0-9])([A-Z]{1,3})-(\d{1,3})([A-Z]?)(?![A-Za-z0-9])')  # with a hyphen, as in C-130 or P-3C
 HEMISPHERES = {'N': '北緯', 'S': '南緯', 'E': '東経', 'W': '西経'}
 LEVEL_DIGITS = ('ゼロ', 'ワン', 'ツー', 'スリー', 'フォー', 'ファイブ', 'シックス', 'セブン', 'エイト', 'ナイナー')
 # FL350, フライトレベル350 or FL200/380; a second figure with a unit, as in FL350から100kt, is not a level.
@@ -67,6 +70,14 @@ FLIGHT_LEVEL = re.compile(r'(?<![A-Za-z])(?:フライトレベル ?(?:FL ?)?|FL 
 def level(digits):
     """A flight level in words, one digit at a time in English: 350 -> フライトレベルスリーファイブゼロ."""
     return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
+
+
+def aircraft(match):
+    """An aircraft type the everyday way: C-130 -> シーヒャクサンジュウ, F-15 -> エフジュウゴ, and one digit in English: C-2 -> シーツー."""
+    names = lambda letters: ''.join(LETTER_NAMES[c] for c in letters)
+    n = int(match[2])
+    said = LEVEL_DIGITS[n].replace('ナイナー', 'ナイン') if n < 10 else whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
+    return names(match[1]) + said + names(match[3])
 
 
 def bearing(digits):
@@ -82,6 +93,7 @@ FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3
 
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
+    text = AIRCRAFT_TYPE.sub(aircraft, text)
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
     for written, read in READINGS:
@@ -92,7 +104,7 @@ def spoken(text):
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
     text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
     text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
-    text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a name such as C-130
+    text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
