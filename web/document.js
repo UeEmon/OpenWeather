@@ -1,4 +1,4 @@
-import {$, el, api, web, link, clock, level, failure, header, icao, passage} from './common.js';
+import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage} from './common.js';
 import {rate, rated} from './rate.js';
 
 header('/');
@@ -8,7 +8,7 @@ const LEVELS = {warning: '警戒', caution: '注意', unknown: '不明', info: '
 for (let i = 1; i <= 5; i++) { ROLES[`stop${i}`] = `経由${i}`; ROLES[`return_stop${i}`] = `復路経由${i}`; }
 const LETTERS = 'ABCDEF', OFFERS = 3;  // as on the map: the way back goes on with D
 const POSITIONS = {before: '予定時刻の前', at_time: '予定時刻にかかる', after: '予定時刻の後'};
-let doc, facts, charts, passages, ai, step, usage, stations = {};
+let doc, facts, charts, passages, ai, step, usage, dollar, planFilm, stations = {};
 
 const cat = value => el('span', {class: 'cat ' + (value || '')}, value || '区分不明');
 // Documents made before VMC and IMC were judged keep the American categories they were written with.
@@ -167,6 +167,7 @@ function planned() {
   const body = {aircraft: q.aircraft, departure: end('departure'), arrival: end('arrival'), etd: q.etd, eta: q.eta, detail: q.detail, waypoints: q.waypoints, altitude_ft: q.altitude_ft, ai};
   if (q.alternate) body.alternate = end('alternate');
   if (q.return) body.return = {...q.return};
+  if (planFilm) body.video = planFilm;
   return body;
 }
 
@@ -184,7 +185,7 @@ function detour(d, back) {
     el('p', {}, el('span', {class: 'level ' + (d.plan.sigmets?.length ? 'warning' : 'caution')}, '変更を検討'), `計画の経路は、${d.reasons.join('、')}。`),
     d.routes.some(r => r.kind === 'route') && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '経路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '計画の経路と代替の経路'})}, el('img', {src: base + doc.route_map.file, alt: '計画の経路と代替の経路の地図'})),
       el('figcaption', {}, el('p', {class: 'muted'}, `${doc.back ? '黄色の実線が往路、水色の実線が復路' : '黄色の実線が計画'}、緑の破線が代替、赤い範囲がSIGMETです。`), el('p', {class: 'credit'}, doc.route_map.credit))),
-    d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${LETTERS[i + (back ? OFFERS : 0)]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
+    price(planned()), d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${LETTERS[i + (back ? OFFERS : 0)]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
       el('p', {class: 'raw'}, r.text),
       el('p', {}, `${r.distance_nm}NM（計画より${signed(r.extra_nm, 'NM')}）`, r.minutes !== null && `　約${r.minutes}分${r.extra_minutes !== null ? `（${signed(r.extra_minutes, '分')}）` : ''}`),
       el('p', {}, r.remaining.length ? `残る点: ${r.remaining.join('、')}` : '計画の経路にある上の理由は、この候補では予測されていません。'),
@@ -223,22 +224,21 @@ function chart(c) {
       el('p', {class: 'credit'}, link(c.page, '提供元で見る'), `　${c.credit}`)));
 }
 
-// The tokens the services reported for this document, its video and its questions.
-const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答'};
+// What the AIs used for this document, its video and its questions.
 function spent(used) {
-  const rows = Object.entries(used || {}).map(([key, u]) => [...key.split(/\/(.*)/), u]);
+  const rows = Object.entries(used || {});
   if (!rows.length) return null;
-  const n = v => v.toLocaleString('ja-JP'), again = rows.filter(([step]) => step === 'briefing_document').reduce((sum, [,, , u]) => sum + u.calls, 0) - 1;
-  return el('details', {}, el('summary', {}, 'AIの使用量'), again >= 0 && el('p', {}, again ? `指摘を受けた書き直し: ${again}回` : '指摘を受けた書き直し: なし'),
-    el('ul', {class: 'stack'}, rows.map(([step, model,, u]) => el('li', {}, `${WORK[step] || step}（${model}）${u.calls}回　入力 ${n(u.input)}${u.cached ? `（うち割引 ${n(u.cached)}）` : ''}、出力 ${n(u.output)}トークン`))),
-    el('p', {class: 'muted'}, '各社が回答と一緒に返した数です。料金は、AIの会社の画面で確かめてください。ChatGPTの音声は、数が返らないため入っていません。'));
+  const again = rows.filter(([key]) => key.startsWith('briefing_document/')).reduce((sum, [, u]) => sum + u.calls, 0) - 1;
+  const total = rows.reduce((sum, [, u]) => ({usd: sum.usd + u.usd, unknown: sum.unknown + u.unknown}), {usd: 0, unknown: 0});
+  return el('details', {}, el('summary', {}, `かかった費用　${cost(total, dollar)}`), again >= 0 && el('p', {}, again ? `指摘を受けた書き直し: ${again}回` : '指摘を受けた書き直し: なし'), usageRows(used, dollar),
+    el('p', {class: 'muted'}, `トークンは各社が返した数、金額は公表の単価から計算したものです（1ドル${dollar}円）。請求の額とは少し違うことがあります。`, el('a', {href: '/usage'}, '月ごとの費用を見る')));
 }
 
 function checksNote() {
   const last = doc.checks.at(-1), by = doc.result.by;
   if (!by) return null;
   return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
-    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), spent(usage));
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
 }
 
 function film(video) {
@@ -260,8 +260,10 @@ function film(video) {
     if (list.length) box.append(el('ol', {class: 'chapters'}, list.map(c => el('li', {}, el('button', {type: 'button', onclick: () => { player.currentTime = c.start + 0.05; player.play(); }}, el('span', {}, time(c.start)), c.title)))),
       el('details', {}, el('summary', {}, '読み原稿を見る'), list.map(c => [el('h4', {}, c.title), el('p', {}, c.text)]), el('p', {class: 'muted'}, `原稿: ${video.script_by}`)));
   }
-  box.append(el('div', {class: 'row'}, length, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
-  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))); });
+  const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {voice: voice.value || 'none', length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
+  length.onchange = voice.onchange = ask;
+  box.append(fee, el('div', {class: 'row'}, length, voice, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
+  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); voice.replaceChildren(...o.voice.choices.map(c => el('option', {value: c, selected: c === o.voice.default}, c === 'none' ? '音声なし（字幕のみ）' : `音声 ${o.labels[c]}`))); ask(); });
   return box;
 }
 
@@ -339,13 +341,20 @@ function ask(chat) {
 }
 
 // ---- newer weather ----
+// What a new document or a video would cost, filled in when the answer comes.
+function price(body, show = e => forecast(e, Boolean(body.video))) {
+  const box = el('p', {class: 'muted'});
+  api('estimate', body).then(e => box.replaceChildren(show(e)), () => {});
+  return box;
+}
+
 const open = did => { location.href = 'document.html?id=' + did; };
 function renew(plan, words) {
   const said = el('div', {}), button = el('button', {type: 'button', class: 'button', onclick: async () => {
     button.disabled = true;
     try { open(plan ? (await api(`plans/${plan}/now`, {})).plan.building : (await api('documents', planned())).id); } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
   }}, words);
-  return [button, said];
+  return [button, price(planned()), said];
 }
 
 function fresh(news) {
@@ -376,7 +385,7 @@ async function wait() {
   }
   if (status?.step === 'failed') return box.replaceChildren(failure(status.error));
   if (status) $('.working', box)?.replaceChildren(status.label);
-  setTimeout(wait, 3000);
+  setTimeout(wait, status?.cheap === 'waiting' ? 30000 : 3000);
 }
 
 function render(status) {
@@ -384,6 +393,8 @@ function render(status) {
   ai = status.ai;
   step = status.step;
   usage = status.usage;
+  dollar = status.yen;
+  planFilm = status.film;
   facts = new Map(doc.facts.map(f => [f.id, f]));
   charts = new Map(doc.charts.map(c => [c.id, c]));
   passages = new Map(doc.library.map(p => [p.id, p]));
@@ -401,7 +412,7 @@ function render(status) {
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
-      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote()),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・AI予報士の回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),

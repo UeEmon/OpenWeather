@@ -54,11 +54,19 @@
 </div>
 </details>
 <p class="muted">注意点があるときは、詳細な図も自動で入ります。</p>
+<fieldset class="choice wide" id="quality"><legend>解説の質</legend></fieldset>
+<p class="muted" id="quality-note"></p>
+<fieldset class="choice wide"><legend>動画</legend><label><input type="radio" name="film" value="no" checked>作らない</label><label><input type="radio" name="film" value="yes">資料と一緒に作る</label></fieldset>
+<div class="fields" id="film" hidden></div>
+<p class="muted">動画は、資料ができたあとに資料の画面からも作れます。</p>
 <fieldset class="choice wide"><legend>ブリーフィング</legend><label><input type="radio" name="start" value="now" checked>今すぐ</label><label><input type="radio" name="start" value="later">時刻を決める</label></fieldset>
 <div class="stack" id="later" hidden>
 <label>ブリーフィングの予定時刻（日本時間）<input type="datetime-local" name="brief_at"></label>
-<p class="muted">この時刻に間に合うように、直前に最新の電文と気象図を集めて資料を作ります。できてから予定時刻までに新しい発表があれば、1回作り直します。</p>
+<p class="muted">この時刻に間に合うように、直前に最新の電文と気象図を集めて資料を作ります。できてから予定時刻までに新しい発表があれば、1回作り直します（割安プランを除く）。</p>
+<fieldset class="choice wide" id="cheap"><legend>作り方</legend><label><input type="radio" name="cheap" value="no" checked>通常</label><label><input type="radio" name="cheap" value="yes">割安（約半額）</label></fieldset>
+<p class="muted" id="cheap-note" hidden>割安プランでは、予定時刻の3時間余り前に最新の気象を集め、AIの会社の空き時間の処理に頼みます。そのため、解説は予定時刻の時点で約3時間前までのデータに基づくことがあります。そのあとの新しい発表は画面で知らせますが、自動では作り直しません（「最新で作り直す」は通常の料金です）。予定時刻に間に合わないときは、最新の気象で、通常の料金で作ります。予定時刻の2時間以上前に選べます。</p>
 </div>
+<div id="estimate" class="notice" aria-live="polite" hidden></div>
 <button class="button main">今すぐブリーフィング資料を作る</button>
 <div id="message"></div>
 </form>

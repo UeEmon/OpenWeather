@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, swim, users
+from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, swim, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -22,7 +22,7 @@ from .spots import MAX_CSV
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/login': 'login.html', '/setup': 'login.html'}
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/login': 'login.html', '/setup': 'login.html'}
 ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
@@ -107,6 +107,8 @@ def handler(app):
                 return self.json(200, self.told(int(before) if re.fullmatch(r'\d{1,15}', before) else None))
             if path == '/api/documents':
                 return self.json(200, {'documents': self.documents()})
+            if path == '/api/usage':  # everybody's own; not even an administrator sees another person's
+                return self.json(200, app.documents.book.book(self.user['id'], (query.get('month') or [None])[0]))
             if path == '/api/plans':
                 return self.json(200, {'plans': self.plans()})
             if (m := re.fullmatch(r'/api/documents/([^/]+)/news', path)) and self.mine(m[1]):
@@ -118,7 +120,7 @@ def handler(app):
                 return self.json(200, {'rated': app.feedback.rated(self.user['id'], m[1])})
             if m := re.fullmatch(r'/api/documents/([^/]+)', path):
                 found = app.documents.read(m[1]) if self.mine(m[1]) else None
-                return self.json(200, found) if found else self.missing()
+                return self.json(200, {**found, 'yen': spending.YEN}) if found else self.missing()
             if m := re.fullmatch(r'/api/documents/([^/]+)/([^/]+)', path):
                 target = app.documents.file(m[1], m[2]) if self.mine(m[1]) else None
                 return self.file(target, 'private, max-age=86400' if target.suffix == '.png' else 'no-store') if target else self.missing()
@@ -156,6 +158,10 @@ def handler(app):
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     return self.json(415, {'error': 'JSONで送ってください。'})
                 body = json.loads(self.body(JSON_LIMIT))
+                if path == '/api/estimate':
+                    with providers.paid_by(self.user['id']):
+                        plan, ai, film = documents.take_wishes(body)
+                    return self.json(200, app.documents.book.estimate(ai, plan, self.user['id'], film))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body, self.user['id']))
                 if path == '/api/plans':

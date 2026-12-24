@@ -23,11 +23,18 @@ WAV = providers.wav_bytes(b'\1\0' * 24000, 24000)  # one second
 class FakeAI:
     def __init__(self, reply=lambda schema: sample(schema), pieces=('一つ目、', '二つ目。')):
         self.requests, self.failures, outer = [], [], self
+        self.batched, self.stuck, self.deleted = {}, False, []  # {provider: the request in the batch}; stuck: no batch is ever done
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                raw = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+                if self.path == '/v1/files':  # a form with one line of JSON in it
+                    outer.batched['openai'] = json.loads(next(l for l in raw.split(b'\r\n') if l.startswith(b'{')))['body']
+                    return self.told({'id': 'file-in', 'object': 'file', 'bytes': 1, 'created_at': 0, 'filename': 'x', 'purpose': 'batch', 'status': 'processed'})
+                body = json.loads(raw or b'{}')
                 outer.requests.append((self.path, body))
+                if 'atch' in self.path:
+                    return self.batch(body)
                 if '/messages' in self.path:
                     schema = body['output_config'].get('format', {}).get('schema')
                     self.claude([json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces)
@@ -39,6 +46,47 @@ class FakeAI:
                 else:
                     schema = body['generationConfig'].get('responseJsonSchema') if 'generationConfig' in body else None
                     self.gemini([json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces)
+
+            def do_GET(self):
+                self.batch(None)
+
+            def do_DELETE(self):
+                outer.deleted.append(self.path.rsplit('/', 1)[1])
+                self.told({'id': 'x', 'object': 'file', 'deleted': True})
+
+            def told(self, data):
+                self.answer(json.dumps(data, ensure_ascii=False).encode())
+
+            def batch(self, body):
+                """The batch services: made with POST, looked at with GET."""
+                usage, done = {'input_tokens': 321, 'output_tokens': 2}, not outer.stuck
+                if '/messages/batches' in self.path:
+                    if self.path.endswith('/results'):
+                        request = outer.batched['claude']
+                        message = {'id': 'm', 'type': 'message', 'role': 'assistant', 'model': request['model'], 'stop_reason': 'end_turn', 'stop_sequence': None, 'usage': usage,
+                                   'content': [{'type': 'text', 'text': json.dumps(reply(request['output_config']['format']['schema']), ensure_ascii=False)}]}
+                        return self.answer((json.dumps({'custom_id': 'cavok', 'result': {'type': 'succeeded', 'message': message}}) + '\n').encode(), 'application/x-jsonl')
+                    if body and 'requests' in body:
+                        outer.batched['claude'] = body['requests'][0]['params']
+                    return self.told({'id': 'msgbatch_1', 'type': 'message_batch', 'processing_status': 'ended' if done and body is None else 'in_progress', 'results_url': outer.url + '/v1/messages/batches/msgbatch_1/results',
+                                      'request_counts': {'processing': 0, 'succeeded': 1, 'errored': 0, 'canceled': 0, 'expired': 0}, 'created_at': '2026-12-24T00:00:00Z', 'expires_at': '2026-12-25T00:00:00Z'})
+                if '/files/' in self.path:
+                    text = json.dumps(reply(outer.batched['openai']['text']['format']['schema']), ensure_ascii=False)
+                    answer = {'id': 'r', 'object': 'response', 'created_at': 0, 'model': outer.batched['openai']['model'], 'status': 'completed', 'usage': {**usage, 'input_tokens_details': {'cached_tokens': 0}, 'total_tokens': 323},
+                              'output': [{'type': 'message', 'id': 'm', 'role': 'assistant', 'status': 'completed', 'content': [{'type': 'output_text', 'text': text, 'annotations': []}]}]}
+                    return self.answer((json.dumps({'custom_id': 'cavok', 'response': {'status_code': 200, 'body': answer}, 'error': None}) + '\n').encode())
+                if '/batches' in self.path and self.path.startswith('/v1/'):
+                    return self.told({'id': 'batch_1', 'object': 'batch', 'endpoint': '/v1/responses', 'input_file_id': 'file-in', 'completion_window': '24h', 'created_at': 0,
+                                      **({'status': 'completed', 'output_file_id': 'file-out'} if done and body is None else {'status': 'in_progress'})})
+                if body and 'batch' in body:
+                    outer.batched['gemini'] = body['batch']['inputConfig']['requests']['requests'][0]['request']
+                state = {'name': 'batches/1', 'metadata': {'state': 'BATCH_STATE_SUCCEEDED' if done and body is None else 'BATCH_STATE_RUNNING'}}
+                if done and body is None:
+                    text = json.dumps(reply(outer.batched['gemini']['generationConfig']['responseJsonSchema']), ensure_ascii=False)
+                    found = {'candidates': [{'content': {'role': 'model', 'parts': [{'text': text}]}, 'finishReason': 'STOP'}], 'usageMetadata': {'promptTokenCount': 321, 'candidatesTokenCount': 2}}
+                    state.update(done=True, response={'inlinedResponses': {'inlinedResponses': [{'response': found}]}})
+                    state['metadata']['output'] = {'inlinedResponses': {'inlinedResponses': [{'response': found}]}}
+                self.told(state)
 
             def events(self, items):
                 raw = ''.join((f"event: {i['type']}\n" if 'type' in i else '') + f'data: {json.dumps(i, ensure_ascii=False)}\n\n' for i in items).encode()

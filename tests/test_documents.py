@@ -4,13 +4,14 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, charts, documents, forecaster, providers, script, server, taf, video
+from cavok import analysis, batches, charts, documents, forecaster, providers, script, server, taf, video
 from cavok.__main__ import App
 from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
@@ -67,6 +68,23 @@ class Analysis(unittest.TestCase):
         with self.assertRaises(analysis.AnalysisError):
             analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, []), 'm'))
 
+
+    def test_the_quality_decides_the_model_the_effort_and_the_revisions(self):
+        doubt = [{'where': '見出し', 'problem': 'x'}]
+        for quality, writes, more in (('light', 2, {'effort': 'low', 'model': providers.QUALITY['light']['models']['claude']}), ('standard', 2, {}), ('high', 3, {'effort': 'high'})):
+            seen = []
+
+            def generate(provider, *rest, **how):
+                seen.append((provider, how))
+                return ({'issues': doubt} if provider == 'gemini' else written(self.bundle, self.charts)), 'm'
+            analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate, quality=quality)
+            self.assertEqual([how for p, how in seen if p == 'claude'], [more] * writes)
+            self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made cheaper
+
+    def test_upper_air_charts_are_left_out_only_when_there_are_figures(self):
+        listed = [{'id': f'chart:{k}'} for k in ('sigwx', 'upper-300', 'forecast-500-return', 'section')]
+        self.assertEqual(len(analysis.fewer(listed, {'facts': [{'id': 'upper', 'available': False}]})), 4)
+        self.assertEqual([c['id'] for c in analysis.fewer(listed, {'facts': [{'id': 'upper', 'points': [{}]}]})], ['chart:sigwx', 'chart:section'])
 
     def test_only_the_named_parts_are_written_again(self):
         first = written(self.bundle, self.charts, summary=['一', '二'])
@@ -192,6 +210,57 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(self.call(f'/api/documents/{did}/{bad}')[0], 404)
         self.assertEqual(self.call(f'/api/documents/{did}/delete', {})[0], 200)
         self.assertEqual(self.call(f'/api/documents/{did}')[0], 404)
+
+    def waiting(self, analyse, **more):
+        """Build a document that waits for the cheaper answer, with analyse in the place of the AIs."""
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20), mock.patch.object(analysis, 'analyse', analyse):
+            did = self.app.documents.submit({**PLAN, 'ai': {'writer': 'claude'}, **more}, until=time.time() + 60)['id']
+            self.app.documents.jobs.get_nowait()
+            thread = self.app.documents.build(did)
+            self.assertTrue(self.app.documents.status(did)['early'])
+            return did, thread
+
+    def test_a_cheap_document_waits_without_holding_up_the_others(self):
+        go, seen = threading.Event(), []
+
+        def analyse(writer, checker, bundle, shown, *rest, **more):
+            rest[2]('analysing')
+            seen.append(providers._patience.get().open())
+            go.wait(10)
+            return {**written(bundle, shown), 'by': None}, []
+        did, thread = self.waiting(analyse, video={'voice': 'none', 'length': 'short'})
+        while not seen:
+            time.sleep(0.01)
+        self.assertIn('割安', self.app.documents.status(did)['label'])
+        self.app.documents.hurry(did)
+        self.assertFalse(self.app.documents.waiting[did].open())
+        go.set()
+        thread.join(10)
+        status = self.app.documents.status(did)
+        self.assertEqual((status['step'], status['cheap'], status['label'], status['video']['step']), ('done', 'done', '完成', 'queued'))
+        self.assertEqual(self.app.documents.jobs.get_nowait()[:2], ('video', did))
+        self.assertEqual(self.app.documents.waiting, {})
+
+    def test_a_cheap_document_that_is_late_begins_again(self):
+        did, thread = self.waiting(mock.Mock(side_effect=batches.Late()))
+        thread.join(10)
+        self.assertEqual((self.app.documents.status(did)['step'], self.app.documents.status(did)['cheap']), ('queued', 'late'))
+        self.assertEqual(self.app.documents.jobs.get_nowait()[:2], ('document', did))
+        with mock.patch.object(analysis, 'analyse', side_effect=analysis.AnalysisError('x')):
+            self.assertIsNone(self.app.documents.build(did))  # no second wait
+        self.assertEqual(self.app.documents.status(did)['step'], 'done')
+
+    def test_estimate_and_book_over_the_web(self):
+        code, raw, _ = self.call('/api/estimate', {'ai': {'writer': 'none'}, 'aircraft': 'airplane', 'video': {'voice': 'none'}})
+        self.assertEqual((code, json.loads(raw)['normal'], json.loads(raw)['video']), (200, [0, 0], [0, 0]))
+        self.assertEqual(self.call('/api/estimate', {'ai': {'quality': 'best'}})[0], 400)
+        did = self.made()
+        with providers.paid_by(json.loads(self.call('/api/me')[1])['user']['id']):
+            for batch in (True, False):
+                self.app.documents.used(did, {'step': 'fact_check', 'provider': 'claude', 'model': 'claude-opus-5-6', 'input': 1000000, 'cached': 0, 'written': 0, 'output': 0, 'batch': batch})
+        self.assertEqual({k: v['usd'] for k, v in json.loads(self.call(f'/api/documents/{did}')[1])['usage'].items()}, {'fact_check/claude-opus-5-6/batch': 2, 'fact_check/claude-opus-5-6': 4})
+        self.assertEqual(json.loads(self.call('/api/usage')[1])['total']['usd'], 6)
+        self.assertEqual(self.call('/usage')[0], 200)
 
     def test_round_trip_with_stops_from_plan_to_video(self):
         import xml.etree.ElementTree as ET

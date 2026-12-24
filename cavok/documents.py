@@ -3,6 +3,7 @@
 One job at a time, so a small shared VM is not overloaded. Everything about a
 document lives in its own folder; the oldest ones are removed.
 """
+import contextvars
 import datetime as dt
 import json
 import logging
@@ -15,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spots, video
+from . import analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, video
 from .flight import RequestError
 from .taf import JST
 
@@ -42,6 +43,7 @@ def options():
     pick = lambda value, choices: value if value in choices else choices[0]
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
             'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none'])},
+            'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none'])},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
             'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
@@ -58,6 +60,26 @@ def choose(data, roles):
             raise RequestError(f"{known['labels'].get(value, value)}は使えません。設定画面でAPIキーを入れてください。")
         chosen[role] = value
     return chosen
+
+
+WANTED = ('writer', 'checker', 'quality')
+
+
+def take_wishes(body):
+    """Split what the screen sent into the flight plan, the AIs and the video ({'voice', 'length'}, or None for none). Call it inside providers.paid_by."""
+    if not isinstance(body, dict):
+        raise RequestError('飛行計画の形式が不正です。')
+    plan = dict(body)
+    ai, film = choose(plan.pop('ai', None), WANTED), plan.pop('video', None)
+    return plan, ai, None if film is None else choose_film(film)
+
+
+def choose_film(data):
+    data = dict(data) if isinstance(data, dict) else data
+    length = (data.pop('length', None) if isinstance(data, dict) else None) or 'standard'
+    if length not in script.LENGTHS:
+        raise RequestError('動画の長さの指定が不正です。')
+    return {'voice': choose(data, ('voice',))['voice'], 'length': length}
 
 
 def write_json(path, data):
@@ -87,7 +109,9 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library, names=None):
+    def __init__(self, root, store, library, names=None, book=None):
+        self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
+        self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
@@ -108,21 +132,19 @@ class Documents:
             if changes:
                 status.update(changes)
                 if 'step' in changes:
-                    status['label'] = STEPS[changes['step']]
+                    status['label'] = STEPS[changes['step']] + ('（割安の処理を待っています）' if status.get('cheap') == 'waiting' and changes['step'] in ('analysing', 'checking', 'revising') else '')
                 write_json(path, status)
             return status
 
     def used(self, did, call):
-        """Add what one AI call used to the document's record: {'step/model': {calls, input, cached, written, output}}."""
+        """Enter one AI call into the book of who pays, and add it to the document's record: {'step/model': {calls, input, cached, written, output, usd...}}."""
         with self.lock:
             path = self.root / did / 'status.json'
             status = read_json(path)
             if not status:
                 return  # deleted in the meantime
-            total = status.setdefault('usage', {}).setdefault(f"{call['step']}/{call['model']}", {'calls': 0})
-            total['calls'] += 1
-            for k in ('input', 'cached', 'written', 'output'):
-                total[k] = total.get(k, 0) + call[k]
+            usd = self.book.add(status, call)
+            spending.count(status.setdefault('usage', {}).setdefault(spending.name(call), dict(spending.EMPTY)), {**call, 'usd': usd})
             write_json(path, status)
         logging.info('AI used %s %s', did, json.dumps(call))
 
@@ -153,16 +175,18 @@ class Documents:
         except queue.Full:
             raise Busy('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
 
-    def submit(self, body, owner=None, plan=None):
-        """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for."""
-        body = dict(body) if isinstance(body, dict) else body
+    def submit(self, body, owner=None, plan=None, until=None):
+        """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for.
+
+        until: epoch seconds up to which the AIs may take their time for half the price.
+        """
         with providers.paid_by(owner):
-            ai = choose(body.pop('ai', None) if isinstance(body, dict) else None, ('writer', 'checker'))
+            body, ai, film = take_wishes(body)
         req = flight.validate(body)
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai,
-                             **({'plan': plan} if plan else {}))
+                             **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}))
         try:
             self.enqueue(('document', did, None))
         except RequestError:
@@ -180,12 +204,8 @@ class Documents:
         facts = (read_json(self.folder(did) / 'document.json') or {}).get('facts', [])
         if any('worst_at_time' in f and 'severity' not in f['worst_at_time'] for f in facts):
             raise RequestError('この資料は、気象状態をVMC・IMCに直す前のものです。資料を作り直してから、動画を作ってください。')
-        body = dict(body) if isinstance(body, dict) else body
-        length = (body.pop('length', None) if isinstance(body, dict) else None) or 'standard'
-        if length not in script.LENGTHS:
-            raise RequestError('動画の長さの指定が不正です。')
         with providers.paid_by(by):
-            voice = choose(body, ('voice',))['voice']
+            voice, length = (choose_film(body)[k] for k in ('voice', 'length'))
         self.enqueue(('video', did, (voice, length, by)))
         return self.status(did, video={'step': 'queued', 'label': VIDEO_STEPS['queued'], 'voice': voice})
 
@@ -228,19 +248,64 @@ class Documents:
         self.library.climate([a['icao'] for a in bundle['airports'].values()])
         bundle['facts'] += analysis.climatology(self.library, bundle)
         passages = analysis.ground(self.library, bundle, found)
-        writer, checker, notices = status['ai']['writer'], status['ai']['checker'], []
+        explain = lambda: self.explain(did, status, bundle, found, passages, keep, began)
+        if status.get('cheap') != 'waiting':
+            return explain()
+        # The wait can take hours and needs no computing, so it must not hold up the other documents.
+        self.waiting[did] = patience = batches.Patience(self.status(did)['until'])
+        if not patience.open():  # cut short while the data was collected
+            self.waiting.pop(did)
+            self.status(did, cheap='late')
+            return explain()
+
+        def wait():
+            try:
+                with providers.patient(patience):
+                    explain()
+            except batches.Late:  # begin again with the newest data and without waiting
+                self.status(did, cheap='late', step='queued')
+                self.jobs.put(('document', did, None))
+            except Exception as exc:
+                self.failed('document', did, exc)
+            finally:
+                self.waiting.pop(did, None)
+        thread = threading.Thread(target=contextvars.copy_context().run, args=(wait,), daemon=True)
+        thread.start()
+        return thread
+
+    def hurry(self, did):
+        """Stop waiting for the cheaper answer."""
+        if patience := self.waiting.get(did):
+            patience.hurry.set()
+        elif self.status(did).get('cheap') == 'waiting':
+            self.status(did, until=0)
+
+    def explain(self, did, status, bundle, found, passages, keep, began):
+        """The part of build that the AIs do."""
+        folder, writer, checker, notices = self.root / did, status['ai']['writer'], status['ai']['checker'], []
+        quality = status['ai'].get('quality') or 'standard'
+        given = analysis.fewer(found, bundle) if quality == 'light' else found
         result, checks = None, []
         if writer != 'none':
             try:
-                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step))
+                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, given, passages, folder, lambda step: self.status(did, step=step), quality=quality)
+            except batches.Late:
+                raise
             except Exception as exc:  # the collected data is still worth showing without the AI's text
                 logging.exception('analysis failed %s', did)
                 reason = str(exc) if isinstance(exc, analysis.AnalysisError) else providers.explain(exc) or type(exc).__name__
                 notices.append(f'AIによる解説を作れませんでした（{reason[:200]}）。収集したデータ、図、規則による注意点だけの資料です。')
         else:
             notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
+        if quality == 'light' and len(given) < len(found) and result:
+            notices.append('質「節約」の資料です。全国の高層天気図は、AIに読ませず、一般的な読み方を付けています。経路の上空の風と気温は、数値データから解説しています。')
         keep(passages, result, checks, notices)
-        self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began))
+        self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began), **({'cheap': 'done'} if status.get('cheap') == 'waiting' else {}))
+        if status.get('film'):
+            try:
+                self.submit_video(did, status['film'], status.get('owner'))
+            except RequestError as exc:  # the document is there; the video can be asked for on its screen
+                self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': str(exc)})
 
     def film(self, did, wanted):
         voice, length, _ = wanted
@@ -258,7 +323,7 @@ class Documents:
         kept = {}
         for item in self.list():
             kept[item.get('owner')] = count = kept.get(item.get('owner'), 0) + 1
-            if count > KEEP:
+            if count > KEEP and item['step'] in ('done', 'failed'):
                 shutil.rmtree(self.root / item['id'], ignore_errors=True)
 
     def work(self, stop):
@@ -271,11 +336,14 @@ class Documents:
                 with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[2]), providers.metered(lambda call: self.used(did, call)):
                     self.build(did) if kind == 'document' else self.film(did, wanted)
             except Exception as exc:  # keep the worker alive and tell the operator
-                logging.exception('job failed %s %s', kind, did)
-                reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
-                if kind == 'document':
-                    self.status(did, step='failed', error=reason)
-                else:
-                    self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': reason})
+                self.failed(kind, did, exc)
             finally:
                 self.prune()
+
+    def failed(self, kind, did, exc):
+        logging.error('job failed %s %s', kind, did, exc_info=exc)
+        reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
+        if kind == 'document':
+            self.status(did, step='failed', error=reason)
+        else:
+            self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': reason})

@@ -10,12 +10,15 @@ import contextvars
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import threading
 import time
 import wave
 from pathlib import Path
+
+from . import batches
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
@@ -24,6 +27,12 @@ MODELS = {
 }
 # The first draft of the video script. Code and a second AI check it, and the model above writes the next one when they object.
 SCRIPT_MODELS = {'claude': os.environ.get('CLAUDE_SCRIPT_MODEL') or 'claude-sonnet-5-6'}
+# How much is spent on the explanations. The fact check is the same for all of them.
+QUALITY = {
+    'high': {'label': '高め', 'effort': 'high', 'revisions': 2},
+    'standard': {'label': '標準'},
+    'light': {'label': '節約', 'effort': 'low', 'models': {'claude': os.environ.get('CLAUDE_LIGHT_MODEL') or 'claude-sonnet-5-6'}},
+}
 TTS_MODELS = {
     'openai': os.environ.get('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
     'gemini': os.environ.get('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
@@ -93,6 +102,10 @@ def paid_by(uid):
         yield
     finally:
         _person.reset(before)
+
+
+def payer():
+    return _person.get()
 
 
 _keys_lock = threading.Lock()
@@ -194,7 +207,7 @@ def metered(tell):
         _meter.reset(before)
 
 
-def note_usage(step, provider, model, usage):
+def note_usage(step, provider, model, usage, batch=False):
     tell = _meter.get()
     if not tell or not usage:
         return
@@ -208,7 +221,7 @@ def note_usage(step, provider, model, usage):
     else:
         cached, written = n(usage, 'cached_content_token_count'), 0
         sent, out = n(usage, 'prompt_token_count'), n(usage, 'candidates_token_count') + n(usage, 'thoughts_token_count')
-    tell({'step': step, 'provider': provider, 'model': model, 'input': sent, 'cached': cached, 'written': written, 'output': out})
+    tell({'step': step, 'provider': provider, 'model': model, 'input': sent, 'cached': cached, 'written': written, 'output': out, 'batch': batch})
 
 
 class Repeated(str):
@@ -263,37 +276,83 @@ def claude_finished(message):
         raise ProviderError('Claudeの応答が完了しませんでした。')
 
 
-def generate_json(provider, system, parts, schema, name='briefing', effort='medium', model=None):
-    """(dict that matches schema, model), using the provider's structured-output mode. model: another one than usual."""
-    need(provider)
+# Cheaper answers that may take long: the batches.Patience of the work under way.
+_patience = contextvars.ContextVar('patience', default=None)
+
+
+@contextlib.contextmanager
+def patient(patience):
+    before = _patience.set(patience)
+    try:
+        yield
+    finally:
+        _patience.reset(before)
+
+
+def request_of(provider, system, parts, schema, name, effort, model):
+    """The arguments of the provider's call for an answer in the shape of schema."""
     if provider == 'claude':
-        import anthropic
         request = claude_request(system, parts, effort, model)
         request['output_config']['format'] = {'type': 'json_schema', 'schema': schema}
+        return request
+    if provider == 'openai':
+        return {'model': model, 'instructions': system, 'input': openai_input(parts), **openai_cache(system, parts), **({} if effort == 'medium' else {'reasoning': {'effort': effort}}),
+                'text': {'format': {'type': 'json_schema', 'name': name, 'schema': schema, 'strict': True}}}
+    from google.genai import types
+    return {'model': model, 'contents': gemini_input(parts), 'config': types.GenerateContentConfig(
+        system_instruction=system, response_mime_type='application/json', response_json_schema=schema,
+        **({} if effort == 'medium' else {'thinking_config': types.ThinkingConfig(thinking_level=effort)}))}
+
+
+def call_now(provider, request):
+    if provider == 'claude':
+        import anthropic
         with anthropic.Anthropic(api_key=api_key('claude')).beta.messages.stream(**request) as stream:
-            message = stream.get_final_message()
-        note_usage(name, provider, message.model, message.usage)
-        claude_finished(message)
-        return json.loads(''.join(b.text for b in message.content if b.type == 'text')), message.model
+            return stream.get_final_message()
     if provider == 'openai':
         import openai
-        response = openai.OpenAI(api_key=api_key('openai')).responses.create(
-            model=model or MODELS['openai'], instructions=system, input=openai_input(parts), **openai_cache(system, parts),
-            text={'format': {'type': 'json_schema', 'name': name, 'schema': schema, 'strict': True}})
-        note_usage(name, provider, response.model, response.usage)
-        if response.status != 'completed' or not response.output_text:
-            raise ProviderError('ChatGPTの応答が完了しませんでした。')
-        return json.loads(response.output_text), response.model
+        return openai.OpenAI(api_key=api_key('openai')).responses.create(**request)
     from google import genai
-    from google.genai import types
     client = genai.Client(api_key=api_key('gemini'))  # kept in a name: the SDK closes a client that nobody holds
-    response = client.models.generate_content(
-        model=model or MODELS['gemini'], contents=gemini_input(parts),
-        config=types.GenerateContentConfig(system_instruction=system, response_mime_type='application/json', response_json_schema=schema))
-    note_usage(name, provider, model or MODELS['gemini'], response.usage_metadata)
-    if not response.text:
+    return client.models.generate_content(**request)
+
+
+def read_json(provider, answer, name, model, batch=False):
+    """(dict, model) of a finished answer."""
+    if provider == 'claude':
+        note_usage(name, provider, answer.model, answer.usage, batch)
+        claude_finished(answer)
+        return json.loads(''.join(b.text for b in answer.content if b.type == 'text')), answer.model
+    if provider == 'openai':
+        note_usage(name, provider, answer.model, answer.usage, batch)
+        if answer.status != 'completed' or not answer.output_text:
+            raise ProviderError('ChatGPTの応答が完了しませんでした。')
+        return json.loads(answer.output_text), answer.model
+    note_usage(name, provider, model, answer.usage_metadata, batch)
+    if not answer.text:
         raise ProviderError('Geminiの応答が空でした。')
-    return json.loads(response.text), model or MODELS['gemini']
+    return json.loads(answer.text), model
+
+
+def generate_json(provider, system, parts, schema, name='briefing', effort='medium', model=None):
+    """(dict that matches schema, model), using the provider's structured-output mode. model: another one than usual.
+
+    Inside patient() the batch service is asked first. batches.Late comes out when it had no answer at all in time:
+    the data has grown old by then, and the caller begins again.
+    """
+    need(provider)
+    model, patience = model or MODELS[provider], _patience.get()
+    if patience and patience.open():
+        request = request_of(provider, system, [str(p) if isinstance(p, Repeated) else p for p in parts], schema, name, effort, model)  # a marked beginning would be forgotten before it is read
+        try:
+            answer = batches.ask(provider, api_key(provider), {k: v for k, v in request.items() if k not in ('betas', 'fallbacks')}, patience)
+            return read_json(provider, answer, name, model, batch=True)
+        except batches.Late:
+            if not patience.answered:
+                raise
+        except Exception as exc:  # refused, or something the batch service cannot do: the ordinary call can
+            logging.warning('batch failed, asking in the ordinary way: %s %s', type(exc).__name__, exc if isinstance(exc, RuntimeError) else '')
+    return read_json(provider, call_now(provider, request_of(provider, system, parts, schema, name, effort, model)), name, model)
 
 
 def stream_text(provider, system, parts, effort='medium', name='answer'):
@@ -350,7 +409,10 @@ def speak(provider, text):
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(
             model=TTS_MODELS['openai'], voice=TTS_VOICES['openai'], input=text,
             instructions=TTS_INSTRUCTIONS, response_format='wav')
-        return response.read()
+        raw, tell = response.read(), _meter.get()
+        if tell:  # no tokens are reported; it is paid by the length, 24,000 samples of two bytes a second
+            tell({'step': 'speech', 'provider': provider, 'model': TTS_MODELS['openai'], 'input': 0, 'cached': 0, 'written': 0, 'output': 0, 'seconds': max(0, len(raw) - 44) / 48000})
+        return raw
     if provider == 'gemini':
         from google import genai
         from google.genai import types

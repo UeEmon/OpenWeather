@@ -2,11 +2,12 @@ import contextvars
 import importlib.util
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import providers, speech
+from cavok import batches, providers, speech
 from tests.fake_ai import WAV, FakeAI
 
 SCHEMA = {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'note': {'type': 'string'}}, 'required': ['ok', 'note'], 'additionalProperties': False}
@@ -122,6 +123,52 @@ class Requests(unittest.TestCase):
         data.since -= providers.CACHE_SECONDS  # too late to be read again
         providers.generate_json('claude', 'system', [data], SCHEMA)
         self.assertNotIn('cache_control', str(self.fake.requests[-1][1]))
+
+    def test_the_batch_services_give_the_same_answer(self):
+        for name in providers.KEYS:
+            with self.subTest(name), mock.patch.object(batches, 'LOOK', 0.01):
+                calls, patience = [], batches.Patience(time.time() + 20)
+                with providers.metered(calls.append), providers.patient(patience):
+                    answer, model = providers.generate_json(name, 'the system text', [self.picture, providers.Repeated('data'), 'task'], SCHEMA, effort='low')
+                self.assertEqual((answer, model), ({'ok': True, 'note': 'てすと'}, providers.MODELS[name]))
+                self.assertEqual([(c['batch'], c['input'], c['output']) for c in calls], [(True, 321, 2)])
+                self.assertTrue(patience.answered)
+                sent = str(self.fake.batched[name])
+                for wanted in ('the system text', 'iVBOR', 'data', 'low'):
+                    self.assertIn(wanted, sent.lower() if wanted == 'low' else sent)
+                for refused in ('fallbacks', 'betas', 'cache_control', 'stream'):
+                    self.assertNotIn(refused, sent)
+        self.assertEqual(sorted(self.fake.deleted), ['file-in', 'file-out'])
+
+    def test_a_batch_that_is_late_is_cancelled(self):
+        self.fake.stuck = True
+        for name in providers.KEYS:
+            with self.subTest(name), mock.patch.object(batches, 'LOOK', 0.01):
+                patience = batches.Patience(time.time() + 0.3)
+                with providers.patient(patience), self.assertRaises(batches.Late):
+                    providers.generate_json(name, 'system', ['x'], SCHEMA)
+                self.assertIn('ancel', self.fake.requests[-1][0])
+                patience = batches.Patience(time.time() + 0.3)
+                patience.answered = True  # an earlier step was answered: go on in the ordinary way
+                with providers.patient(patience):
+                    self.assertEqual(providers.generate_json(name, 'system', ['x'], SCHEMA)[0]['ok'], True)
+                    before = len(self.fake.requests)
+                    providers.generate_json(name, 'system', ['x'], SCHEMA)
+                    self.assertEqual(len(self.fake.requests), before + 1)  # no second wait
+
+    def test_only_a_passing_fault_is_looked_at_again(self):
+        import anthropic
+        import httpx2 as httpx
+        for exc, wanted in ((ConnectionError(), True), (httpx.ReadTimeout('x'), True), (AttributeError(), False), (RuntimeError('batch failed'), False)):
+            self.assertEqual(batches.passing(exc), wanted, exc)
+        for code, wanted in ((500, True), (429, True), (401, False), (404, False)):
+            answer = httpx.Response(code, request=httpx.Request('GET', 'http://x'))
+            self.assertEqual(batches.passing(anthropic.APIStatusError('x', response=answer, body=None)), wanted)
+
+    def test_a_batch_that_fails_is_asked_in_the_ordinary_way(self):
+        for name in providers.KEYS:
+            with mock.patch.object(batches, name, side_effect=ValueError('x')), providers.patient(batches.Patience(time.time() + 20)), self.assertLogs(level='WARNING'):
+                self.assertTrue(providers.generate_json(name, 'system', ['x'], SCHEMA)[0]['ok'])
 
     def test_gemini_speech(self):
         self.assertEqual(providers.speak('gemini', '羽田は晴れです。'), WAV)

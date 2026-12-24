@@ -83,6 +83,38 @@ class Planned(unittest.TestCase):
         self.plans.tick(BRIEF - 50)
         self.assertEqual((self.one(pid)['document'], self.one(pid)['building']), (second, None))
 
+    def test_the_cheap_plan_starts_early_and_falls_back_to_the_ordinary_time(self):
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20):
+            usual, cheap = self.add(BRIEF + 2400), self.add(cheap=True)
+            start = epoch(self.one(cheap)['starts_at'])
+            self.plans.tick(start)
+            did = self.one(cheap)['building']
+            status = self.app.documents.status(did)
+            self.assertEqual((status['cheap'], round(status['until'] - start)), ('waiting', schedule.CHEAP_WAIT))
+            self.assertIsNone(self.one(usual)['building'])
+            with mock.patch.object(self.app.documents, 'hurry') as hurry:
+                self.assertEqual(self.plans.act(cheap, 'now', {}, start)['building'], did)
+                hurry.assert_called_once_with(did)
+            self.finish()
+            self.plans.tick(start + 60)
+            self.changes = [{'major': True}]
+            self.plans.plans[cheap]['news'] = None
+            self.plans.tick(start + 120)
+            self.assertEqual((self.one(cheap)['document'], self.one(cheap)['building'], len(self.one(cheap)['news']['changes'])), (did, None, 1))  # shown, but not paid for again
+            for bad in ({'brief': MORNING + 3600, 'cheap': True}, {'cheap': 'yes'}, {'cheap': True, 'ai': {'writer': 'none'}}):
+                with self.assertRaises(RequestError, msg=bad):
+                    self.add(**bad)
+
+    def test_a_video_is_asked_for_with_the_plan(self):
+        pid, plain = self.add(video={'voice': 'none', 'length': 'short'}), self.add()
+        self.assertEqual(self.one(pid)['wishes']['video'], {'voice': 'none', 'length': 'short'})
+        self.assertNotIn('video', self.one(plain)['wishes'])
+        self.assertLess(epoch(self.one(pid)['starts_at']), BRIEF - schedule.MARGIN - schedule.VIDEO_NEED)
+        self.plans.tick(BRIEF - 700)
+        self.assertEqual(self.app.documents.status(self.one(pid)['building'])['film']['length'], 'short')
+        with self.assertRaises(RequestError):
+            self.add(video={'length': 'long'})
+
     def test_nothing_is_remade_after_the_briefing(self):
         pid = self.add()
         self.plans.tick(BRIEF - 400)

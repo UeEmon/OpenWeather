@@ -188,6 +188,16 @@ def data_part(bundle, library_passages, charts):
         'library': [{k: p[k] for k in ('id', 'title', 'version', 'page', 'heading', 'text') if p.get(k)} for p in library_passages]}, ensure_ascii=False, separators=(',', ':'))
 
 
+def fewer(charts, bundle):
+    """For the quality 'light': without the national upper-air charts, whose winds and temperatures along the route are in the data as figures.
+
+    They stay on the screen with their reading guide. When the figures are missing, the AI gets the charts.
+    """
+    if not any(f['id'].startswith('upper') and f.get('points') for f in bundle['facts']):
+        return charts
+    return [c for c in charts if not re.match(r'chart:(upper-|forecast-500)', c['id'])]
+
+
 def chart_parts(charts, folder, work):
     """work: a folder for the trimmed pictures, which has to stay until the AI has answered."""
     parts = []
@@ -306,15 +316,17 @@ def merge(previous, change):
     return out
 
 
-def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json):
-    """(result, checks). When the rules or the checking AI find a problem, the parts in question are written once more."""
+def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard'):
+    """(result, checks). When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
+    wanted = providers.QUALITY[quality]
+    how = {k: v for k, v in (('effort', wanted.get('effort')), ('model', wanted.get('models', {}).get(provider))) if v}
     form, checks, result, compact = schema(bundle, charts, library_passages), [], None, lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))
     with tempfile.TemporaryDirectory() as work:
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
         to_write = [*shown, providers.Repeated(data) if checker else data]
         progress('analysing')
-        text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document')
+        text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document', **how)
         numbered(text['points'])
         try:
             result, issues = verify(text, bundle, charts), []
@@ -332,19 +344,20 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             return doubts
         if result and checker:
             issues = check()
-        if issues:
+        for _ in range(wanted.get('revisions', 1)):
+            if not issues:
+                break
             progress('revising')
             previous = result or text
-            change, model = generate(provider, SYSTEM, [*to_write, REVISE + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document')
+            change, model = generate(provider, SYSTEM, [*to_write, REVISE + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document', **how)
             try:
                 result = verify(merge(previous, change), bundle, charts)
             except AnalysisError as exc:
                 if not result:
                     raise
-                logging.warning('revision not used: %s', exc)  # the first text kept the rules; its open doubts are shown
-            else:
-                if checker:
-                    check()
+                logging.warning('revision not used: %s', exc)  # the text before it kept the rules; its open doubts are shown
+                break
+            issues = check() if checker else []
         result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model}
     return result, checks
 
