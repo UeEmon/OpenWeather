@@ -1,4 +1,4 @@
-import {el, api, clock, failure} from './common.js';
+import {el, api, clock, failure, forecast} from './common.js';
 
 const time = iso => clock(iso).split(' ')[1];
 
@@ -13,7 +13,14 @@ export function planList(root, next, flown) {
       return [!p.news ? '準備できました' : n ? `準備できました・${time(p.news.at)}までに新しい発表${n}件` : `準備できました・${time(p.news.at)}に確認、新しい発表なし`, 'ready'];
     }
     if (p.started) return ['資料がありません', 'failed'];
-    return [`${clock(p.starts_at)}ごろから最新の気象で準備します`, ''];
+    return [`${clock(p.starts_at)}ごろから最新の気象で準備します${p.cheap ? '（割安プラン）' : ''}`, ''];
+  }
+
+  // What it will cost, or what making it once more would.
+  function fee(p) {
+    const box = el('p', {class: 'muted'}), {aircraft, detail} = p.request, cheap = p.cheap && !p.started;
+    api('estimate', {...p.wishes, aircraft, detail, ...(p.request.return && {return: {}})}).then(e => { box.textContent = (p.document ? '作り直すときの' : '') + forecast(e, Boolean(p.wishes.video), cheap && !p.document); }, () => {});
+    return box;
   }
 
   function row(p) {
@@ -26,8 +33,9 @@ export function planList(root, next, flown) {
     const at = el('input', {type: 'datetime-local', 'aria-label': 'ブリーフィングの予定時刻（日本時間）', value: p.brief_at.slice(0, 16)});
     const edit = el('div', {class: 'row', hidden: true}, at, el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'time', {brief_at: at.value})}, 'この時刻にする'));
     const gone = el('button', {type: 'button', class: 'button plain', onclick: () => { if (gone.dataset.sure) act(gone, 'delete'); else { gone.dataset.sure = 'yes'; gone.textContent = '本当に消す'; } }}, '消す');
-    return el('li', {class: 'plan-row'}, flown(p.request), el('p', {class: 'brief'}, `ブリーフィング ${clock(p.brief_at)}`), p.by && el('p', {class: 'muted'}, p.by), el('p', {class: 'state ' + look}, words), p.error && failure(p.error),
+    return el('li', {class: 'plan-row'}, flown(p.request), el('p', {class: 'brief'}, `ブリーフィング ${clock(p.brief_at)}`, p.wishes.video && '　動画あり'), !p.by && fee(p), p.by && el('p', {class: 'muted'}, p.by), el('p', {class: 'state ' + look}, words), p.error && failure(p.error),
       el('div', {class: 'row'}, id && el('a', {class: 'button main', href: 'document.html?id=' + id}, p.document && !p.started ? '前の資料を開く' : p.document ? 'ブリーフィングを開く' : '作成中の資料を開く'),
+        p.making?.cheap === 'waiting' && !p.by && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, '待たずに作る（通常の料金）'),
         !p.building && !p.by && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, p.document ? '最新で作り直す' : '今すぐブリーフィング'),
         !p.building && !p.by && el('button', {type: 'button', class: 'button plain', onclick: () => { edit.hidden = !edit.hidden; }}, '時刻を変える'), gone), edit, said);
   }

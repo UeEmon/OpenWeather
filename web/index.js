@@ -1,4 +1,4 @@
-import {$, el, api, clock, level, failure, header, icao} from './common.js';
+import {$, el, api, forecast, clock, level, failure, header, icao} from './common.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
@@ -154,21 +154,50 @@ form.addEventListener('change', event => {
   if (['start', 'etd', 'brief_at'].includes(event.target.name)) starting();
 });
 
+// ---- quality, video and what it will cost ----
+const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
+  light: '安いモデルか短い考察で書きます。渡す図と数値、書く項目は標準と同じで、図の読み取りの細かさに差が出ることがあります。事実確認は、どの質でも同じです。'};
+const wishes = () => {
+  const f = form.elements;
+  return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, voice: f.voice.value}})};
+};
+let asked = 0, asking;
+function estimate() {
+  const f = form.elements, box = $('#estimate'), cheap = f.start.value === 'later' && f.cheap.value === 'yes';
+  if (!f.writer) return;  // the choices are still loading
+  $('#film').hidden = f.film.value !== 'yes';
+  $('#cheap-note').hidden = f.cheap.value !== 'yes';
+  $('#quality-note').textContent = f.writer.value === 'none' ? 'AIを使わないため、質の選択は使いません。' : NOTES[f.quality.value];
+  clearTimeout(asking);
+  asking = setTimeout(async () => {
+    const turn = ++asked, body = {...wishes(), aircraft: f.aircraft.value, detail: f.detail.checked, ...(f.round.checked && {return: {}})};
+    try {
+      const e = await api('estimate', body);
+      if (turn !== asked) return;
+      const none = f.writer.value === 'none', twice = f.start.value === 'later' && !cheap && !none;
+      box.replaceChildren(el('p', {}, el('b', {}, forecast(e, Boolean(body.video), cheap))),
+        !none && e.normal && el('p', {class: 'muted'}, `${e.from ? `自分の同じ条件の資料、直近${e.from}件の実績から出しました。` : '標準的な分量から計算した目安です。幅は、指摘を受けた書き直しの有無によります。'}1ドル${e.yen}円。`,
+          twice && '予定時刻までに新しい発表があって作り直すと、もう1回分かかります。', cheap && e.normal && `間に合わず通常で作ると、${forecast(e, false).replace('費用の目安: ', '')}です。`));
+      box.hidden = false;
+    } catch { box.hidden = true; }  // the flight can be planned without it
+  }, 250);
+}
+form.addEventListener('change', estimate);
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('button.main', form), f = form.elements;
   $('#message').replaceChildren();
   button.disabled = true;
   try {
-    const body = {...flight(), waypoints: await routes.waypoints(), detail: f.detail.checked,
-      ai: {writer: f.writer.value, checker: f.checker.value}};
+    const body = {...flight(), waypoints: await routes.waypoints(), detail: f.detail.checked, ...wishes()};
     if (f.alternate.value) body.alternate = place('alternate');
     if (f.round.checked) {
       const {etd, eta, altitude_ft} = flightBack();
       body.return = {etd, eta, altitude_ft, waypoints: await routesBack.waypoints()};
     }
-    const later = f.start.value === 'later', made = later ? await api('plans', {...body, brief_at: f.brief_at.value}) : await api('documents', body);
-    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
+    const later = f.start.value === 'later', made = later ? await api('plans', {...body, brief_at: f.brief_at.value, cheap: f.cheap.value === 'yes'}) : await api('documents', body);
+    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
     if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
     if (!later) { location.href = 'document.html?id=' + made.id; return; }
@@ -206,6 +235,12 @@ try {
   for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) {
     $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
   }
+  const pick = (name, label, options, chosen) => el('label', {}, label, el('select', {name}, options.map(([value, text]) => el('option', {value, selected: value === chosen}, text))));
+  $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
+  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), pick('voice', '音声', ai.voice.choices.map(c => [c, c === 'none' ? 'なし（字幕のみ）' : ai.labels[c]]), ai.voice.default));
+  form.elements.film.value = last.film || 'no';
+  if (ai.writer.choices.length === 1) $('#quality').hidden = $('#cheap').hidden = true;
+  estimate();
   routes.changed();
   if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/settings'}, '設定でキーを入れる')));
 } catch (error) { $('#message').replaceChildren(failure(error)); }

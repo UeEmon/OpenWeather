@@ -24,6 +24,9 @@ NEED, NEED_WITHOUT_AI = (120, 480, 1200), (60, 120, 600)  # seconds to make one:
 WATCH = 180  # how often to look for something new between the document and the briefing
 KEEP_AFTER = 6 * 3600  # a plan leaves the list this long after the last arrival
 TRIES = 3
+VIDEO_NEED = 360  # seconds more when the video is to be ready too
+CHEAP_WAIT = 3 * 3600  # how long before the ordinary start the AIs are asked for the cheaper answer
+CHEAP_LEAST = 2 * 3600  # a briefing sooner than this leaves too little time for it
 
 
 def iso(t):
@@ -44,6 +47,11 @@ def briefing_time(value, req, now):
     if when.timestamp() > now + AHEAD.total_seconds():
         raise RequestError(f'ブリーフィングの予定時刻は、今から{AHEAD.days}日以内にしてください。')
     return when.isoformat(timespec='minutes')
+
+
+def enough(brief_at, now):
+    if epoch(brief_at) < now + CHEAP_LEAST:
+        raise RequestError(f'割安プランは、ブリーフィングの{CHEAP_LEAST // 3600}時間以上前に予約するときに選べます。')
 
 
 class Schedule:
@@ -67,15 +75,20 @@ class Schedule:
         if not isinstance(body, dict):
             raise RequestError('飛行計画の形式が不正です。')
         body = dict(body)
-        wanted = body.pop('brief_at', None)
+        wanted, cheap = body.pop('brief_at', None), body.pop('cheap', False)
         with providers.paid_by(owner):
-            ai = documents.choose(body.get('ai'), ('writer', 'checker'))
-        req = flight.validate({k: v for k, v in body.items() if k != 'ai'})
+            plan, ai, film = documents.take_wishes(body)
+        req = flight.validate(plan)
+        if not isinstance(cheap, bool) or cheap and ai['writer'] == 'none':
+            raise RequestError('割安プランは、AIで解説を作るときに選べます。')
+        brief_at = briefing_time(wanted, req, now)
+        if cheap:
+            enough(brief_at, now)
         with self.lock:
             if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:
                 raise RequestError(f'飛行予定は1人{MAX_PLANS}件までです。終わったものを消してください。')
             pid = secrets.token_hex(6)
-            self.plans[pid] = {'id': pid, 'body': {**body, 'ai': ai}, 'request': req, 'brief_at': briefing_time(wanted, req, now), 'created_at': iso(now),
+            self.plans[pid] = {'id': pid, 'body': {**plan, 'ai': ai, **({'video': film} if film else {})}, 'cheap': cheap, 'request': req, 'brief_at': brief_at, 'created_at': iso(now),
                                **({} if owner is None else {'owner': owner}), **self.blank()}
             self.save()
             return self.view(self.plans[pid], self.starts())
@@ -94,41 +107,48 @@ class Schedule:
             elif what == 'time':
                 if plan['building']:
                     raise RequestError('資料を作成しています。終わってから時刻を変えてください。')
-                plan['brief_at'] = briefing_time(body.get('brief_at') if isinstance(body, dict) else None, plan['request'], now)
+                brief_at = briefing_time(body.get('brief_at') if isinstance(body, dict) else None, plan['request'], now)
+                if plan.get('cheap'):
+                    enough(brief_at, now)
+                plan['brief_at'] = brief_at
                 plan.update(self.blank(), document=plan['document'])
-            elif not plan['building']:  # now; a second tap gives the one under way
+            elif plan['building']:
+                self.documents.hurry(plan['building'])
+            else:  # now; a second tap gives the one under way
                 due = self.starts().get(pid, float('inf')) <= now
                 self.make(plan)
                 plan['started'] = plan['started'] or due  # early in the day, the one for the briefing time is still made
             self.save()
             return None if what == 'delete' else self.view(plan, self.starts())
 
-    def make(self, plan):
-        plan['building'] = self.documents.submit(plan['body'], plan.get('owner'), plan['id'])['id']
+    def make(self, plan, until=None):
+        """until: how long the document may wait for the cheaper answer."""
+        plan['building'] = self.documents.submit(plan['body'], plan.get('owner'), plan['id'], until)['id']
         plan['error'] = None
 
     @staticmethod
     def need(made, with_ai):
         """Seconds one document takes: the slowest of the last five of this kind."""
         least, usual, most = NEED if with_ai else NEED_WITHOUT_AI
-        took = [d['took'] for d in made if d.get('took') is not None and (d['ai']['writer'] != 'none') == with_ai][:5]
+        took = [d['took'] for d in made if d.get('took') is not None and (d['ai']['writer'] != 'none') == with_ai and not d.get('cheap')][:5]
         return min(most, max([least, *took])) if took else usual
 
     def starts(self):
         """{plan id: when its document has to be started}. One is made at a time, so briefings close together start earlier."""
-        waiting = [p for p in self.plans.values() if not p['started']]
+        waiting = [p for p in self.plans.values() if not p['started'] or p['building'] in self.documents.waiting]  # one that waits for a cheaper answer may still need its turn
         made = self.documents.list() if waiting else []
         needs, out, free = {ai: self.need(made, ai) for ai in (True, False)}, {}, float('inf')
         for plan in sorted(waiting, key=lambda p: epoch(p['brief_at']), reverse=True):
-            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none']
-        return out
+            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none'] - (VIDEO_NEED if plan['body'].get('video') else 0)
+        return {pid: t - CHEAP_WAIT if self.plans[pid].get('cheap') else t for pid, t in out.items()}
 
     def view(self, plan, starts):
         """The plan for the screen, with the state of its document."""
         status = self.documents.status(plan['building']) if plan['building'] else {}
-        return {**{k: plan.get(k) for k in ('id', 'request', 'brief_at', 'started', 'building', 'document', 'news', 'error', 'owner')},
+        return {**{k: plan.get(k) for k in ('id', 'request', 'brief_at', 'started', 'building', 'document', 'news', 'error', 'owner', 'cheap')},
+                'wishes': {k: plan['body'][k] for k in ('ai', 'video') if k in plan['body']},
                 'starts_at': iso(starts[plan['id']]) if plan['id'] in starts else None,
-                'making': {k: status.get(k) for k in ('step', 'label', 'progress', 'early')} if status else None}
+                'making': {k: status.get(k) for k in ('step', 'label', 'progress', 'early', 'cheap')} if status else None}
 
     def list(self):
         with self.lock:
@@ -160,7 +180,7 @@ class Schedule:
             starts = self.starts()
             for plan in sorted(self.plans.values(), key=lambda p: p['brief_at']):
                 if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now and self.may(plan.get('owner')):
-                    self.begin(plan, now)
+                    self.begin(plan, now, starts[plan['id']] + CHEAP_WAIT if plan.get('cheap') else None)
             if before != list(self.plans.values()):
                 self.save()
             watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.may(p.get('owner')) and self.watching(p, now)]
@@ -174,7 +194,7 @@ class Schedule:
                 if not plan or (plan['document'], plan['brief_at'], plan['building']) != (did, brief_at, None):
                     continue  # changed on the screen in the meantime
                 plan['news'] = news
-                if not plan['again'] and any(c['major'] for c in news['changes']):
+                if not plan['again'] and not plan.get('cheap') and any(c['major'] for c in news['changes']):
                     try:
                         self.make(plan)
                         plan['again'] = True
@@ -198,12 +218,12 @@ class Schedule:
             if plan['started'] and not plan['again'] and plan['tries'] < TRIES - 1:
                 plan.update(started=False, tries=plan['tries'] + 1)  # a restart or a short fault: try again
 
-    def begin(self, plan, now):
+    def begin(self, plan, now, until=None):
         if now >= last(plan['request'], 'etd'):
             plan.update(started=True, error='予定の時刻に資料を作れませんでした。サーバーが止まっていた可能性があります。')
             return
         try:
-            self.make(plan)
+            self.make(plan, until if until and until > now else None)
             plan['started'] = True
         except Busy:
             pass  # the next tick tries again

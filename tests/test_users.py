@@ -265,7 +265,7 @@ class People(Site):
         self.assertEqual(self.call('/api/options', cookie=bob)[1]['writer']['choices'], ['none'])
         self.assertEqual(self.call('/api/documents', {**PLAN, 'ai': {'writer': 'claude'}}, ann)[0], 400)
         made = self.call('/api/documents', PLAN, ann)[1]
-        self.assertEqual(made['ai'], {'writer': 'gemini', 'checker': 'gemini'})
+        self.assertEqual(made['ai'], {'writer': 'gemini', 'checker': 'gemini', 'quality': 'standard'})
         self.app.documents.status(made['id'], step='done')
         self.assertEqual(self.call(f"/api/documents/{made['id']}/video", {'voice': 'gemini'}, admin)[0], 400)  # the administrator has no such key
         self.assertEqual(self.call(f"/api/documents/{made['id']}/video", {'voice': 'none'}, admin)[0], 202)

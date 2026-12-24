@@ -5,7 +5,7 @@ const PLACEHOLDER = '例 TAF RJTJ 220505Z 2206/2312 34010KT 9999 FEW030 BECMG 22
 // What the server understood of the text, so that a slip is seen before the forecast is used.
 function understood(t) {
   return [el('p', {}, `発表 ${t.issued}　有効 ${t.valid}`),
-    el('ul', {class: 'changes'}, t.groups.map(g => el('li', {}, el('b', {}, g.kind, el('br'), g.period), el('div', {}, g.text, g.unread && el('p', {class: 'notice'}, `読み取れない部分: ${g.unread}`)))))];
+    el('ul', {class: 'changes'}, t.groups.map(g => el('li', {}, el('b', {}, g.kind + ' ', el('br'), g.period), el('div', {}, g.text, g.unread && el('p', {class: 'notice'}, `読み取れない部分: ${g.unread}`)))))];
 }
 
 /* One aerodrome: the text, a look at what was read, then the use of it. info: {name, typed}; done(stations): called after a change. */
