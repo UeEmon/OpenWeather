@@ -14,7 +14,7 @@ LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and
 
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
-            ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('〜', 'から')]
+            ('hPa', 'ヘクトパスカル'), ('℃', '度'), ('°C', '度'), ('〜', 'から')]
 
 
 TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -55,6 +55,10 @@ def figure(match):
 MONTHS = 'イチ ニ サン シ ゴ ロク シチ ハチ ク ジュウ ジュウイチ ジュウニ'.split()
 DAYS = ('ツイタチ フツカ ミッカ ヨッカ イツカ ムイカ ナノカ ヨウカ ココノカ トオカ ジュウイチニチ ジュウニニチ ジュウサンニチ ジュウヨッカ ジュウゴニチ ジュウロクニチ ジュウシチニチ ジュウハチニチ ジュウクニチ ハツカ '
         'ニジュウイチニチ ニジュウニニチ ニジュウサンニチ ニジュウヨッカ ニジュウゴニチ ニジュウロクニチ ニジュウシチニチ ニジュウハチニチ ニジュウクニチ サンジュウニチ サンジュウイチニチ').split()
+LETTERS = dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (
+    'アルファ ブラボー チャーリー デルタ エコー フォックストロット ゴルフ ホテル インディア ジュリエット キロ リマ マイク '
+    'ノベンバー オスカー パパ ケベック ロメオ シエラ タンゴ ユニフォーム ビクター ウイスキー エックスレイ ヤンキー ズールー').split()))
+HEMISPHERES = {'N': '北緯', 'S': '南緯', 'E': '東経', 'W': '西経'}
 LEVEL_DIGITS = ('ゼロ', 'ワン', 'ツー', 'スリー', 'フォー', 'ファイブ', 'シックス', 'セブン', 'エイト', 'ナイナー')
 # FL350, フライトレベル350 or FL200/380; a second figure with a unit, as in FL350から100kt, is not a level.
 FLIGHT_LEVEL = re.compile(r'(?<![A-Za-z])(?:フライトレベル ?(?:FL ?)?|FL ?)(\d{2,3})(?!\d)(?:(?:/|から|-)(\d{3})(?! ?[\d,.A-Za-z°度℃%％ノフメキヘ]))?')
@@ -82,11 +86,13 @@ def spoken(text):
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
     for written, read in READINGS:
         text = text.replace(written, read)
+    text = re.sub(r'(?<![\d.])(\d+(?:\.\d+)?) ?° ?([NSEW])(?![A-Za-z])', lambda m: HEMISPHERES[m[2]] + m[1] + '度', text)
     text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: ('、' if m[1] else '') + clock(m[1] or m[3], m[2] or m[4]), text)
     text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
     text = re.sub(r'(?:(?<=\d)(日 ?)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
+    text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a name such as C-130
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
@@ -98,7 +104,8 @@ def spoken(text):
     text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日', lambda m: DAYS[int(m[1]) - 1], text)
     for unit, read in (('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
         text = re.sub(rf'(?<=\d){unit}', read, text)
-    return FIGURE.sub(figure, text)
+    text = FIGURE.sub(figure, text)
+    return re.sub(r'(?<![A-Za-z])[A-Z](?![A-Za-z])', lambda m: LETTERS[m[0]], text)  # a letter alone, as in 候補A or Y10
 
 
 def to_pcm(audio):
