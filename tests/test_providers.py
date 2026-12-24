@@ -107,7 +107,7 @@ class Requests(unittest.TestCase):
                     list(providers.stream_text(name, 'system', ['x']))
                 self.assertEqual([c['step'] for c in calls], ['fact_check', 'answer'])
                 for c in calls:
-                    self.assertEqual((c['input'], c['cached'], c['written'], c['output']), (321, 20, 300 if name == 'claude' else 0, 2))
+                    self.assertEqual((c['input'], c['cached'], c['written'], c['output']), (321, 20, {'claude': 300, 'openai': 40}.get(name, 0), 2))
 
     def test_a_beginning_that_is_sent_again_is_marked(self):
         data = providers.Repeated('data')
@@ -120,6 +120,14 @@ class Requests(unittest.TestCase):
             providers.generate_json('openai', 'system', [self.picture, data, task], SCHEMA)
             keys.append(self.fake.requests[-1][1]['prompt_cache_key'])
         self.assertEqual(*keys)
+        body = self.fake.requests[-1][1]
+        self.assertEqual([p.get('prompt_cache_breakpoint') for p in body['input'][0]['content']], [None, {'mode': 'explicit'}, None])
+        self.assertEqual(body['prompt_cache_options'], {'mode': 'explicit'})
+        providers.generate_json('openai', 'system', ['task'], SCHEMA)  # nothing marked, nothing stored
+        self.assertEqual((self.fake.requests[-1][1]['prompt_cache_options'], 'breakpoint' in str(self.fake.requests[-1][1]['input'])), ({'mode': 'explicit'}, False))
+        providers.generate_json('openai', 'system', [data, 'task'], SCHEMA, model='gpt-5.5')  # it knows neither
+        self.assertNotIn('prompt_cache_options', self.fake.requests[-1][1])
+        self.assertNotIn('breakpoint', str(self.fake.requests[-1][1]['input']))
         data.since -= providers.CACHE_SECONDS  # too late to be read again
         providers.generate_json('claude', 'system', [data], SCHEMA)
         self.assertNotIn('cache_control', str(self.fake.requests[-1][1]))

@@ -16,7 +16,7 @@ from .feedback import flight_name
 from .taf import JST
 
 YEN = float(os.environ.get('CAVOK_YEN') or 162)  # for one US dollar
-CHECKED = '2026-12-24'  # when the prices below were last looked up
+CHECKED = '2026-12-25'  # when the prices below were last looked up
 BATCH = 0.5  # all three services
 # US dollars for a million tokens: (from which day, input, read again from the cache, stored in the cache, output).
 # Gemini's price for what is read again could not be confirmed, so it counts in full.
@@ -24,7 +24,7 @@ PRICES = {
     'claude-opus-5-6': [('', 4, 0.2, 5, 20)], 'claude-opus-5-5': [('', 4, 0.2, 5, 20)],
     'claude-opus-5': [('', 5, 0.5, 6.25, 25)], 'claude-opus-4-8': [('', 5, 0.5, 6.25, 25)],
     'claude-sonnet-5-6': [('', 2, 0.1, 2.5, 10)], 'claude-sonnet-5-5': [('', 2, 0.1, 2.5, 10)],
-    'gpt-5.5': [('', 5, 0.5, 5, 30)],
+    'gpt-6.1-sol': [('', 2, 0.1, 2.5, 10)], 'gpt-6.1-terra': [('', 1, 0.05, 1.25, 5)], 'gpt-5.5': [('', 5, 0.5, 5, 30)],
     'gemini-3.8-flash': [('', 0.75, 0.75, 0.75, 3.75), ('2027-01-01', 1.5, 1.5, 1.5, 7.5)],
     'gemini-3.8-flash-tts': [('', 0.5, 0.5, 0.5, 9), ('2027-01-01', 1, 1, 1, 18)],
 }
@@ -60,7 +60,7 @@ def shape(body):
     return [k for k, on in (('detail', body.get('detail')), ('return', body.get('return') is not None), ('helicopter', body.get('aircraft') == 'helicopter')) if on]
 
 
-METHOD = '3'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
+METHOD = '4'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
 
 
 def kind(ai, body):
@@ -82,8 +82,8 @@ def guess(ai, body, batch):
                         'output': out * size + thinking, 'batch': batch})
     how = providers.writing(writer, quality)
     model, thinking = how.get('model') or providers.MODELS[writer], THINKING['standard' if 'model' in how else quality]
-    check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept) if checker != 'none' else 0
-    first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer == 'claude'), check(False)]
+    check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept, written=not again and kept and checker != 'gemini') if checker != 'none' else 0
+    first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer != 'gemini'), check(False)]
     again = [call(writer, model, WRITTEN, PART, thinking / 2, cached=kept), check(True)] if checker != 'none' else [0]
     if None in first:
         return None

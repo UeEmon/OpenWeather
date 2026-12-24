@@ -109,7 +109,7 @@ class FakeAI:
 
             def openai(self, text):
                 base = {'id': 'r', 'object': 'response', 'created_at': 0, 'model': body_model(outer), 'status': 'completed', 'parallel_tool_calls': True, 'tool_choice': 'auto', 'tools': [], 'output': [],
-                        'usage': {'input_tokens': 321, 'input_tokens_details': {'cached_tokens': 20}, 'output_tokens': 2, 'output_tokens_details': {'reasoning_tokens': 1}, 'total_tokens': 323}}
+                        'usage': {'input_tokens': 321, 'input_tokens_details': {'cached_tokens': 20, 'cache_write_tokens': 40}, 'output_tokens': 2, 'output_tokens_details': {'reasoning_tokens': 1}, 'total_tokens': 323}}
                 if text is None:
                     deltas = [{'type': 'response.output_text.delta', 'delta': p, 'item_id': 'i', 'output_index': 0, 'content_index': 0, 'sequence_number': n, 'logprobs': []} for n, p in enumerate(pieces)]
                     return self.events([*deltas, {'type': 'response.completed', 'response': base, 'sequence_number': 9}])

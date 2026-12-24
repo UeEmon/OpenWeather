@@ -22,7 +22,7 @@ from . import batches
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
-    'openai': os.environ.get('OPENAI_MODEL', 'gpt-5.5'),
+    'openai': os.environ.get('OPENAI_MODEL') or 'gpt-6.1-sol',
     'gemini': os.environ.get('GEMINI_MODEL', 'gemini-3.8-flash'),
 }
 # The first draft of the video script. Code and a second AI check it, and the model above writes the next one when they object.
@@ -240,7 +240,8 @@ def note_usage(step, provider, model, usage, batch=False):
         cached, written = n(usage, 'cache_read_input_tokens'), n(usage, 'cache_creation_input_tokens')
         sent, out = n(usage, 'input_tokens') + cached + written, n(usage, 'output_tokens')
     elif provider == 'openai':
-        cached, written = n(getattr(usage, 'input_tokens_details', None), 'cached_tokens'), 0
+        details = getattr(usage, 'input_tokens_details', None)
+        cached, written = n(details, 'cached_tokens'), n(details, 'cache_write_tokens')
         sent, out = n(usage, 'input_tokens'), n(usage, 'output_tokens')
     else:
         cached, written = n(usage, 'cached_content_token_count'), 0
@@ -251,8 +252,8 @@ def note_usage(step, provider, model, usage, batch=False):
 class Repeated(str):
     """A text part that ends a beginning which is sent again soon: the system text and every part up to here stay the same.
 
-    Claude reads such a beginning at a twentieth of the price when it is marked, and storing it costs a quarter more. ChatGPT and Gemini
-    find it by themselves; the key only leads ChatGPT's requests to the same place.
+    Claude and ChatGPT read such a beginning at a twentieth of the price when it is marked, and storing it costs a quarter more. Gemini,
+    and ChatGPT before GPT-5.6, find it by themselves; the key only leads ChatGPT's requests to the same place.
     """
 
     def __new__(cls, text):
@@ -275,15 +276,22 @@ def claude_request(system, parts, effort, model=None):
             'system': system, 'messages': [{'role': 'user', 'content': content}], 'output_config': {'effort': effort}}
 
 
-def openai_input(parts):
+def openai_input(parts, model=''):
     content = [{'type': 'input_image', 'image_url': 'data:image/png;base64,' + encoded(p), 'detail': 'high'} if isinstance(p, Path)
-               else {'type': 'input_text', 'text': p} for p in parts]
+               else {'type': 'input_text', 'text': str(p), **({'prompt_cache_breakpoint': {'mode': 'explicit'}} if isinstance(p, Repeated) and p.fresh() and stores_when_marked(model) else {})} for p in parts]
     return [{'role': 'user', 'content': content}]
 
 
-def openai_cache(system, parts):
+def openai_cache(system, parts, model):
+    """How the input is stored. From GPT-5.6 on storing costs extra and is done unasked, so only what is marked is stored."""
     kept = next((p for p in parts if isinstance(p, Repeated)), None)
-    return {} if kept is None else {'prompt_cache_key': hashlib.sha256((system + kept).encode()).hexdigest()[:32]}
+    out = {} if kept is None else {'prompt_cache_key': hashlib.sha256((system + kept).encode()).hexdigest()[:32]}
+    return {**out, 'prompt_cache_options': {'mode': 'explicit'}} if stores_when_marked(model) else out
+
+
+def stores_when_marked(model):
+    version = re.match(r'gpt-(\d+)(?:\.(\d+))?', model)
+    return bool(version) and (int(version[1]), int(version[2] or 0)) >= (5, 6)
 
 
 def gemini_input(parts):
@@ -320,7 +328,7 @@ def request_of(provider, system, parts, schema, name, effort, model):
         request['output_config']['format'] = {'type': 'json_schema', 'schema': schema}
         return request
     if provider == 'openai':
-        return {'model': model, 'instructions': system, 'input': openai_input(parts), **openai_cache(system, parts), **({} if effort == 'medium' else {'reasoning': {'effort': effort}}),
+        return {'model': model, 'instructions': system, 'input': openai_input(parts, model), **openai_cache(system, parts, model), **({} if effort == 'medium' else {'reasoning': {'effort': effort}}),
                 'text': {'format': {'type': 'json_schema', 'name': name, 'schema': schema, 'strict': True}}}
     from google.genai import types
     return {'model': model, 'contents': gemini_input(parts), 'config': types.GenerateContentConfig(
