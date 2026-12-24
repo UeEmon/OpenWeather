@@ -75,7 +75,7 @@ class Analysis(unittest.TestCase):
 
     def test_the_quality_decides_the_model_the_effort_and_the_revisions(self):
         doubt = [{'where': '見出し', 'problem': 'x'}]
-        for quality, writes, more in (('light', 2, {'effort': 'low', 'model': providers.QUALITY['light']['models']['claude']}), ('standard', 2, {}), ('high', 3, {'effort': 'high'})):
+        for quality, writes, more in (('light', 2, {'model': providers.QUALITY['light']['models']['claude']}), ('standard', 2, {}), ('high', 3, {'effort': 'high'})):
             seen = []
 
             def generate(provider, *rest, **how):
@@ -83,7 +83,18 @@ class Analysis(unittest.TestCase):
                 return ({'issues': doubt} if provider == 'gemini' else written(self.bundle, self.charts)), 'm'
             analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate, quality=quality)
             self.assertEqual([how for p, how in seen if p == 'claude'], [more] * writes)
-            self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made cheaper
+            self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made with less thought
+        self.assertEqual(providers.writing('openai', 'light'), {'effort': 'low'})
+
+    def test_the_light_quality_is_checked_by_the_cheapest_ai(self):
+        def checker(keys, **ai):
+            with mock.patch.object(providers, 'available', return_value=keys), mock.patch.dict(os.environ, NO_KEYS):
+                return documents.choose(ai, documents.WANTED)['checker']
+        everyone = ['claude', 'openai', 'gemini']
+        self.assertEqual([checker(everyone, quality=q) for q in ('light', 'standard', 'high')], ['gemini', 'openai', 'openai'])
+        self.assertEqual(checker(everyone, quality='light', checker='openai'), 'openai')
+        self.assertEqual(checker(everyone, quality='light', writer='gemini'), 'openai')
+        self.assertEqual(checker(['claude', 'openai'], quality='light'), 'openai')
 
     def test_only_the_named_parts_are_written_again(self):
         first = written(self.bundle, self.charts, summary=['一', '二'])

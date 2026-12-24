@@ -366,8 +366,7 @@ def merge(previous, change):
 
 def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard'):
     """(result, checks). When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
-    wanted = providers.QUALITY[quality]
-    how = {k: v for k, v in (('effort', wanted.get('effort')), ('model', wanted.get('models', {}).get(provider))) if v}
+    how = providers.writing(provider, quality)
     form, checks, result, compact = schema(bundle, charts, library_passages), [], None, lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))
     with tempfile.TemporaryDirectory() as work:
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
@@ -394,7 +393,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             return doubts
         if result and checker:
             issues = check()
-        for _ in range(wanted.get('revisions', 1)):
+        for _ in range(providers.QUALITY[quality].get('revisions', 1)):
             if not issues:
                 break
             progress('revising')

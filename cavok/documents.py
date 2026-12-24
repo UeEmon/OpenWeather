@@ -42,8 +42,9 @@ def options():
     checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
     speakers = [k for k in ('gemini', 'openai') if k in keys]
     pick = lambda value, choices: value if value in choices else choices[0]
+    checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if q.get('checker') in keys}
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
-            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none'])},
+            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none'])},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
@@ -60,6 +61,9 @@ def choose(data, roles):
         if value not in known[role]['choices']:
             raise RequestError(f"{known['labels'].get(value, value)}は使えません。設定画面でAPIキーを入れてください。")
         chosen[role] = value
+    if 'checker' in chosen and not (data or {}).get('checker'):  # nobody checks their own text while there is another
+        cheaper = known['checker']['of_quality'].get(chosen['quality'])
+        chosen['checker'] = cheaper if cheaper and cheaper != chosen['writer'] else chosen['checker']
     return chosen
 
 

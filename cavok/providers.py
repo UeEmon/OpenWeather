@@ -27,11 +27,12 @@ MODELS = {
 }
 # The first draft of the video script. Code and a second AI check it, and the model above writes the next one when they object.
 SCRIPT_MODELS = {'claude': os.environ.get('CLAUDE_SCRIPT_MODEL') or 'claude-sonnet-5-6'}
-# How much is spent on the explanations. The fact check is the same for all of them.
+# How much is spent on the explanations. 'light' saves with a cheaper model, or with less thought where the provider has none here,
+# and leaves the fact check to the cheapest AI. What the check looks at is the same for all of them.
 QUALITY = {
     'high': {'label': '高め', 'effort': 'high', 'revisions': 2},
     'standard': {'label': '標準'},
-    'light': {'label': '節約', 'effort': 'low', 'models': {'claude': os.environ.get('CLAUDE_LIGHT_MODEL') or 'claude-sonnet-5-6'}},
+    'light': {'label': '節約', 'effort': 'low', 'checker': 'gemini', 'models': {'claude': os.environ.get('CLAUDE_LIGHT_MODEL') or 'claude-sonnet-5-6'}},
 }
 TTS_MODELS = {
     'openai': os.environ.get('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
@@ -50,6 +51,14 @@ LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
 TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、落ち着いた明瞭な口調で、やや速めに読み上げてください。'
+
+
+def writing(provider, quality):
+    """{'model'} or {'effort'} for the explanations of this quality, or neither for the usual ones."""
+    wanted = QUALITY[quality]
+    if model := wanted.get('models', {}).get(provider):
+        return {'model': model}
+    return {'effort': wanted['effort']} if 'effort' in wanted else {}
 
 
 class ProviderError(RuntimeError):

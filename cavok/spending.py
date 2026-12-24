@@ -50,7 +50,7 @@ def dollars(call, day=None):
 
 
 # An estimate from what documents of each kind were measured to send. Text in OpenAI's tokens, the pictures as Claude counts them, and their number.
-SENT = {'': (25500, 42400, 21), 'detail': (4800, 2500, 1), 'return': (8000, 14900, 6), 'helicopter': (2500, 0, 2)}
+SENT = {'': (25500, 40800, 21), 'detail': (4800, 2500, 1), 'return': (8000, 14900, 6), 'helicopter': (2500, 0, 2)}
 CLAUDE_TEXT, PICTURE = 1.4, {'openai': 2200, 'gemini': 1120}
 WRITTEN, PART, CHECKED_TEXT, REPORT = 8500, 1300, 10000, 100
 THINKING, CHECK_THINKING = {'high': 15000, 'standard': 8000, 'light': 4500}, 5000
@@ -60,7 +60,7 @@ def shape(body):
     return [k for k, on in (('detail', body.get('detail')), ('return', body.get('return') is not None), ('helicopter', body.get('aircraft') == 'helicopter')) if on]
 
 
-METHOD = '2'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
+METHOD = '3'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
 
 
 def kind(ai, body):
@@ -80,10 +80,11 @@ def guess(ai, body, batch):
         common = text * size + (pixels if provider == 'claude' else pictures * PICTURE[provider])
         return dollars({'model': model, 'input': common + more * size, 'cached': common if cached else 0, 'written': common if written else 0,
                         'output': out * size + thinking, 'batch': batch})
-    model = providers.QUALITY[quality].get('models', {}).get(writer) or providers.MODELS[writer]
+    how = providers.writing(writer, quality)
+    model, thinking = how.get('model') or providers.MODELS[writer], THINKING['standard' if 'model' in how else quality]
     check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept) if checker != 'none' else 0
-    first = [call(writer, model, 0, WRITTEN, THINKING[quality], written=kept and writer == 'claude'), check(False)]
-    again = [call(writer, model, WRITTEN, PART, THINKING[quality] / 2, cached=kept), check(True)] if checker != 'none' else [0]
+    first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer == 'claude'), check(False)]
+    again = [call(writer, model, WRITTEN, PART, thinking / 2, cached=kept), check(True)] if checker != 'none' else [0]
     if None in first:
         return None
     return sum(first), sum(first) + sum(again) * providers.QUALITY[quality].get('revisions', 1)

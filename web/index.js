@@ -156,7 +156,12 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
-  light: '安いモデルか短い考察で書きます。渡す図と数値、書く項目は標準と同じで、図の読み取りの細かさに差が出ることがあります。事実確認は、どの質でも同じです。'};
+  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、事実確認はGeminiが使えればGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
+let checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
+function checking() {
+  const f = form.elements, cheaper = checkers?.of_quality[f.quality.value];
+  if (checkers && !picked) f.checker.value = cheaper && cheaper !== f.writer.value ? cheaper : checkers.default;
+}
 const wishes = () => {
   const f = form.elements;
   return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, voice: f.voice.value}})};
@@ -182,7 +187,11 @@ function estimate() {
     } catch { box.hidden = true; }  // the flight can be planned without it
   }, 250);
 }
-form.addEventListener('change', estimate);
+form.addEventListener('change', event => {
+  if (event.target.name === 'checker') picked = true;
+  if (['quality', 'writer'].includes(event.target.name)) checking();
+  estimate();
+});
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -239,6 +248,8 @@ try {
   $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
   $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), pick('voice', '音声', ai.voice.choices.map(c => [c, c === 'none' ? 'なし（字幕のみ）' : ai.labels[c]]), ai.voice.default));
   form.elements.film.value = last.film || 'no';
+  checkers = ai.checker;
+  checking();
   if (ai.writer.choices.length === 1) $('#quality').hidden = $('#cheap').hidden = true;
   estimate();
   routes.changed();

@@ -13,11 +13,13 @@ import logging
 import re
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from . import aloft, mapsvg, point, taf
 from .collector import USER_AGENT
@@ -351,6 +353,7 @@ def fetch_one(chart, bundle, folder, name, get):
                     entry['available'] = True
                     if chart['id'] == 'chart:discussion':
                         entry['text'] = pdf_text(raw)
+                        entry['drawing'] = drawing(raw, entry['text'], folder / name)
                     break
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as exc:
         logging.warning('chart %s failed: %s', chart['id'], type(exc).__name__)
@@ -387,6 +390,8 @@ def for_ai(entry, folder, work):
 
     Nothing is made smaller. The screen keeps the whole chart, and so does the AI when anything about it is unexpected.
     """
+    if entry.get('drawing'):
+        return folder / entry['drawing'], '渡す画像は、資料の中の図だけです。資料の文章は、下の本文にすべてあります。'
     whole = folder / entry['file']
     try:
         width, height = point.size_of(whole)
@@ -417,9 +422,33 @@ def for_ai(entry, folder, work):
         return whole, ''
 
 
+TEXT_MAX = 6000
+
+
 def pdf_text(raw):
     done = subprocess.run(['pdftotext', '-enc', 'UTF-8', '-', '-'], input=raw, capture_output=True, timeout=60)
-    return re.sub(r'\s*\n\s*', '\n', done.stdout.decode('utf-8', 'replace')).strip()[:6000]
+    return re.sub(r'\s*\n\s*', '\n', done.stdout.decode('utf-8', 'replace')).strip()[:TEXT_MAX]
+
+
+def drawing(raw, text, page):
+    """The name of the only picture in a PDF of one page, stored beside the page: with the text it says all that the page does.
+
+    None when the page is anything else, so that the AI is given the whole page.
+    """
+    if not 200 < len(text) < TEXT_MAX:
+        return None
+    with tempfile.TemporaryDirectory() as work:
+        try:
+            done = subprocess.run(['pdfimages', '-png', '-', work + '/x'], input=raw, capture_output=True, timeout=60)
+            told = subprocess.run(['pdfinfo', '-'], input=raw, capture_output=True, timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        found = list(Path(work).iterdir())
+        if done.returncode or len(found) != 1 or not re.search(rb'^Pages:\s+1$', told, re.M):
+            return None
+        target = page.with_name(page.stem + '-drawing.png')
+        target.write_bytes(found[0].read_bytes())
+        return target.name
 
 
 def collect(planned, bundle, folder, get=http_get, progress=lambda *_: None, suffix=''):
