@@ -45,7 +45,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p, i) {
@@ -202,6 +202,29 @@ function route() {
     doc.back && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '往路と復路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '往路と復路'})}, el('img', {src: base + doc.route_map.file, alt: '往路と復路の地図'})), el('figcaption', {}, el('p', {class: 'muted'}, '黄色が往路、水色が復路です。'), el('p', {class: 'credit'}, doc.route_map.credit))),
     ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
     reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
+}
+
+const STUDY = [['jet', 'ジェット気流（300hPa）'], ['trough', '気圧の谷・尾根と渦度（500hPa）'], ['thermal', '寒気・暖気と前線帯（500・850hPa）'], ['moisture', '湿りと上昇流（700hPa）'], ['change', '飛行時刻までの変化'],
+  ['convection', '大気の安定度と対流雲'], ['turbulence', '乱気流'], ['icing', '着氷'], ['low', '霧・低い雲・低層ウインドシアー'], ['agreement', '実況との答え合わせと確からしさ']];
+
+// What the upper-air charts and the figures say together. Documents made before this have neither.
+function study() {
+  const s = doc.result.study, close = doc.charts.flatMap(c => (c.near || []).map(near => ({...c, ...near, chart: c}))), ground = facts.get('ground'), upper = facts.get('upper');
+  if (!s && !close.length) return null;
+  const marks = n => s ? s.marks.filter(m => m.chart === n.id && m.basis) : [], some = n => n === null || n === undefined ? '—' : n;
+  const drawn = close.filter(n => n.marked), plain = close.filter(n => !n.marked);
+  const figure = n => el('figure', {class: 'chart'}, el('button', {type: 'button', onclick: () => zoom({...n.chart, file: n.marked || n.file, name: n.name}), 'aria-label': n.name + 'を大きく見る'}, el('img', {src: base + (n.marked || n.file), alt: '', loading: 'lazy'})),
+    el('figcaption', {}, el('h4', {}, n.name + (n.chart.id.endsWith('-return') ? '（復路）' : '')), el('p', {class: 'time'}, shown(n.chart), el('em', {}, gap(n.chart))), marks(n).length > 0 && el('ul', {}, marks(n).map(m => el('li', {}, el('b', {}, m.label), `　${m.basis}`))),
+      el('p', {class: 'credit'}, link(n.page, '提供元で見る'), '　気象庁ホームページの図を経路の周りで切り抜き、経路・緯線・経線' + (n.marked ? '・解析した線' : '') + 'を重ねて作成')));
+  const profile = upper?.available ? upper.points.filter(p => p.showalter !== undefined) : [], lowest = profile.map(p => p.showalter).filter(v => v !== null), highest = profile.map(p => p.k_index).filter(v => v !== null);
+  return el('section', {class: 'sheet stack', id: 'study'}, el('h2', {}, '上空と悪天の解析'), s && [text(s.overview), judge('study')],
+    drawn.length > 0 && el('div', {}, el('h3', {}, '天気図に重ねた解析'), el('p', {class: 'muted'}, (s ? '実線・色の付いた範囲・丸は、AIが図から読み取った位置です。' : '') + '「計算」とある破線は、数値予報の格子からコードが計算した谷・尾根・ジェット気流の軸です。どちらも目安で、気象庁の解析ではありません。赤紫の線が経路です。'), el('div', {class: 'charts'}, drawn.map(figure))),
+    s && STUDY.map(([key, title]) => el('div', {}, el('h3', {}, title), text(s[key].text), cites(s[key].charts))),
+    plain.length > 0 && el('details', {}, el('summary', {}, `線を重ねていない拡大図（${plain.length}枚）`), el('div', {class: 'charts'}, plain.map(figure))),
+    (ground?.available || lowest.length > 0) && el('details', {}, el('summary', {}, '解析に使った数値'),
+      lowest.length > 0 && el('p', {}, `経路の上空　ショワルター安定指数の最低 ${Math.min(...lowest)}（0に近いか負で、対流雲が発達しやすい）　K指数の最高 ${Math.max(...highest)}（大きいほど発達しやすい）`),
+      ground?.available && ground.airports.map(a => el('p', {}, el('b', {}, `${ROLES[a.role]} ${a.name}　`), `${a.time_jst}　気温と露点の差 ${a.spread_c}℃　地上の風 ${Math.round(a.wind_kt)}kt　約2,500ftの風 ${some(a.wind_925_kt)}kt　リフティド指数 ${some(a.lifted_index)}　CAPE ${some(a.cape)}J/kg　${a.inversions === null ? '' : a.inversions.length ? `逆転層 ${a.inversions.map(([from, to, warmer]) => `${from.toLocaleString()}〜${to.toLocaleString()}ftで＋${warmer}℃`).join('、')}` : '逆転層は現れていません'}`)),
+      el('p', {class: 'muted'}, 'Open-Meteoの数値予報からの計算です。観測値ではなく、高度の間隔が粗いため、薄い層は現れません。')));
 }
 
 function notams() {
@@ -400,7 +423,7 @@ function render(status) {
   passages = new Map(doc.library.map(p => [p.id, p]));
   const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
   document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
-  const nav = [['points', '注意点'], ['airports', '空港'], ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  const nav = [['points', '注意点'], ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), doc.back ? ' ⇄ ' : ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
@@ -418,6 +441,7 @@ function render(status) {
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, american() ? 'この資料は、VMC・IMCの表示に直す前に作ったものです。VFR・MVFR・IFR・LIFRは米国FAAの区分で、日本のVMC・IMCの判定ではありません。'
       : 'VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')),
+    study(),
     route(),
     doc.spots?.length > 0 && el('section', {class: 'sheet', id: 'spots'}, el('h2', {}, '近くの地点の呼称'), el('p', {class: 'muted'}, '管理者が登録した呼称のうち、出発地・到着地・経路から20km以内の地点です。'),
       el('ul', {}, doc.spots.map(s => el('li', {class: 'source'}, el('b', {}, s.name), s.reading && `（${s.reading}）`, el('span', {class: 'muted'}, `　${[s.code, `${s.lat}, ${s.lon}`, s.aliases.length && '別の呼び方 ' + s.aliases.join('、')].filter(Boolean).join('　')}`), s.note && el('p', {class: 'muted'}, s.note))))),

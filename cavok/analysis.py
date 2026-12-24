@@ -8,10 +8,11 @@ import datetime as dt
 import json
 import logging
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
-from . import charts as pictures, point, providers, units
+from . import aloft, charts as pictures, point, providers, units
 from .flight import ROLES, when_of
 
 SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象を解説する予報解説の補助者です。
@@ -41,6 +42,11 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 名前が地点名で始まる図（idがchart:spot-）は、その地点の周りの切り抜きで、赤紫の丸が地点である。
 - NOTAMは、factsにある本文のとおりに書く。略語を訳すときも意味を足さない。挙げたものが全てではないことを前提にし、「ほかにない」と書かない。時刻の後ろの「（UTC）」は世界時のままである。
 - flightのspotsは、利用者が登録した地点の独自の呼称（name）と別の呼び方（aliases）、位置、経路からの距離（km）。その地点を言うときは、別の呼び方ではなくnameをそのまま使う。codeがあるときは、初めて出たときに正式な名前かcodeを添える。noteは地点の説明で、今回の天気ではない。呼称がない場所に、呼称を作らない。
+- type「上空の気圧配置の計算」のtroughs・ridges・jetsは、数値予報の格子からコードが計算した位置（lineは[緯度, 経度]の並び、east_ktは東へ動く速さ、strength_mは谷・尾根のはっきりさ）。
+  alongは経路の気温と高度の12時間の変化。気象庁の解析ではないので、「数値予報の計算では」と書く。
+- type「上空の予報」のshowalter（ショワルター安定指数）は0に近いか負のとき、k_index（K指数）は大きいほど、対流雲が発達しやすい。layersのri（リチャードソン数）は、小さいほど鉛直シアーで空気が乱れやすい。
+  高度の間隔が粗いので、薄い層の値ではない。inversionsは気温の逆転層、cloud_base_ftは中層雲の雲底で乱気流が起こりやすい高さ。type「空港の下層の計算」のspread_cは気温と露点の差、lifted_indexは負のとき不安定、wind_925は約2,500ftの風、inversionsは[下端ft, 上端ft, 昇温℃]。
+- 名前の後に「の切り抜き」とある高層天気図は、経路の周りの拡大図である。赤紫の線が経路、水色の細い線と数字が緯度・経度（5度ごと）で、どちらも元の図にはない。
 - nearは、その場所に電文がないときの最寄りの空港。距離と地形の違いで天気が変わることを述べ、その場所の値として書かない。"""
 
 TASK = """上のデータと図から、この飛行のブリーフィング資料の解析と解説を書いてください。
@@ -56,14 +62,31 @@ TASK = """上のデータと図から、この飛行のブリーフィング資�
   visibility（視程と、霧・もやの可能性）、cloud_low・cloud_mid・cloud_high（下層・中層・高層の雲量と、読めるときは雲底・雲頂）。
   その地点の切り抜き図を必ず見て、印の位置で読む。風は印に近い矢羽の向きと羽根から読む。複数の図と数値予報が食い違うときは、両方を書く。
   chartsには、読むのに使った図だけを入れる。どの図からも分からない項目は、推測せずに「図からは読み取れません」と書く。overviewは、その地点の天気のまとめを2〜3文で書く。
+- study: 天気図・数値・実況を突き合わせた、上空と悪天の解析。項目ごとに2〜4文。まず切り抜きを自分で読み、次に全体の図で上流（西側）を見て、最後に「上空の気圧配置の計算」と経路の数値で確かめる。
+  jet（300hPaの等風速線と風から、ジェット気流の軸の位置・風速と、経路がその北側・南側・直下のどこを通るか）、
+  trough（500hPaの等高線の南への張り出しと正の渦度から、気圧の谷・尾根の位置、深まり具合、東へ動く速さ、経路を通る時刻の見込みと、地上の低気圧・前線とのつながり）、
+  thermal（500hPaの寒気と850hPaの等温線の混んだ所から、寒気・暖気の流れ込みと前線帯。12時間の気温の変化も使う）、moisture（700hPaの湿数3℃未満の域と上昇流・下降流から、雲の広がりと厚さ）、
+  change（実況から予想図、飛行時刻までに、何がどちらへどれだけ動くか）、convection（安定度の指数と、上空の寒気、下層の暖かく湿った空気、持ち上げる要因から、対流雲と雷の可能性）、
+  turbulence（鉛直シアー、リチャードソン数、ジェット軸や前線帯との位置関係、山を越える風、中層雲の雲底を分けて調べ、どの高度とどの区間で起こりやすいか）、
+  icing（0〜-20℃の層と湿り・上昇流が重なる高度と区間。0〜-10℃に特に注意する）、low（空港の下層の計算と実況から、霧・低い雲、逆転層、低層ウインドシアーの起こりやすさ）、
+  agreement（METAR・レーダー・衛星・航空機からの報告が、予想図と合っているか。図の読み取りと数値の計算、図どうしの食い違い。それをふまえた確からしさ）。
+  overviewには、全体の結論を2〜3文で書く。当てはまる現象がない項目は、何を見てそう読んだかを書く。使える図や数値がない項目は、「図からは読み取れません」のように書き、推測しない。
+  chartsには、読むのに使った図のidを入れる。
+- study.marks: 高層天気図から読み取ったものを、切り抜きの上に線や印で描くための位置。numberは1からの通し番号、chartはその位置を読んだ切り抜きのid。
+  kindは trough（気圧の谷）・ridge（尾根）・jet（ジェット気流の軸）・front（前線帯）が線、moist（湿った域）・ascent（上昇流の域）・descent（下降流の域）が範囲、cold（寒気の中心）・warm（暖気の中心）・vorticity（正の渦度の中心）・vortex（寒冷渦や低気圧の中心）が点。
+  pointsは緯度latと経度lonで、切り抜きの緯線・経線の数字から0.5度まで読む。谷と尾根は北から南へ4〜7点、ジェット軸と前線帯は西から東へ5〜9点、範囲は縁に沿って一周5〜10点、点は1つ。
+  谷は、等高線ごとに曲がりが最も強い所を結ぶ。ジェット軸は、等風速線の極大を連ねる。「上空の気圧配置の計算」の線を写さず、図を見て決める。計算と2度より大きく違うときは、図をもう一度見る。
+  labelは16文字以内で、値が読めれば入れる（例: 日本海の谷、ジェット軸 120kt、寒気 -36℃）。basisには、図の何からそう読んだかを1文で書く。
+  この飛行に関わるものを、重いものから最大12個。はっきり読めないものは描かない。同じものを同じ切り抜きに2度描かない。
 - route: 経路と計画高度の風・乱気流・着氷・対流雲の解説。type「代替の経路」のfactがあるときは、候補ごとに良くなる点と残る点を、factにある範囲で比べる。どれを選ぶべきかは決めず、候補を新しく作らない。"""
 
 REVISE = """上のデータと図から書いた前回の文章（previous）に、指摘（issues）がありました。指摘に当たる所だけを、データと図だけを根拠に直してください。
 
 - 直す項目だけを書く。直さない項目は、文字なら空の文字、リストなら空のリストにする。書かなかった項目には、前回の文章がそのまま使われる。
 - 直す項目は、直した所だけでなく、その項目の文章の全体を書く。summaryは、1つでも直すなら全部を書く。
-- pointsはnumber、chartsはid、airportsとplacesはroleで、前回のどれを直すかを示す。その中で直さない文章は、空の文字にする。
+- pointsはnumber、chartsはid、airportsとplacesはrole、study.marksはnumberで、前回のどれを直すかを示す。その中で直さない文章は、空の文字にする。
 - 根拠のない注意点を取り消すときは、そのnumberで、title・when・analysis・impact・checkを全て空にする。加えるときは、前回にないnumberを付ける。
+- 図とずれた印（study.marks）は、図を見直して正しい位置のpointsを全て書く。取り消すときは、そのnumberで、pointsを空のリスト、labelとbasisを空の文字にする。
 - 指摘と同じ誤りがほかの項目にもあれば、そこも直す。headlineとsummaryが、直した内容と食い違わないようにする。
 - 前回の書き方の決まり（空港ごと・図ごとの内容、warningのattentionを必ず入れることなど）は、同じように守る。"""
 
@@ -73,6 +96,9 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実�
 - データや図と食い違う（単位・時刻・方角・実況と予想の取り違えを含む）
 - TAF判定の予定時刻・最低の値・一時的な変化・BECMGによる変化を取り違えている
 - 滞空地点（places）の風・降水・視程・雲が、切り抜き図の印の位置、滞空地点の解析、数値予報のどれとも合わない
+- 上空と悪天の解析（study）の、谷・ジェット気流・寒気・前線帯・湿った域の位置、値、動く向きと速さが、図とも「上空の気圧配置の計算」とも合わない
+- 「AIの読み取りを描いた図」の実線・範囲・丸（study.marks）が、その図の等高線・等風速線・等温線・渦度から見て、明らかにずれた所にある（谷の線が等高線の曲がりを外れているなど、おおむね2度以上）。
+  指摘には印のnumberと、正しい位置の緯度・経度を書く。破線の「計算の谷」「計算の軸」などはコードが数値予報から描いたもので、指摘の対象ではない
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
 - 運航の可否を断定している、または気象庁の発表と異なる独自の予報をしている
 速度は、m/sやkm/hの図や資料の値もノットに換算して書く決まりである。換算が正しければ、単位の違いは指摘しない。
@@ -87,6 +113,8 @@ CHECK_SCHEMA = {
     },
     'required': ['ok', 'issues'], 'additionalProperties': False,
 }
+STUDY = {'jet': 'ジェット気流（300hPa）', 'trough': '気圧の谷・尾根と渦度（500hPa）', 'thermal': '寒気・暖気と前線帯（500・850hPa）', 'moisture': '湿りと上昇流（700hPa）', 'change': '飛行時刻までの変化',
+         'convection': '大気の安定度と対流雲', 'turbulence': '乱気流', 'icing': '着氷', 'low': '霧・低い雲・低層ウインドシアー', 'agreement': '実況との答え合わせと確からしさ'}
 TOPICS = {  # search words that lead to the explanatory passages, not only to code tables
     '霧と低い雲': ['霧の発生と種類 放射霧 移流霧', 'fog formation low clouds hazards to pilots'],
     '降雪と視程': ['降雪 視程 日本海 寒気の吹き出し', 'snow visibility whiteout'],
@@ -176,7 +204,7 @@ def table(value):
 
 def data_part(bundle, library_passages, charts):
     # Left out: what is drawn on the screen only, and 'lines', which says the other fields of a judgement once more.
-    facts = [{k: table(v) for k, v in f.items() if k not in ('coords', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')} for f in bundle['facts']]
+    facts = [{k: table(v) for k, v in f.items() if k not in ('coords', 'time', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')} for f in bundle['facts']]
     req = bundle['request']
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
@@ -188,18 +216,8 @@ def data_part(bundle, library_passages, charts):
         'library': [{k: p[k] for k in ('id', 'title', 'version', 'page', 'heading', 'text') if p.get(k)} for p in library_passages]}, ensure_ascii=False, separators=(',', ':'))
 
 
-def fewer(charts, bundle):
-    """For the quality 'light': without the national upper-air charts, whose winds and temperatures along the route are in the data as figures.
-
-    They stay on the screen with their reading guide. When the figures are missing, the AI gets the charts.
-    """
-    if not any(f['id'].startswith('upper') and f.get('points') for f in bundle['facts']):
-        return charts
-    return [c for c in charts if not re.match(r'chart:(upper-|forecast-500)', c['id'])]
-
-
-def chart_parts(charts, folder, work):
-    """work: a folder for the trimmed pictures, which has to stay until the AI has answered."""
+def chart_parts(charts, folder, work, marked=None):
+    """work: a folder for the trimmed pictures, which has to stay until the AI has answered. marked: the close-ups to leave out, because they follow with marks."""
     parts = []
     for c in charts:
         if not c['available']:
@@ -209,6 +227,18 @@ def chart_parts(charts, folder, work):
         picture, note = pictures.for_ai(c, folder, work)
         parts.append(f"図 {c['id']} {c['name']}（{shown}{gap}）。{c['what']}。{c['how']}{note}" + (f"\n本文:\n{units.in_knots(c['text'])}" if c.get('text') else ''))
         parts.append(picture)
+        for near in c.get('near') or []:
+            if near['id'] not in (marked or ()):
+                parts += [f"図 {near['id']} {c['name']}の切り抜き。{near['name']}（{shown}{gap}）", folder / near['file']]
+    return parts
+
+
+def marked_parts(charts, drawn, marks, work):
+    """The close-ups with what the AI read drawn on them, for the check."""
+    parts = []
+    for near in (n for c in charts for n in c.get('near') or [] if n['id'] in drawn):
+        told = '、'.join(f"{m['number']} {aloft.KINDS[m['kind']][0]}「{m['label']}」" for m in marks if m['chart'] == near['id'])
+        parts += [f"AIの読み取りを描いた図 {near['id']}。{near['name']}。描いた印: {told}", work / drawn[near['id']]]
     return parts
 
 
@@ -216,7 +246,7 @@ def schema(bundle, charts, library_passages):
     ids = lambda values: {'type': 'array', 'items': {'type': 'string', 'enum': values or ['none']}}
     text = {'type': 'string'}
     facts, shown, docs = ids([f['id'] for f in bundle['facts']]), [c['id'] for c in charts if c['available']], ids([p['id'] for p in library_passages])
-    alone = [r for r, _ in point.alone(bundle)]
+    alone, close = [r for r, _ in point.alone(bundle)], [n['id'] for c in charts if c['available'] for n in c.get('near') or []]
     obj = lambda props: {'type': 'object', 'properties': props, 'required': list(props), 'additionalProperties': False}
     return obj({
         'headline': text, 'summary': {'type': 'array', 'items': text},
@@ -226,6 +256,9 @@ def schema(bundle, charts, library_passages):
         'charts': {'type': 'array', 'items': obj({'id': {'type': 'string', 'enum': shown or ['none']}, 'finding': text, 'impact': text})},
         'airports': {'type': 'array', 'items': obj({'role': {'type': 'string', 'enum': list(bundle['airports'])}, 'explanation': text, 'facts': facts})},
         **({'places': {'type': 'array', 'items': obj({'role': {'type': 'string', 'enum': alone}, 'overview': text, **{k: obj({'text': text, 'charts': ids(shown)}) for k in point.ITEMS}})}} if alone else {}),
+        'study': obj({'overview': text, **{k: obj({'text': text, 'charts': ids(shown)}) for k in STUDY},
+                      'marks': {'type': 'array', 'items': obj({'number': {'type': 'integer'}, 'chart': {'type': 'string', 'enum': close or ['none']}, 'kind': {'type': 'string', 'enum': list(aloft.KINDS)},
+                                                               'points': {'type': 'array', 'items': obj({'lat': {'type': 'number'}, 'lon': {'type': 'number'}})}, 'label': text, 'basis': text})}}),
         'route': obj({'explanation': text, 'facts': facts, 'charts': ids(shown), 'docs': docs}),
     })
 
@@ -237,6 +270,8 @@ def texts(result):
     out += [(c['id'], c[k]) for c in result['charts'] for k in ('finding', 'impact')]
     for p in result.get('places', []):
         out += [(p['role'], p['overview'])] + [(f"{p['role']} {title}", p[k]['text']) for k, title in point.ITEMS.items()]
+    study = result['study']
+    out += [('解析のまとめ', study['overview'])] + [(title, study[k]['text']) for k, title in STUDY.items()] + [(f"印{m['number']}", m[k]) for m in study['marks'] for k in ('label', 'basis')]
     out += [(a['role'], a['explanation']) for a in result['airports']] + [('経路', result['route']['explanation'])]
     return out
 
@@ -274,8 +309,11 @@ def verify(result, bundle, charts):
     for role, place in point.alone(bundle):
         if role not in told or not all(told[role][k]['text'].strip() for k in point.ITEMS):
             found.append(f"滞空する{place['name']}の解析に、書かれていない項目があります。")
+    if empty := [title for k, title in {'overview': 'まとめ', **STUDY}.items() if not (result['study'][k] if k == 'overview' else result['study'][k]['text']).strip()]:
+        found.append('上空と悪天の解析に、書かれていない項目があります: ' + '、'.join(empty))
     if found:
         raise AnalysisError(*found)
+    result['study']['marks'] = aloft.usable(result['study']['marks'], charts)
     result['points'] = result['points'][:8]
     for p in result['points']:
         p['attention_ids'] = [i for i in p['attention_ids'] if 0 <= i < len(bundle['attention'])]
@@ -310,6 +348,15 @@ def merge(previous, change):
             else:
                 held[new[key]] = filled(held[new[key]], new) if new[key] in held else new
         out[part] = list(held.values())
+    if change.get('study'):
+        old, new = previous['study'], change['study']
+        marks = {m['number']: m for m in old['marks']}
+        for m in new['marks']:
+            if m['points'] or m['label'].strip() or m['basis'].strip():
+                marks[m['number']] = filled(marks[m['number']], m) if m['number'] in marks else m
+            else:
+                marks.pop(m['number'], None)
+        out['study'] = {**filled(old, {**new, 'marks': []}), 'marks': list(marks.values())}
     if len(out['points']) > len(previous['points']):  # one was added at the end: the heavy ones come first
         out['points'].sort(key=lambda p: ('warning', 'caution', 'info').index(p['level']))
     numbered(out['points'])
@@ -332,13 +379,15 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             result, issues = verify(text, bundle, charts), []
         except AnalysisError as exc:
             issues = [{'where': '全体', 'problem': p} for p in exc.found]
-        to_check = None
+        to_check, drawn_on = None, None
 
         def check():
-            nonlocal to_check
+            nonlocal to_check, drawn_on
             progress('checking')
-            to_check = to_check or [*shown, providers.Repeated(data)]
-            found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check')
+            drawn = drawn_marks(charts, bundle, result, folder, Path(work))
+            if to_check is None or not set(drawn_on) <= set(drawn):  # a close-up is shown once, with its marks when it has any
+                to_check, drawn_on = [*(chart_parts(charts, folder, Path(work), drawn) if drawn else shown), providers.Repeated(data)], drawn
+            found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, *marked_parts(charts, drawn, result['study']['marks'], Path(work)), '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check')
             doubts = [i for i in found['issues'] if i['problem'].strip()][:20]
             checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts, 'issues': doubts})
             return doubts
@@ -360,6 +409,16 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             issues = check() if checker else []
         result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model}
     return result, checks
+
+
+def drawn_marks(charts, bundle, result, folder, work):
+    """{id: file} of the close-ups on which the AI marked something."""
+    marks = result['study']['marks']
+    try:
+        return aloft.draw([{**c, 'near': [n for n in c.get('near') or [] if any(m['chart'] == n['id'] for m in marks)]} for c in charts if c['available']], bundle['facts'], marks, folder, work) if marks else {}
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        logging.warning('marks not drawn for the check: %s', exc)
+        return {}
 
 
 def without_ai(bundle, charts):

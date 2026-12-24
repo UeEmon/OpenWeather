@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import mapsvg, point, taf
+from . import aloft, mapsvg, point, taf
 from .collector import USER_AGENT
 from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
@@ -125,7 +125,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         if altitude is None and req.get('aircraft') == 'helicopter':
             altitude, height = HELICOPTER_FT, 'ヘリコプターの飛行のため'
         trips.append((ending, '（復路）' if ending else '', (epoch(way['etd']) + epoch(way['eta'])) / 2, altitude, height))
-    middle, altitudes = trips[0][2], [t[3] for t in trips]
+    middle = trips[0][2]
     nwp = AIRINFO + 'data/pict/nwp/'
     upper = lambda name: lambda b, o: f'{BOSAI}numericmap/data/nwpmap/{name}_{hour(b)}.pdf'
     observed = lambda name: issues(upper(name), now, 12, 3.6 * H, [0], now)
@@ -158,20 +158,20 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
     out.append({'id': 'chart:radar', 'name': 'レーダー 降水の強さ', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'nowc/',
                 'what': '今の降水の強さと場所', 'how': '経路と空港の周りの強い降水を、避ける範囲として確かめます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
 
-    detail = req.get('detail') or any(p['level'] in ('warning', 'caution') for p in bundle['attention'])
-    if detail:
-        reason = '「詳細な図も入れる」を選んだため' if req.get('detail') else '注意点があり、原因と時間帯を絞り込むため'
-        if any(a is None or a >= 14000 for a in altitudes):
-            chart('upper-300', '高層天気図 500・300hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約30,000ft）、下段は500hPa（約18,000ft）の実況',
-                  '300hPaでジェット気流の位置、500hPaで気圧の谷と寒気を見ます。', observed('aupq35'), reason, now)
-        if any(a is None or a < 25000 for a in altitudes):
-            chart('upper-850', '高層天気図 850・700hPa', 'upper', 'detail', BOSAI + 'numericmap/#type=upper', '上段は700hPa（約10,000ft）、下段は850hPa（約5,000ft）の実況',
-                  '湿った空気の広がりと、気温の差が大きい前線帯を見ます。', observed('aupq78'), reason, now)
-        near = [('fxfe5782', [12, 24]), ('fxfe5784', [36, 48])]
-        for ending, words, middle_of, _, _ in trips:
-            found = [c for name, offsets in near for c in issues(upper(name), now, 12, 4 * H, offsets, middle_of)]
-            chart('forecast-500' + ending, '数値予報天気図 500・700・850hPa' + words, 'upper', 'detail', BOSAI + 'numericmap/#type=nwp', '500hPaの気温、700hPaの湿りと上昇流、850hPaの気温と風の予想',
-                  '高層天気図で見つけた谷や前線が、飛行時刻にどこまで動くかを追います。', sorted(found, key=lambda c: (abs(c[2] - middle_of), -c[1])), reason, middle_of)
+    # The upper air explains the rest, so these are read for every flight, whatever its altitude.
+    reason = '谷・ジェット気流・寒気・前線帯の位置と動きを解析するため'
+    chart('upper-300', '高層天気図 500・300hPa', 'upper', 'standard', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約30,000ft）、下段は500hPa（約18,000ft）の実況',
+          '300hPaの等風速線でジェット気流の位置、500hPaで気圧の谷と寒気を見ます。', observed('aupq35'), reason, now)
+    chart('upper-850', '高層天気図 850・700hPa', 'upper', 'standard', BOSAI + 'numericmap/#type=upper', '上段は700hPa（約10,000ft）、下段は850hPa（約5,000ft）の実況',
+          '湿った空気の広がりと、気温の差が大きい前線帯を見ます。', observed('aupq78'), reason, now)
+    for ending, words, middle_of, _, _ in trips:
+        def forecast(first, second):
+            found = [c for name, offsets in ((first, [12, 24]), (second, [36, 48])) for c in issues(upper(name), now, 12, 4 * H, offsets, middle_of)]
+            return sorted(found, key=lambda c: (abs(c[2] - middle_of), -c[1]))
+        chart('forecast-vorticity' + ending, '数値予報天気図 500hPa高度・渦度と地上' + words, 'upper', 'standard', BOSAI + 'numericmap/#type=nwp', '上段は500hPaの高度（実線）と渦度（縦線の域が正）、下段は地上の気圧・降水量・風の予想',
+              '等高線が南へ張り出し、正の渦度が並ぶ所が気圧の谷です。谷の東側で、地上の低気圧や雲が発達しやすくなります。', forecast('fxfe502', 'fxfe504'), reason, middle_of)
+        chart('forecast-500' + ending, '数値予報天気図 500・700・850hPa' + words, 'upper', 'standard', BOSAI + 'numericmap/#type=nwp', '500hPaの気温、700hPaの湿りと上昇流、850hPaの気温と風の予想',
+              '高層天気図で見つけた寒気や前線帯が、飛行時刻にどこまで動くかを追います。', forecast('fxfe5782', 'fxfe5784'), reason, middle_of)
 
     # FBJP is issued about six hours before 00/06/12/18 UTC and overwrites the previous one.
     chart('sigwx', '国内悪天予想図 FBJP', 'hazard', 'standard', AIRINFO + 'data/awfo_fbjp.html', '並以上の乱気流・着氷、雷電、山岳波、ジェット軸、0℃線',
@@ -195,7 +195,8 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
                   '計画高度と雲底・雲頂、0℃線を比べます。数字は上段が雲頂、下段が雲底（100ft単位）です。',
                   issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], when, 4),
                   height, when, 4)
-    if detail:
+    if req.get('detail') or any(p['level'] in ('warning', 'caution') for p in bundle['attention']):
+        reason = '「詳細な図も入れる」を選んだため' if req.get('detail') else '注意点があり、原因と時間帯を絞り込むため'
         chart('elements', '国内悪天12時間予想図 FBJP112〜412', 'hazard', 'detail', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '左上からジェット軸と鉛直シアー、前線と湿り、着氷域と0℃線、雲量',
               '悪天予想図で気になった区域の、シアーの強さと着氷域を確かめます。', issues(lambda b, o: f'{nwp}fbjp112_{hour(b)}.png', now, 3, 2.4 * H, [12], middle), reason)
     out += spots(bundle, now)
@@ -345,6 +346,8 @@ def fetch_one(chart, bundle, folder, name, get):
                         entry['credit'] = f"気象庁ホームページ（{chart['page']}）の図を地点の周りで切り抜き、印を重ねて作成"
                     else:
                         to_png(raw, folder / name)
+                    if chart['group'] == 'upper':
+                        entry['near'] = near_route(url, raw, valid - base, bundle, folder / name, chart['id'])
                     entry['available'] = True
                     if chart['id'] == 'chart:discussion':
                         entry['text'] = pdf_text(raw)
@@ -358,6 +361,15 @@ def fetch_one(chart, bundle, folder, name, get):
     else:
         entry['note'] = '取得できませんでした。提供元のページで確認してください。'
     return entry
+
+
+def near_route(url, raw, ahead, bundle, path, cid):
+    """The close-ups of an upper-air chart, or none when it cannot be cut: the whole chart is still good."""
+    try:
+        return aloft.close_ups(raw, url, ahead, bundle, path, cid)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        logging.warning('no close-up of %s: %s', cid, exc)
+        return []
 
 
 def cut_out(chart, raw, path, ahead):

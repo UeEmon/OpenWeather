@@ -12,11 +12,12 @@ import queue
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
 
-from . import analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, video
+from . import aloft, analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, video
 from .flight import RequestError
 from .taf import JST
 
@@ -238,6 +239,13 @@ class Documents:
         mapsvg.to_png(svg, folder / 'route.png')
 
         def keep(passages, result, checks, notices):
+            try:  # another name for another picture, because browsers keep them
+                drawn = aloft.draw(found, bundle['facts'], result['study']['marks'] if result else [], folder, ending='marked' if result else 'computed')
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                logging.warning('marks not drawn %s: %s', did, exc)
+                drawn = {}
+            for near in (n for c in found for n in c.get('near') or []):
+                near['marked'] = drawn.get(near['id'])
             write_json(folder / 'document.json', {
                 **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
                 'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
@@ -284,11 +292,10 @@ class Documents:
         """The part of build that the AIs do."""
         folder, writer, checker, notices = self.root / did, status['ai']['writer'], status['ai']['checker'], []
         quality = status['ai'].get('quality') or 'standard'
-        given = analysis.fewer(found, bundle) if quality == 'light' else found
         result, checks = None, []
         if writer != 'none':
             try:
-                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, given, passages, folder, lambda step: self.status(did, step=step), quality=quality)
+                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality)
             except batches.Late:
                 raise
             except Exception as exc:  # the collected data is still worth showing without the AI's text
@@ -297,8 +304,6 @@ class Documents:
                 notices.append(f'AIによる解説を作れませんでした（{reason[:200]}）。収集したデータ、図、規則による注意点だけの資料です。')
         else:
             notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
-        if quality == 'light' and len(given) < len(found) and result:
-            notices.append('質「節約」の資料です。全国の高層天気図は、AIに読ませず、一般的な読み方を付けています。経路の上空の風と気温は、数値データから解説しています。')
         keep(passages, result, checks, notices)
         self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began), **({'cheap': 'done'} if status.get('cheap') == 'waiting' else {}))
         if status.get('film'):

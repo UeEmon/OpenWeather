@@ -50,26 +50,28 @@ def dollars(call, day=None):
 
 
 # An estimate from what documents of each kind were measured to send. Text in OpenAI's tokens, the pictures as Claude counts them, and their number.
-SENT = {'': (19300, 29200, 13), 'detail': (4000, 4300, 3), 'return': (7200, 5600, 2), 'helicopter': (1200, -1000, 2)}
-LESS = {'': (0, -8400, -3), 'return': (0, -3100, -1)}  # charts left out by the quality 'light'
+SENT = {'': (25500, 42400, 21), 'detail': (4800, 2500, 1), 'return': (8000, 14900, 6), 'helicopter': (2500, 0, 2)}
 CLAUDE_TEXT, PICTURE = 1.4, {'openai': 2200, 'gemini': 1120}
-WRITTEN, PART, CHECKED_TEXT, REPORT = 6500, 1300, 8000, 100
-THINKING, CHECK_THINKING = {'high': 12000, 'standard': 6000, 'light': 3500}, 4000
+WRITTEN, PART, CHECKED_TEXT, REPORT = 8500, 1300, 10000, 100
+THINKING, CHECK_THINKING = {'high': 15000, 'standard': 8000, 'light': 4500}, 5000
 
 
 def shape(body):
     return [k for k, on in (('detail', body.get('detail')), ('return', body.get('return') is not None), ('helicopter', body.get('aircraft') == 'helicopter')) if on]
 
 
+METHOD = '2'  # another number when documents begin to be made in another way, so that older ones no longer count for the estimate
+
+
 def kind(ai, body):
-    return '/'.join([ai['writer'], ai['checker'], ai.get('quality') or 'standard', '+'.join(shape(body))])
+    return '/'.join([METHOD, ai['writer'], ai['checker'], ai.get('quality') or 'standard', '+'.join(shape(body))])
 
 
 def guess(ai, body, batch):
     """(US dollars without a revision, with as many as the quality allows), or None for a model without a known price."""
     writer, checker, quality = ai['writer'], ai['checker'], ai.get('quality') or 'standard'
     parts = ['', *shape(body)]
-    rows = [SENT[k] for k in parts] + ([LESS[k] for k in parts if k in LESS] if quality == 'light' else [])
+    rows = [SENT[k] for k in parts]
     text, pixels, pictures = (sum(r[i] for r in rows) for i in range(3))
     kept = checker != 'none' and not batch  # the beginning is marked to be read again
 

@@ -25,7 +25,11 @@ def written(b, shown, **change):
     """A document text that follows every rule."""
     point = {'number': 1, 'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
     return {'headline': '見出し', 'summary': ['要点'], 'points': [point], 'charts': [{'id': c['id'], 'finding': '見える', 'impact': '影響'} for c in shown if c['available']],
-            'airports': [], 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
+            'airports': [], 'study': study(), 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
+
+
+def study(text='解析', marks=()):
+    return {'overview': text, **{k: {'text': text, 'charts': []} for k in analysis.STUDY}, 'marks': list(marks)}
 
 
 class Analysis(unittest.TestCase):
@@ -43,7 +47,7 @@ class Analysis(unittest.TestCase):
         good = written(self.bundle, self.charts)
         self.assertTrue(analysis.verify(good, self.bundle, self.charts))
         self.assertEqual(analysis.verify({**good, 'headline': '最大風速25m/s'}, self.bundle, self.charts)['headline'], '最大風速49kt')
-        for change in ({'headline': ' '}, {'charts': []}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
+        for change in ({'headline': ' '}, {'charts': []}, {'study': study(' ')}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
             with self.assertRaises(analysis.AnalysisError, msg=change):
                 analysis.verify({**good, **change}, self.bundle, self.charts)
 
@@ -81,16 +85,11 @@ class Analysis(unittest.TestCase):
             self.assertEqual([how for p, how in seen if p == 'claude'], [more] * writes)
             self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made cheaper
 
-    def test_upper_air_charts_are_left_out_only_when_there_are_figures(self):
-        listed = [{'id': f'chart:{k}'} for k in ('sigwx', 'upper-300', 'forecast-500-return', 'section')]
-        self.assertEqual(len(analysis.fewer(listed, {'facts': [{'id': 'upper', 'available': False}]})), 4)
-        self.assertEqual([c['id'] for c in analysis.fewer(listed, {'facts': [{'id': 'upper', 'points': [{}]}]})], ['chart:sigwx', 'chart:section'])
-
     def test_only_the_named_parts_are_written_again(self):
         first = written(self.bundle, self.charts, summary=['一', '二'])
         first['points'].append({**first['points'][0], 'number': 2, 'level': 'info', 'title': '二つ目', 'attention_ids': []})
         empty = {**{k: '' for k in ('title', 'when', 'analysis', 'impact', 'check')}, 'attention_ids': [], 'facts': [], 'charts': [], 'docs': []}
-        change = {'headline': '', 'summary': [], 'points': [{**empty, 'number': 1, 'level': 'warning', 'analysis': '直した解析'}], 'charts': [], 'airports': [],
+        change = {'headline': '', 'summary': [], 'points': [{**empty, 'number': 1, 'level': 'warning', 'analysis': '直した解析'}], 'charts': [], 'airports': [], 'study': study(''),
                   'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}}
         joined = analysis.merge(first, change)
         self.assertEqual(joined, {**first, 'points': [{**first['points'][0], 'analysis': '直した解析'}, first['points'][1]]})
@@ -132,7 +131,7 @@ class EndToEnd(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, 'CAVOK_DATA': folder.name}), mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline'))):
+        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, 'CAVOK_DATA': folder.name}), mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline')), mock.patch('cavok.upper.PAUSE', 0)):
             patch.start()
             self.addCleanup(patch.stop)
         charts._cache.clear()

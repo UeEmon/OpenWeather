@@ -147,7 +147,7 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
-  light: '安いモデルか短い考察で書きます。全国の高層天気図はAIに読ませず、一般的な読み方を付けます（経路の上空の風と気温は数値から解説し、上昇流など図にしかない情報は入りません）。事実確認は、どの質でも同じです。'};
+  light: '安いモデルか短い考察で書きます。渡す図と数値、書く項目は標準と同じで、図の読み取りの細かさに差が出ることがあります。事実確認は、どの質でも同じです。'};
 const wishes = () => {
   const f = form.elements;
   return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, voice: f.voice.value}})};
