@@ -170,8 +170,9 @@ def handler(app):
                 if path == '/api/estimate':
                     plan, ai, film, fund, free = app.documents.wishes(body, self.user['id'], strict=False)
                     return self.json(200, {**app.documents.book.estimate(ai, plan, self.user['id'], film), 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None})
-                if m := re.fullmatch(r'/api/sponsors/(claim|prove|forget)', path):
-                    {'claim': lambda: app.sponsors.claim(self.user['id'], body), 'prove': lambda: app.sponsors.prove(self.user['id']), 'forget': lambda: app.sponsors.forget(self.user['id'])}[m[1]]()
+                if m := re.fullmatch(r'/api/sponsors/(claim|prove|forget|come|leave)', path):
+                    {'claim': lambda: app.sponsors.claim(self.user['id'], body), 'prove': lambda: app.sponsors.prove(self.user['id']), 'forget': lambda: app.sponsors.forget(self.user['id']),
+                     'come': lambda: app.sponsors.come(self.user['id']), 'leave': lambda: app.documents.leave(self.user['id'])}[m[1]]()
                     return self.json(200, self.allowance())
                 if path == '/api/sponsors/rate':
                     app.sponsors.set_rate(body)

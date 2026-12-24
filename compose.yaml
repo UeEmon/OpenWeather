@@ -22,7 +22,10 @@ services:
       CAVOK_URL: "${CAVOK_URL:-http://localhost:3000}"
       # Donation page (GitHub Sponsors) linked at the foot of the screens; empty shows nothing.
       CAVOK_SPONSOR_URL: "${CAVOK_SPONSOR_URL:-}"
+      # Part of a donation comes back to the donor (README, 寄付の還元). Both secrets are needed; empty switches it off.
       CAVOK_SPONSORS_WEBHOOK_SECRET: "${CAVOK_SPONSORS_WEBHOOK_SECRET:-}"
+      CAVOK_SENROLAB_SECRET: "${CAVOK_SENROLAB_SECRET:-}"
+      CAVOK_SENROLAB_URL: "${CAVOK_SENROLAB_URL:-}"
     ports:
       - "127.0.0.1:3000:8080"
     volumes:

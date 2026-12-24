@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import http.client
+import io
 import json
 import os
 import tempfile
@@ -14,7 +15,7 @@ from tests.samples import PLAN
 from tests.test_users import ANN, BOB, Site
 
 DAY, T0 = 86400, 1798000000  # 2026-12-23
-SECRET = {'CAVOK_SPONSORS_WEBHOOK_SECRET': 'shh'}
+SECRET = {'CAVOK_SPONSORS_WEBHOOK_SECRET': 'shh', 'CAVOK_SENROLAB_SECRET': 'between us'}
 
 
 def event(action='created', cents=500, once=False, node='S_1', sponsor=77, at=T0, login='octo'):
@@ -30,6 +31,10 @@ class Ledger(unittest.TestCase):
         self.s, self.n = sponsors.Sponsors(Path(folder.name) / 's.sqlite3'), 0
         self.s.claim(5, {'login': '@octo'})
         self.s.prove(5, lambda login: {'id': 77, 'bio': 'hello ' + self.s.mine(5)['account']['code']})
+        patch = mock.patch.dict(os.environ, SECRET)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.s.come(5, lambda message: [])
 
     def take(self, now=T0, **how):
         self.n += 1
@@ -91,13 +96,60 @@ class Ledger(unittest.TestCase):
             self.s.prove(6, lambda login: {'id': 77, 'bio': code})
         self.take(once=True)
         self.s.use(77, 5, 'd', 2, T0)
+        with self.assertRaisesRegex(ValueError, 'SenroLab'):
+            self.s.forget(5)  # SenroLab would not know that it may give the share again
+        self.s.leave(5)
+        self.s.left_for_good(5, lambda message: [])
         self.s.forget(5)
         self.assertEqual(self.s.purse(5, T0), (None, 0))
         self.s.prove(6, lambda login: {'id': 77, 'bio': code})
+        self.assertEqual(self.s.purse(6, T0), (None, 0))
+        self.s.come(6, lambda message: [])
         self.assertEqual(self.s.purse(6, T0), (77, 1.75))  # what was used stays used
         for wrong in ('../x', 'a--b', '', None, 'x' * 40):
             with self.assertRaises(ValueError):
                 self.s.claim(8, {'login': wrong})
+
+
+    def test_the_share_is_used_here_or_at_senrolab(self):
+        now = sponsors.time.time()
+        self.take(now, once=True, at=now - 5 * DAY)
+        self.s.use(77, 5, 'd', 0.5, now - 10)
+        self.s.use(77, 5, 'd', 0.25, now - 100 * DAY)  # too old to tell, but more than there was: still owed here
+        told = []
+
+        def fails(message):
+            raise OSError
+        self.s.leave(5)
+        self.assertEqual(self.s.purse(5), (None, 0))  # stops here before SenroLab starts
+        with self.assertRaisesRegex(ValueError, '伝えられません'):
+            self.s.left_for_good(5, fails)
+        self.assertEqual(self.s.mine(5)['account']['home'], 'leaving')
+        self.s.left_for_good(5, told.append)
+        self.assertEqual((told[0]['to'], told[0]['sponsor'], [u['usd'] for u in told[0]['uses']]), ('senrolab', 77, [0.5]))
+        with self.assertRaisesRegex(ValueError, '伝えられません'):
+            self.s.come(5, fails)
+        self.assertEqual(self.s.purse(5), (None, 0))
+        for _ in range(2):  # what SenroLab tells replaces what it told before
+            self.s.come(5, lambda message: told.append(message) or [(now - DAY, 1), (now - 20 * DAY, 9)])  # 9: for a donation unknown here
+            self.assertEqual(round(self.s.purse(5)[1], 2), 2)
+            self.s.leave(5)
+            self.s.left_for_good(5, lambda message: [])
+        with mock.patch.dict(os.environ, {'CAVOK_SENROLAB_SECRET': ''}), self.assertRaisesRegex(ValueError, 'まだ'):
+            self.s.come(5, told.append)
+
+    def test_senrolab_is_told_with_a_signature(self):
+        sent = []
+
+        class Answer(io.BytesIO):
+            pass
+        with mock.patch('urllib.request.urlopen', lambda request, timeout: sent.append(request) or Answer(b'{"uses": [{"at": "2026-12-23T00:00:00.000Z", "usd": 1.5}]}')):
+            self.assertEqual(sponsors.tell({'to': 'cavok'}), [(1797984000, 1.5)])
+        self.assertEqual(sent[0].full_url, 'https://www.senrolab.com/api/sponsors/cavok')
+        self.assertEqual(sent[0].get_header('X-cavok-signature-256'), 'sha256=' + hmac.new(b'between us', sent[0].data, hashlib.sha256).hexdigest())
+        for wrong in ('http://www.senrolab.com', 'https://a b', 'file:///etc'):
+            with mock.patch.dict(os.environ, {'CAVOK_SENROLAB_URL': wrong}):
+                self.assertIsNone(sponsors.partner())
 
 
 class Screens(Site):
@@ -117,6 +169,8 @@ class Screens(Site):
         self.call('/api/keys', {'claude': 'sk-operators-key-1111'}, admin)
         self.app.sponsors.claim(uid, {'login': 'octo'})
         self.app.sponsors.prove(uid, lambda login: {'id': 77, 'bio': self.app.sponsors.mine(uid)['account']['code']})
+        with mock.patch.dict(os.environ, SECRET):
+            self.app.sponsors.come(uid, lambda message: [])
         now = spending.time.time()
         self.app.sponsors.take('abcdef99', event(cents=round(usd / 0.75 * 100), once=True, at=now - 60), now)
         return admin, uid, ann
@@ -158,6 +212,16 @@ class Screens(Site):
         self.assertEqual(round(self.app.documents.allowance(uid)[1], 2), 4)
         self.assertEqual([self.call('/api/usage', cookie=c)[1]['total']['fund'] for c in (ann, admin)], [1, 0])
         self.assertEqual(self.app.documents.wishes({**PLAN, 'ai': {'writer': 'none'}}, uid)[3], None)
+
+    def test_no_way_back_while_the_allowance_pays_for_work(self):
+        _, uid, ann = self.donor(5)
+        made = self.call('/api/documents', PLAN, ann)[1]
+        with mock.patch.dict(os.environ, SECRET), mock.patch.object(sponsors.Sponsors, 'left_for_good') as told:
+            self.assertEqual(self.call('/api/sponsors/leave', {}, ann)[0], 400)
+            told.assert_not_called()
+            self.app.documents.status(made['id'], step='done')
+            self.assertEqual(self.call('/api/sponsors/leave', {}, ann)[1]['account']['home'], 'leaving')
+            told.assert_called_once()
 
     def test_too_little_is_said_before_anything_is_made(self):
         admin, uid, ann = self.donor(0.3)

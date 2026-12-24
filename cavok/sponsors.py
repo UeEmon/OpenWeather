@@ -2,8 +2,12 @@
 
 GitHub reports each sponsorship to the webhook, signed with a secret. What is kept: the donor's GitHub id and login, the
 amount and the state; payment details stay with GitHub. An administrator sets the share that comes back. It holds for the
-donations made while it is set. Without the secret of the webhook nothing is taken in, and the screens promise nothing. A user shows that a GitHub account is theirs by a code in its public
-profile. Amounts are US dollars, as GitHub and the AI companies count them.
+donations made while it is set. Without the secret of the webhook nothing is taken in, and the screens promise nothing.
+A user shows that a GitHub account is theirs by a code in its public profile. Amounts are US dollars, as GitHub and the
+AI companies count them.
+
+SenroLab, by the same operator, returns a share of the same donations. A donor uses it at one of the two: at SenroLab until
+they choose CAVOK here. Each change is told to SenroLab, and the two exchange what was used, so that nobody uses it twice.
 """
 import calendar
 import contextlib
@@ -31,6 +35,7 @@ LOGIN = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}')
 DELIVERY = re.compile(r'[0-9A-Fa-f-]{8,64}')
 MOST_CENTS = 1200000  # GitHub's own limit for one sponsorship; more is a mistake
 GOING = ('active', 'pending_cancellation')
+BACK = 62 * DAY  # how far back the two sites tell each other what was used: longer than any allowance lasts
 
 
 class Forged(ValueError):
@@ -39,6 +44,31 @@ class Forged(ValueError):
 
 def secret():
     return os.environ.get('CAVOK_SPONSORS_WEBHOOK_SECRET', '').strip()
+
+
+def partner():
+    """(address, secret) for telling SenroLab, or None."""
+    url, key = os.environ.get('CAVOK_SENROLAB_URL', '').strip().rstrip('/') or 'https://www.senrolab.com', os.environ.get('CAVOK_SENROLAB_SECRET', '').strip()
+    return (url, key) if key and re.fullmatch(r'https://[^\s/]+', url) else None
+
+
+def ready():
+    return bool(secret() and partner())
+
+
+def tell(message):
+    """Tell SenroLab where a donor uses the share. Returns what was used there: [(at, usd)]."""
+    url, key = partner()
+    raw = json.dumps(message).encode()
+    request = urllib.request.Request(url + '/api/sponsors/cavok', raw, {'Content-Type': 'application/json', 'User-Agent': 'CAVOK',
+                                                                       'X-Cavok-Signature-256': 'sha256=' + hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()})
+    with urllib.request.urlopen(request, timeout=20) as answer:
+        found = json.loads(answer.read(1000000))
+    return [(dt.datetime.fromisoformat(u['at'].replace('Z', '+00:00')).timestamp(), float(u['usd'])) for u in found['uses']]
+
+
+def stamp(at):
+    return dt.datetime.fromtimestamp(at, dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
 def signed(raw, header):
@@ -63,13 +93,14 @@ def moment(text, other):
         return other
 
 
-def left(grants, uses, now):
-    """(what is left, [(it ends at, how much)]). grants: [(at, expires, usd)], uses: [(at, usd)].
+def left(grants, uses, now, there=()):
+    """(what is left, [(it ends at, how much)]). grants: [(at, expires, usd)], uses: [(at, usd)], there: the same at SenroLab.
 
-    What ends first is used first. A job that cost more than was left is made up for by the next grant.
+    What ends first is used first. A job that cost more than was left is made up for by the next grant, but not one at SenroLab,
+    which may know of donations that CAVOK does not.
     """
     lots, debt = [], 0
-    for at, _, what, expires, usd in sorted([(at, 0, 'grant', expires, usd) for at, expires, usd in grants] + [(at, 1, 'use', None, usd) for at, usd in uses], key=lambda e: e[:2]):
+    for at, _, what, expires, usd in sorted([(at, 0, 'grant', expires, usd) for at, expires, usd in grants] + [(at, 1, 'use', None, usd) for at, usd in uses] + [(at, 1, 'there', None, usd) for at, usd in there], key=lambda e: e[:2]):
         if what == 'grant':
             paid = min(debt, usd)
             debt -= paid
@@ -80,7 +111,7 @@ def left(grants, uses, now):
                 taken = min(lot[1], usd)
                 usd -= taken
                 lot[1] -= taken
-        debt += usd
+        debt += usd if what == 'use' else 0
     alive = sorted((expires, usd) for expires, usd in lots if expires > now and usd > 1e-9)
     return sum(usd for _, usd in alive) - debt, alive
 
@@ -105,7 +136,9 @@ class Sponsors:
             db.execute('CREATE TABLE IF NOT EXISTS share(node TEXT NOT NULL, cycle INTEGER NOT NULL, sponsor INTEGER NOT NULL, at REAL NOT NULL, expires REAL NOT NULL, cents INTEGER NOT NULL, '
                        'rate INTEGER NOT NULL, usd REAL NOT NULL, PRIMARY KEY(node, cycle))')
             db.execute('CREATE TABLE IF NOT EXISTS used(id INTEGER PRIMARY KEY, sponsor INTEGER NOT NULL, person INTEGER, did TEXT, at REAL NOT NULL, usd REAL NOT NULL)')
-            db.execute('CREATE TABLE IF NOT EXISTS account(person INTEGER PRIMARY KEY, login TEXT NOT NULL, code TEXT NOT NULL, sponsor INTEGER UNIQUE)')
+            db.execute('CREATE TABLE IF NOT EXISTS account(person INTEGER PRIMARY KEY, login TEXT NOT NULL, code TEXT NOT NULL, sponsor INTEGER UNIQUE, '
+                       "home TEXT NOT NULL DEFAULT 'senrolab')")  # or cavok; leaving: no longer here, but SenroLab may not know yet
+            db.execute('CREATE TABLE IF NOT EXISTS there(sponsor INTEGER NOT NULL, at REAL NOT NULL, usd REAL NOT NULL)')
 
     @contextlib.contextmanager
     def connect(self):
@@ -128,7 +161,7 @@ class Sponsors:
     def promised(self):
         """The share to tell people about: 0 until GitHub can report donations."""
         with self.connect() as db:
-            return self._rate(db) if secret() else 0
+            return self._rate(db) if ready() else 0
 
     def set_rate(self, data, now=None):
         rate = data.get('rate') if isinstance(data, dict) and set(data) == {'rate'} else None
@@ -187,14 +220,14 @@ class Sponsors:
 
     # ---- the allowance ----
     def _left(self, db, sponsor, now):
-        return left([tuple(r) for r in db.execute('SELECT at, expires, usd FROM share WHERE sponsor=? AND usd>0', (sponsor,))],
-                    [tuple(r) for r in db.execute('SELECT at, usd FROM used WHERE sponsor=?', (sponsor,))], now)
+        rows = lambda what: [tuple(r) for r in db.execute(what, (sponsor,))]
+        return left(rows('SELECT at, expires, usd FROM share WHERE sponsor=? AND usd>0'), rows('SELECT at, usd FROM used WHERE sponsor=?'), now, rows('SELECT at, usd FROM there WHERE sponsor=?'))
 
     def purse(self, person, now=None):
         """(the GitHub id whose allowance this person may use, US dollars left), or (None, 0)."""
         now = now or time.time()
         with self.connect() as db:
-            row = db.execute('SELECT sponsor FROM account WHERE person=? AND sponsor IS NOT NULL', (person,)).fetchone()
+            row = db.execute("SELECT sponsor FROM account WHERE person=? AND sponsor IS NOT NULL AND home='cavok'", (person,)).fetchone()
             if not row:
                 return None, 0
             self._settle(db, now)
@@ -204,6 +237,49 @@ class Sponsors:
     def use(self, sponsor, person, did, usd, now=None):
         with self.connect() as db:
             db.execute('INSERT INTO used(sponsor,person,did,at,usd) VALUES (?,?,?,?,?)', (sponsor, person, did, now or time.time(), usd))
+
+    # ---- here or at SenroLab ----
+    def _linked(self, db, person):
+        row = db.execute('SELECT login, sponsor, home FROM account WHERE person=? AND sponsor IS NOT NULL', (person,)).fetchone()
+        if not row:
+            raise ValueError('先にGitHubアカウントを結び付けてください。')
+        if not ready():
+            raise ValueError('寄付の還元は、まだ始まっていません。')
+        return row
+
+    def _tell(self, row, to, uses, say):
+        try:
+            return say({'sponsor': row['sponsor'], 'login': row['login'], 'to': to, 'at': stamp(time.time()), 'uses': uses})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            logging.warning('SenroLab was not told of %s: %s', row['sponsor'], type(exc).__name__)
+            raise ValueError('SenroLabに伝えられませんでした。時間をおいて、もう一度お試しください。') from None
+
+    def come(self, person, say=tell):
+        """Use the share here. SenroLab stops first, so that it is never open at both."""
+        with self.connect() as db:
+            row = self._linked(db, person)
+        if row['home'] == 'cavok':
+            return
+        there = self._tell(row, 'cavok', [], say)
+        with self.connect() as db:
+            db.execute('DELETE FROM there WHERE sponsor=?', (row['sponsor'],))
+            db.executemany('INSERT INTO there VALUES (?,?,?)', [(row['sponsor'], at, usd) for at, usd in there])
+            db.execute("UPDATE account SET home='cavok' WHERE person=? AND sponsor=?", (person, row['sponsor']))
+
+    def leave(self, person):
+        """Stop using the share here. `left_for_good` then tells SenroLab."""
+        with self.connect() as db:
+            if self._linked(db, person)['home'] == 'cavok':
+                db.execute("UPDATE account SET home='leaving' WHERE person=?", (person,))
+
+    def left_for_good(self, person, say=tell):
+        with self.connect() as db:
+            row = self._linked(db, person)
+            hours = db.execute('SELECT MAX(at) AS at, SUM(usd) AS usd FROM used WHERE sponsor=? AND at>? GROUP BY CAST(at/3600 AS INTEGER) ORDER BY 1', (row['sponsor'], time.time() - BACK)).fetchall()
+        if row['home'] == 'leaving':
+            self._tell(row, 'senrolab', [{'at': stamp(u['at']), 'usd': u['usd']} for u in hours], say)
+            with self.connect() as db:
+                db.execute("UPDATE account SET home='senrolab' WHERE person=? AND home='leaving'", (person,))
 
     # ---- whose GitHub account ----
     def claim(self, person, data):
@@ -239,16 +315,17 @@ class Sponsors:
 
     def forget(self, person):
         with self.connect() as db:
-            db.execute('DELETE FROM account WHERE person=?', (person,))
+            if not db.execute("DELETE FROM account WHERE person=? AND home='senrolab'", (person,)).rowcount and db.execute('SELECT 1 FROM account WHERE person=?', (person,)).fetchone():
+                raise ValueError('先に、還元を使う場所をSenroLabに戻してください。')
 
     # ---- for the screens ----
     def mine(self, person, now=None):
         now = now or time.time()
         with self.connect() as db:
             self._settle(db, now)
-            account = db.execute('SELECT login, code, sponsor FROM account WHERE person=?', (person,)).fetchone()
-            out = {'rate': self._rate(db), 'ready': bool(secret()), 'days': ONCE // DAY, 'account': account and {'login': account['login'], 'code': None if account['sponsor'] else account['code'], 'linked': bool(account['sponsor'])}}
-            if account and account['sponsor']:
+            account = db.execute('SELECT login, code, sponsor, home FROM account WHERE person=?', (person,)).fetchone()
+            out = {'rate': self._rate(db), 'ready': ready(), 'days': ONCE // DAY, 'account': account and {'login': account['login'], 'code': None if account['sponsor'] else account['code'], 'linked': bool(account['sponsor']), 'home': account['home']}}
+            if account and account['sponsor'] and account['home'] == 'cavok':
                 usd, lots = self._left(db, account['sponsor'], now)
                 out.update(left=max(0, usd), lots=[{'expires': e, 'usd': v} for e, v in lots],
                            donations=[dict(r) for r in db.execute('SELECT at, cents, rate, usd FROM share WHERE sponsor=? ORDER BY at DESC LIMIT 24', (account['sponsor'],))])
@@ -259,12 +336,12 @@ class Sponsors:
         now = now or time.time()
         with self.connect() as db:
             self._settle(db, now)
-            people = {r['sponsor']: names.get(r['person']) for r in db.execute('SELECT person, sponsor FROM account WHERE sponsor IS NOT NULL')}
+            people = {r['sponsor']: (names.get(r['person']), r['home']) for r in db.execute('SELECT person, sponsor, home FROM account WHERE sponsor IS NOT NULL')}
             donors = {}
             for s in db.execute('SELECT * FROM sponsorship ORDER BY created DESC'):
-                donors.setdefault(s['sponsor'], {'login': s['login'], 'person': people.get(s['sponsor']), 'going': []})['going'].append(
+                donors.setdefault(s['sponsor'], {'login': s['login'], 'person': people.get(s['sponsor'], (None,))[0], 'home': people.get(s['sponsor'], (None, 'senrolab'))[1], 'going': []})['going'].append(
                     {'cents': s['cents'], 'one_time': bool(s['one_time']), 'state': s['state'], 'created': s['created']})
             for sponsor, d in donors.items():
                 total = lambda table: db.execute(f'SELECT COALESCE(SUM(usd),0) FROM {table} WHERE sponsor=?', (sponsor,)).fetchone()[0]
                 d.update(given=total('share'), used=total('used'), left=max(0, self._left(db, sponsor, now)[0]))
-            return {'rate': self._rate(db), 'days': ONCE // DAY, 'ready': bool(secret()), 'donors': list(donors.values())}
+            return {'rate': self._rate(db), 'days': ONCE // DAY, 'ready': ready(), 'donors': list(donors.values())}

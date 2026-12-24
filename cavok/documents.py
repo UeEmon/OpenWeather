@@ -206,11 +206,21 @@ class Documents:
         sponsor, free = self.sponsors.purse(person or providers.FIRST) if self.sponsors else (None, 0)
         if not sponsor:
             return None, 0
-        for s in self.list():
-            for part, over in ((s, s['step'] in ('done', 'failed')), (s.get('video') or {}, (s.get('video') or {}).get('step') in (None, 'done', 'failed'))):
-                held = part.get('fund') or {}
-                free -= held['usd'] if held.get('sponsor') == sponsor and not over else 0
-        return sponsor, max(0, free)
+        return sponsor, max(0, free - self.held(sponsor))
+
+    def held(self, sponsor):
+        """US dollars that the work under way may still need."""
+        parts = [p for s in self.list() for p in (s, s.get('video') or {}) if p.get('step') not in (None, 'done', 'failed') and p.get('fund')]
+        return sum(p['fund']['usd'] for p in parts if p['fund']['sponsor'] == sponsor)
+
+    def leave(self, person):
+        """The donor uses the share at SenroLab again, once nothing here still draws on it."""
+        with self.purse:
+            sponsor = self.sponsors.purse(person)[0]
+            if sponsor and self.held(sponsor):
+                raise ValueError('利用枠で作っている資料か動画があります。でき上がってから、もう一度お試しください。')
+            self.sponsors.leave(person)
+        self.sponsors.left_for_good(person)
 
     def usual_fund(self, person):
         """The allowance, when it is enough for a usual document or the person has no keys. For the choices on the screen."""
