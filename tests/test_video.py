@@ -1,11 +1,12 @@
 """The words of the video, how they are read, and the captions that follow the voice."""
 import array
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import providers, script, speech, video
+from cavok import places, providers, script, speech, video
 
 CHAPTERS = [{'id': 'overview', 'kind': 'overview', 'title': '全体の見通し', 'seconds': 20, 'plain': ['羽田を13:50に出発し、秋田に15:00に到着します。'], 'notes': ['視程2000mの予報です。']},
             {'id': 'summary', 'kind': 'summary', 'title': '確認', 'seconds': 12, 'plain': [script.CLOSING], 'notes': [], 'fixed': True}]
@@ -76,6 +77,12 @@ class Voice(unittest.TestCase):
         for written, read in (('12/24', said), ('12／24', said), ('１２／２４', said), ('12/24 15:00', said + '、ヒトゴウマルマル'), ('12/24　15:00', said + '、ヒトゴウマルマル'), ('12/24(木) 15:00', said + '、木曜日、ヒトゴウマルマル'),
                               ('2026/12/24', 'ニセンニジュウロク年' + said), ('2026-12-24', 'ニセンニジュウロク年' + said), ('12/24〜12/25', said + 'からジュウニガツニジュウゴニチ'), ('出発 15:00', '出発 ヒトゴウマルマル')):
             self.assertEqual(speech.spoken(written), read)
+
+    def test_names_of_aerodromes_are_read_right(self):
+        self.assertEqual(speech.spoken('新田原と築城、新千歳と千歳、目達原'), 'ニュウタバルとツイキ、シンチトセとチトセ、メタバル')
+        known = ' '.join(p['name'] for p in places.PLACES.values())
+        self.assertEqual([n for n in places.NAME_READINGS if n not in known], [])
+        self.assertTrue(all(re.fullmatch('[ァ-ヺー]+', r) for r in places.NAME_READINGS.values()))
 
     def test_a_letter_alone_is_said_in_the_phonetic_alphabet(self):
         self.assertEqual((len(speech.LETTERS), speech.LETTERS['Z']), (26, 'ズールー'))

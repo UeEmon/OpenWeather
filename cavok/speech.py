@@ -7,6 +7,7 @@ import subprocess
 import wave
 
 from . import providers, spots
+from .places import NAME_READINGS
 
 RATE = 24000
 SILENT_CHARS_PER_SECOND = 7.0
@@ -97,12 +98,13 @@ DIRECTION = re.compile(r'(?<![\d.,/緯経-])(?:(\d{1,3}) ?°(?! ?[NSEWC\d])|(\d{
 FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3} ?[°度])')
 
 
+PLACE_NAME = re.compile('|'.join(sorted(NAME_READINGS, key=len, reverse=True)))  # a name inside a longer one comes later
 HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:')
 
 
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
-    text = text.translate(HALF_WIDTH)
+    text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
     text = AIRCRAFT_TYPE.sub(aircraft, text)
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
