@@ -103,7 +103,7 @@ class Notams(Case):
     def test_only_what_touches_the_flight_is_shown(self):
         area = {'code': 'QWMLW', 'location': 'RJJJ', 'scope': 'W', 'radius': '020'}
         b = self.bundle(one(1), one(2, 'RJFF'), one(3, start=NOW + 86400, end=NOW + 90000), one(4, coordinates='3700N14000E', **area), one(5, coordinates='2600N12700E', **area),
-                        one(6, coordinates='3700N14000E', **{**area, 'maximumFL': '100'}), one(7, code='QFAXX'), one(8, schedule='2200-2300'), one(9, code='QOBCE', text='CRANE'))
+                        one(6, coordinates='3700N14000E', **{**area, 'maximumFL': '100'}), one(7, code='QFAXX'), one(8, schedule='SR/SS'), one(9, code='QOBCE', text='CRANE'))
         self.assertEqual([(n['number'][:5], n['place'], n['level']) for n in b['notams']],
                          [('H0001', 'departure', 'warning'), ('H0008', 'departure', 'warning'), ('H0007', 'departure', 'caution'), ('H0009', 'departure', None), ('H0004', 'route', 'caution')])
         top = next(p for p in b['attention'] if '滑走路の閉鎖' in p['title'])
@@ -111,8 +111,30 @@ class Notams(Case):
         self.assertTrue(set(top['refs']) <= {f['id'] for f in b['facts']})
 
     def test_a_closure_with_a_schedule_is_not_a_warning_by_itself(self):
-        b = self.bundle(one(1, schedule='2200-2300'))
+        b = self.bundle(one(1, schedule='SR/SS'))
         self.assertEqual(next(p for p in b['attention'] if 'NOTAM' in p['title'])['level'], 'caution')
+
+    def test_schedules_as_they_are_written(self):
+        day = lambda month, d, h=0, m=0, year=2026: int(dt.datetime(year, month, d, h, m, tzinfo=dt.timezone.utc).timestamp())
+        hours = lambda text, start=day(12, 7): notam.hours(text, start, day(12, 9))
+        self.assertEqual(hours('08 10-11 1530/2130'), [(day(12, d, 15, 30), day(12, d, 21, 30)) for d in (8, 10, 11)])
+        self.assertEqual(hours('NOV 30-DEC 02 2300/0800', day(11, 30)), [(day(11, 30, 23), day(12, 1, 8)), (day(12, 1, 23), day(12, 2, 8)), (day(12, 2, 23), day(12, 3, 8))])
+        self.assertEqual(hours('DEC 31 0200/1500 2027 JAN 01 0200/1400'), [(day(12, 31, 2), day(12, 31, 15)), (day(1, 1, 2, year=2027), day(1, 1, 14, year=2027))])
+        self.assertEqual(hours('0000/0600 1000/1300')[2:4], [(day(12, 8), day(12, 8, 6)), (day(12, 9), day(12, 9, 6))])
+        for other in ('MON-FRI 0100/0500', 'SR/SS', 'H24', '32 0100/0200', '10-', '05 07'):
+            self.assertIsNone(hours(other), other)
+
+    def test_a_schedule_decides_whether_it_matters(self):
+        b = self.bundle(one(1, schedule='0300/0600'), one(2, schedule='1200/1500'), one(3, 'RJSK', schedule='MON-FRI 0300/0600'))
+        self.assertEqual([(n['number'][:5], n['in_hours']) for n in b['notams']], [('H0001', True), ('H0002', False), ('H0003', None)])
+        self.assertEqual([(p['level'], p['place'], p['refs']) for p in b['attention'] if '滑走路の閉鎖' in p['title']], [('warning', '出発 RJTT', ['notam:H0001-26']), ('caution', '到着 RJSK', ['notam:H0003-26'])])
+
+    def test_an_aerodrome_counts_at_its_own_times(self):
+        hours = lambda *texts, **plan: [n['in_hours'] for n in self.bundle(*texts, **plan)['notams']]
+        self.assertEqual(hours(one(1, schedule='0615/0900')), [False])  # Tokyo is left at 04:50
+        self.assertEqual(hours(one(1, 'RJSK', schedule='0615/0900')), [True])  # Akita is reached at 06:00
+        self.assertEqual(hours(one(1, 'RJSK', schedule='0300/0445')), [False])
+        self.assertEqual(hours(one(1, schedule='0615/0900'), arrival='RJTT', waypoints=[{'lat': 36, 'lon': 140, 'name': 'A'}]), [True])  # back to the same place
 
     def test_old_and_missing_files_are_said(self):
         b = self.bundle(one(1), saved=NOW - 4 * 3600)
