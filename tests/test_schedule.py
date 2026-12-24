@@ -83,6 +83,19 @@ class Planned(unittest.TestCase):
         self.plans.tick(BRIEF - 50)
         self.assertEqual((self.one(pid)['document'], self.one(pid)['building']), (second, None))
 
+    def test_a_plan_leaves_time_for_slower_answers_and_carries_on(self):
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20, OPENAI_API_KEY='k' * 20):
+            pid, alone = self.add(), self.add(BRIEF + 2400, ai={'writer': 'claude', 'checker': 'claude'})
+            start, need = epoch(self.one(pid)['starts_at']), schedule.NEED[1]
+            self.assertEqual((start, epoch(self.one(alone)['starts_at'])), (BRIEF - schedule.MARGIN - need - schedule.SPARE, BRIEF + 2400 - schedule.MARGIN - need))
+            self.plans.tick(start)
+            self.assertEqual(self.app.documents.status(self.one(pid)['building'])['spare'], BRIEF - schedule.MARGIN - need / 2)
+            first = self.finish()
+            self.changes = [{'major': True}]
+            self.plans.tick(start + 900)
+            status = self.app.documents.status(self.one(pid)['building'])
+            self.assertEqual((status['since'], 'spare' in status), (first, False))
+
     def test_the_cheap_plan_starts_early_and_falls_back_to_the_ordinary_time(self):
         with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20):
             usual, cheap = self.add(BRIEF + 2400), self.add(cheap=True)

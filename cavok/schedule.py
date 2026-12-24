@@ -25,6 +25,7 @@ WATCH = 180  # how often to look for something new between the document and the 
 KEEP_AFTER = 6 * 3600  # a plan leaves the list this long after the last arrival
 TRIES = 3
 VIDEO_NEED = 360  # seconds more when the video is to be ready too
+SPARE = 600  # seconds more for the AIs that answer more slowly for half the price
 CHEAP_WAIT = 3 * 3600  # how long before the ordinary start the AIs are asked for the cheaper answer
 CHEAP_LEAST = 2 * 3600  # a briefing sooner than this leaves too little time for it
 
@@ -121,9 +122,9 @@ class Schedule:
             self.save()
             return None if what == 'delete' else self.view(plan, self.starts())
 
-    def make(self, plan, until=None):
-        """until: how long the document may wait for the cheaper answer."""
-        plan['building'] = self.documents.submit(plan['body'], plan.get('owner'), plan['id'], until)['id']
+    def make(self, plan, until=None, spare=None, since=None):
+        """until, spare: how long the document may wait for the cheaper answer. since: the document to bring up to date."""
+        plan['building'] = self.documents.submit(plan['body'], plan.get('owner'), plan['id'], until, spare, since)['id']
         plan['error'] = None
 
     @staticmethod
@@ -133,13 +134,19 @@ class Schedule:
         took = [d['took'] for d in made if d.get('took') is not None and (d['ai']['writer'] != 'none') == with_ai and not d.get('cheap')][:5]
         return min(most, max([least, *took])) if took else usual
 
+    @staticmethod
+    def spares(plan):
+        """Can one of its AIs answer more slowly for half the price?"""
+        ai = plan['body']['ai']
+        return not plan.get('cheap') and ai['writer'] != 'none' and bool({ai['writer'], ai['checker']} & set(providers.FLEX))
+
     def starts(self):
         """{plan id: when its document has to be started}. One is made at a time, so briefings close together start earlier."""
         waiting = [p for p in self.plans.values() if not p['started'] or p['building'] in self.documents.waiting]  # one that waits for a cheaper answer may still need its turn
         made = self.documents.list() if waiting else []
         needs, out, free = {ai: self.need(made, ai) for ai in (True, False)}, {}, float('inf')
         for plan in sorted(waiting, key=lambda p: epoch(p['brief_at']), reverse=True):
-            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none'] - (VIDEO_NEED if plan['body'].get('video') else 0)
+            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none'] - (VIDEO_NEED if plan['body'].get('video') else 0) - (SPARE if self.spares(plan) else 0)
         return {pid: t - CHEAP_WAIT if self.plans[pid].get('cheap') else t for pid, t in out.items()}
 
     def view(self, plan, starts):
@@ -180,7 +187,9 @@ class Schedule:
             starts = self.starts()
             for plan in sorted(self.plans.values(), key=lambda p: p['brief_at']):
                 if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now and self.may(plan.get('owner')):
-                    self.begin(plan, now, starts[plan['id']] + CHEAP_WAIT if plan.get('cheap') else None)
+                    # half of the usual time is left for the check, a revision and one more check at the ordinary speed
+                    self.begin(plan, now, starts[plan['id']] + CHEAP_WAIT if plan.get('cheap') else None,
+                               starts[plan['id']] + SPARE + self.need(self.documents.list(), True) / 2 if self.spares(plan) else None)
             if before != list(self.plans.values()):
                 self.save()
             watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.may(p.get('owner')) and self.watching(p, now)]
@@ -196,7 +205,7 @@ class Schedule:
                 plan['news'] = news
                 if not plan['again'] and not plan.get('cheap') and any(c['major'] for c in news['changes']):
                     try:
-                        self.make(plan)
+                        self.make(plan, since=did)
                         plan['again'] = True
                     except Busy:
                         pass  # the next look tries again
@@ -218,12 +227,12 @@ class Schedule:
             if plan['started'] and not plan['again'] and plan['tries'] < TRIES - 1:
                 plan.update(started=False, tries=plan['tries'] + 1)  # a restart or a short fault: try again
 
-    def begin(self, plan, now, until=None):
+    def begin(self, plan, now, until=None, spare=None):
         if now >= last(plan['request'], 'etd'):
             plan.update(started=True, error='予定の時刻に資料を作れませんでした。サーバーが止まっていた可能性があります。')
             return
         try:
-            self.make(plan, until if until and until > now else None)
+            self.make(plan, until if until and until > now else None, spare)
             plan['started'] = True
         except Busy:
             pass  # the next tick tries again

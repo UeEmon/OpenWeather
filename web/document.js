@@ -290,6 +290,30 @@ function checksNote() {
     last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
 }
 
+// For administrators: two models check this document with known errors in it.
+function trialBox(trial) {
+  const box = el('div', {class: 'no-print', id: 'trial'});
+  if (step !== 'done' || !doc.result.by || !doc.result.study) return box;
+  const show = t => {
+    const start = el('button', {type: 'button', class: 'button plain', onclick: async () => {
+      start.disabled = true;
+      try { show((await api(`documents/${id}/trial`, {})).trial); } catch (error) { start.after(failure(error)); start.disabled = false; }
+    }}, t?.step === 'done' ? 'もう一度比べる' : '比べる（約50円）');
+    box.replaceChildren(el('details', {open: Boolean(t)}, el('summary', {}, '確認のAIを比べる（管理者）'),
+      el('p', {class: 'muted'}, 'この資料の写しに、時刻・風速・図の印などの誤りをわざと入れ、GPT-6.1 SolとTerraが見つけられるかを比べます。元の資料は変わりません。費用は、比べる人のChatGPTのキーにかかります。'),
+      t?.step === 'failed' && failure(t.error),
+      t?.step === 'running' ? el('p', {class: 'working', role: 'status'}, '比べています（数分かかります）') : start,
+      t?.step === 'done' && [
+        el('ul', {class: 'stack'}, t.models.map(m => el('li', {}, el('b', {}, m.model), `　見つけた誤り ${m.found.filter(Boolean).length}/${t.planted.length}　ほかの指摘 ${m.other}件　${m.seconds}秒　${m.usd === null ? '' : cost({usd: m.usd, unknown: 0}, dollar)}`))),
+        el('h4', {}, '入れた誤り'), el('ul', {class: 'stack'}, t.planted.map((p, i) => el('li', {}, `${p.kind}（${charts.get(p.where.replace(/^図 /, ''))?.name || ROLES[p.where] || p.where}）: ${p.right} → ${p.wrong}`, el('div', {class: 'muted'}, t.models.map(m => `${m.model.replace('gpt-6.1-', '')}: ${m.found[i] ? '発見' : '見逃し'}`).join('　'))))),
+        t.models.map(m => el('details', {}, el('summary', {}, `${m.model} の指摘 ${m.issues.length}件`), el('ul', {}, m.issues.map(x => el('li', {}, `${x.where}: ${x.problem}`))))),
+        el('p', {class: 'muted'}, '発見か見逃しかは、指摘の文に誤りの値や印の番号があるかで機械的に判定しています。指摘の全文も確かめてください。')]));
+    if (t?.step === 'running') setTimeout(async () => { const now = await api('documents/' + id).catch(() => null); show(now ? now.trial : t); }, 4000);
+  };
+  api('me').then(({user}) => user?.role === 'admin' && show(trial), () => {});
+  return box;
+}
+
 function film(video) {
   const box = el('div', {class: 'stack', id: 'video'}), pick = name => el('select', {'aria-label': name, style: 'width:auto;margin:0'}), voice = pick('音声'), length = pick('長さ');
   const make = el('button', {class: 'button', onclick: async () => {
@@ -465,7 +489,7 @@ function render(status) {
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
-      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), spent(usage)),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), trialBox(status.trial), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),

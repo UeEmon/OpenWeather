@@ -166,6 +166,10 @@ def handler(app):
                     return self.json(200, app.documents.book.estimate(ai, plan, self.user['id'], film))
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body, self.user['id']))
+                if (m := re.fullmatch(r'/api/documents/([^/]+)/trial', path)) and self.mine(m[1]):
+                    if self.user['role'] != 'admin':
+                        return self.refuse()
+                    return self.json(202, app.documents.submit_trial(m[1], self.user['id']))
                 if path == '/api/plans':
                     return self.json(201, app.schedule.add(body, self.user['id']))
                 if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and (plan := next((p for p in self.plans() if p['id'] == m[1]), None)):

@@ -11,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, batches, charts, documents, feedback, forecaster, guides, providers, script, server, taf, video
+from cavok import analysis, batches, charts, documents, feedback, forecaster, guides, providers, script, server, taf, trial, video
 from cavok.__main__ import App
 from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
@@ -108,6 +108,49 @@ class Analysis(unittest.TestCase):
         self.assertEqual([p['title'] for p in gone['points']], ['題'])
         added = analysis.merge(first, {**change, 'points': [{**empty, 'number': 3, 'level': 'warning', 'title': '新しい'}]})
         self.assertEqual([(p['number'], p['title']) for p in added['points']], [(1, '題'), (2, '新しい'), (3, '二つ目')])
+
+    def test_only_what_is_new_is_written_again(self):
+        chart = lambda name, issued: {**self.charts[0], 'id': 'chart:' + name, 'issued': issued, 'valid': 9, 'near': [{'id': f'chart:{name}/0', 'name': 'x', 'file': 'a.png'}]}
+        shown = [chart('a', 1), chart('b', 1), chart('c', 1)]
+        mark = lambda n, name: {'number': n, 'chart': f'chart:{name}/0', 'kind': 'cold', 'points': [{'lat': 40, 'lon': 135}], 'label': '寒気', 'basis': 'x'}
+        old = {**written(self.bundle, shown, study=study('解析', [mark(1, 'a'), mark(2, 'b')])), 'by': {'label': 'Claude'}}
+        before = {**self.bundle, 'charts': shown, 'result': old, 'checks': [{'ok': True}]}
+        now = {**self.bundle, 'attention': [{**self.bundle['attention'][0], 'title': '新しい', 'level': 'warning'}, *self.bundle['attention']],
+               'facts': [{**self.bundle['facts'][0], 'raw': '新しい電文'}, *self.bundle['facts'][1:]]}
+        later = [chart('a', 1), chart('b', 2), chart('c', 1)]
+        previous, news = analysis.carried(before, now, later, [])
+        self.assertEqual((news['changed_facts'], news['changed_charts'], news['new_attention']), ([self.bundle['facts'][0]['id']], ['chart:b'], [0]))
+        self.assertEqual(([m['number'] for m in previous['study']['marks']], [c['id'] for c in previous['charts']], previous['points'][0]['attention_ids'][0]), ([1], ['chart:a', 'chart:c'], 1))
+        self.assertEqual(old['points'][0]['attention_ids'][0], 0)  # the document itself is left alone
+        calls = []
+
+        def generate(provider, system, parts, *rest, **how):
+            calls.append(parts)
+            empty = {'headline': '', 'summary': [], 'airports': [], 'study': study(''), 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}}
+            point = {'number': 1, 'level': 'warning', **{k: '' for k in ('title', 'when', 'analysis', 'impact', 'check')}, 'attention_ids': [0, 1], 'facts': [], 'charts': [], 'docs': []}
+            return ({'issues': []} if provider == 'gemini' else {**empty, 'points': [point | {'title': '直した'}], 'charts': [{'id': 'chart:b', 'finding': '新しい図', 'impact': '影響'}]}), 'm'
+        with mock.patch.object(analysis, 'drawn_marks', return_value={}), mock.patch.object(analysis.aloft, 'usable', lambda marks, charts: marks):
+            result, checks = analysis.analyse('claude', 'gemini', now, later, [], self.folder, generate=generate, before=(previous, news))
+        self.assertEqual((result['headline'], {c['id']: c['finding'] for c in result['charts']}), ('見出し', {'chart:a': '見える', 'chart:c': '見える', 'chart:b': '新しい図'}))
+        pictures = [sum(isinstance(p, Path) for p in parts) for parts in calls]
+        self.assertEqual((pictures, checks[0]['ok']), ([2, 6], True))  # the check sees all of them
+        self.assertIn('changed_charts', calls[0][-1])
+        for change in ({'checks': [{'ok': False}]}, {'result': {**old, 'by': None}}, {'charts': [chart(n, 0) for n in 'abc']}):
+            self.assertIsNone(analysis.carried({**before, **change}, now, later, []))
+
+    def test_the_models_for_the_check_are_compared_on_known_errors(self):
+        result = written(self.bundle, self.charts, study=study('09:00に東へ進む 風120kt', [{'number': 3, 'chart': 'chart:a/0', 'kind': 'trough', 'points': [{'lat': 40, 'lon': 130}], 'label': '谷', 'basis': 'x'}]))
+        result['charts'][0]['finding'] = '寒気は-36℃'
+        document = {**self.bundle, 'charts': self.charts, 'library': [], 'result': {**result, 'by': {}}}
+        wrong, planted = trial.plant(document['result'])
+        self.assertEqual([e['kind'] for e in planted], ['時刻', '風速', '気温', '動く向き', '時刻', '風速', '動く向き', '図の印'])
+        self.assertEqual((wrong['charts'][0]['finding'], wrong['study']['marks'][0]['points'][0]['lon'], result['study']['marks'][0]['points'][0]['lon']), ('寒気は-53℃', 135, 130))
+
+        def generate(provider, system, parts, schema, name, model):
+            self.assertIn('-53℃', parts[-1])
+            return {'issues': [{'where': '図 chart:a', 'problem': '-53℃は-36℃の誤り'}] + ([{'where': 'study.marks 印3', 'problem': '谷がずれている'}, {'where': 'x', 'problem': '文が長い'}] if 'sol' in model else [])}, model
+        found = trial.run(document, self.folder, generate=generate)
+        self.assertEqual([(sum(m['found']), m['other']) for m in found['models']], [(2, 1), (1, 0)])
 
     def test_a_revision_that_breaks_the_rules_leaves_the_first_text(self):
         texts, doubts = iter([written(self.bundle, self.charts), written(self.bundle, self.charts, headline='RJOOへ')]), [{'where': '見出し', 'problem': '時刻が違う'}]
@@ -432,6 +475,21 @@ class EndToEnd(Running):
         self.assertEqual((code, raw, headers['Content-Range']), (206, b'234', 'bytes 2-4/10'))
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=-3')[1], b'789')
         self.assertEqual(self.call(f'/api/documents/{did}/video.mp4', Range='bytes=20-')[0], 416)
+
+    def test_a_trial_is_asked_for_by_an_administrator(self):
+        did = self.made()
+        self.app.documents.build(self.app.documents.jobs.get_nowait()[1])
+        self.assertEqual(self.call(f'/api/documents/{did}/trial', {})[0], 400)  # no AI wrote it
+        path = self.app.documents.root / did / 'document.json'
+        document = documents.read_json(path)
+        documents.write_json(path, {**document, 'result': {**written(document, document['charts']), 'by': {'label': 'Claude'}}})
+        self.assertEqual(self.call(f'/api/documents/{did}/trial', {})[0], 400)  # no key
+        with mock.patch.object(providers, 'configured', return_value=True):
+            self.assertEqual(self.call(f'/api/documents/{did}/trial', {})[0], 202)
+        self.assertEqual(self.call(f'/api/documents/{did}/delete', {})[0], 400)
+        with mock.patch.object(trial, 'run', return_value={'planted': [], 'models': []}):
+            self.app.documents.trial(did)
+        self.assertEqual(self.app.documents.status(did)['trial']['step'], 'done')
 
     def test_the_voice_of_the_video(self):
         did = self.made()

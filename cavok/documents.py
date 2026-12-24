@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, typed, video
+from . import aloft, analysis, batches, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spending, spots, trial, typed, video
 from .flight import RequestError
 from .taf import JST
 
@@ -130,6 +130,8 @@ class Documents:
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
             if item['step'] not in ('done', 'failed'):
                 self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
+            if (item.get('trial') or {}).get('step') == 'running':
+                self.status(item['id'], trial={'step': 'failed', 'error': 'サーバーの再起動で中断しました。'})
             if (item.get('video') or {}).get('step') not in (None, 'done', 'failed'):
                 self.status(item['id'], video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': 'サーバーの再起動で中断しました。'})
 
@@ -191,10 +193,11 @@ class Documents:
         except queue.Full:
             raise Busy('作成待ちが混んでいます。少し待ってから、もう一度お試しください。') from None
 
-    def submit(self, body, owner=None, plan=None, until=None):
+    def submit(self, body, owner=None, plan=None, until=None, spare=None, since=None):
         """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for.
 
-        until: epoch seconds up to which the AIs may take their time for half the price.
+        until: epoch seconds up to which the AIs may take their time for half the price (batches).
+        spare: the same for an answer at once that is only slower (flex). since: id of the document that this one brings up to date.
         """
         with providers.paid_by(owner):
             body, ai, film = take_wishes(body)
@@ -202,7 +205,8 @@ class Documents:
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai,
-                             **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}))
+                             **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}),
+                             **({'spare': spare} if spare else {}), **({'since': since} if since else {}))
         try:
             self.enqueue(('document', did, None))
         except RequestError:
@@ -227,7 +231,7 @@ class Documents:
 
     def remove(self, did):
         status = self.status(did)
-        if status['step'] not in ('done', 'failed') or (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
+        if status['step'] not in ('done', 'failed') or (status.get('trial') or {}).get('step') == 'running' or (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('作成中の資料は消せません。')
         shutil.rmtree(self.root / did)
 
@@ -308,10 +312,17 @@ class Documents:
         """The part of build that the AIs do."""
         folder, writer, checker, notices = self.root / did, status['ai']['writer'], status['ai']['checker'], []
         quality = status['ai'].get('quality') or 'standard'
-        result, checks = None, []
+        result, checks, before, spare = None, [], None, providers.Spare(status.get('spare'))
+        if status.get('since') and writer != 'none':
+            before = self.earlier(status, bundle, found, passages)
+            if not before:
+                self.status(did, since=None)  # written in full, and counted as such
         if writer != 'none':
             try:
-                result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality)
+                with providers.unhurried(spare):
+                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before)
+                if before:
+                    notices.append('前の資料のあとに変わったデータと図に合わせて、関係する所だけを書き直しました。ほかの文章は前の資料と同じです。')
             except batches.Late:
                 raise
             except Exception as exc:  # the collected data is still worth showing without the AI's text
@@ -321,12 +332,40 @@ class Documents:
         else:
             notices.append('AIを使わずに作った資料です。注意点は規則で見つけたもので、図の解説は一般的な読み方です。')
         keep(passages, result, checks, notices)
-        self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began), **({'cheap': 'done'} if status.get('cheap') == 'waiting' else {}))
+        self.status(did, step='done', early=False, finished_at=now_jst(), took=round(time.time() - began - spare.waited), **({'cheap': 'done'} if status.get('cheap') == 'waiting' else {}))
         if status.get('film'):
             try:
                 self.submit_video(did, status['film'], status.get('owner'))
             except RequestError as exc:  # the document is there; the video can be asked for on its screen
                 self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': str(exc)})
+
+    def earlier(self, status, bundle, found, passages):
+        """The text of the document that this one follows, when it can be brought up to date."""
+        folder = self.folder(status['since'])
+        old, before = self.status(status['since']) if folder else {}, read_json(folder / 'document.json') if folder else None
+        if not before or (old.get('request'), old.get('ai')) != (status['request'], status['ai']):
+            return None
+        try:
+            return analysis.carried(before, bundle, found, passages)
+        except (KeyError, TypeError, AttributeError) as exc:  # a document from before some part was added
+            logging.warning('document %s not carried on: %s', status['since'], type(exc).__name__)
+
+    def submit_trial(self, did, by):
+        """Compare the models for the check on this document. by: who asked for it, and pays for it."""
+        document = (self.read(did) or {}).get('document') or {}
+        if self.status(did)['step'] != 'done' or not (document.get('result') or {}).get('by') or 'study' not in document['result']:
+            raise RequestError('AIが解説を書いた資料で比べられます。')
+        if (self.status(did).get('trial') or {}).get('step') == 'running':
+            raise RequestError('いま比べています。')
+        with providers.paid_by(by):
+            if not providers.configured('openai'):
+                raise RequestError('ChatGPTのAPIキーが設定されていません。')
+        self.enqueue(('trial', did, (None, by)))
+        return self.status(did, trial={'step': 'running'})
+
+    def trial(self, did):
+        folder = self.root / did
+        self.status(did, trial={'step': 'done', 'at': now_jst(), **trial.run(read_json(folder / 'document.json'), folder)})
 
     def film(self, did, wanted):
         wanted, _ = wanted  # and who pays
@@ -355,7 +394,7 @@ class Documents:
                 continue
             try:
                 with providers.paid_by(self.status(did).get('owner') if kind == 'document' else wanted[1]), providers.metered(lambda call: self.used(did, call)):
-                    self.build(did) if kind == 'document' else self.film(did, wanted)
+                    {'document': lambda: self.build(did), 'video': lambda: self.film(did, wanted), 'trial': lambda: self.trial(did)}[kind]()
             except Exception as exc:  # keep the worker alive and tell the operator
                 self.failed(kind, did, exc)
             finally:
@@ -366,5 +405,7 @@ class Documents:
         reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
         if kind == 'document':
             self.status(did, step='failed', error=reason)
+        elif kind == 'trial':
+            self.status(did, trial={'step': 'failed', 'error': reason})
         else:
             self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': reason})

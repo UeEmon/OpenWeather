@@ -83,6 +83,8 @@ TASK = """上のデータと図から、この飛行のブリーフィング資�
 
 REVISE = """上のデータと図から書いた前回の文章（previous）に、指摘（issues）がありました。指摘に当たる所だけを、データと図だけを根拠に直してください。
 
+"""
+PATCH = """
 - 直す項目だけを書く。直さない項目は、文字なら空の文字、リストなら空のリストにする。書かなかった項目には、前回の文章がそのまま使われる。
 - 直す項目は、直した所だけでなく、その項目の文章の全体を書く。summaryは、1つでも直すなら全部を書く。
 - pointsはnumber、chartsはid、airportsとplacesはrole、study.marksはnumberで、前回のどれを直すかを示す。その中で直さない文章は、空の文字にする。
@@ -91,6 +93,15 @@ REVISE = """上のデータと図から書いた前回の文章（previous）に
 - 指摘と同じ誤りがほかの項目にもあれば、そこも直す。headlineとsummaryが、直した内容と食い違わないようにする。
 - 前回の書き方の決まり（空港ごと・図ごとの内容、warningのattentionを必ず入れることなど）は、同じように守る。"""
 
+UPDATE = """上のデータは、前回の文章（previous）を書いたあとに集め直した、新しいものです。変わった所（news）に合わせて、前回の文章を直してください。
+
+- newsのchanged_factsは内容が変わったか加わったfacts、gone_factsはなくなったfacts、changed_chartsは新しくなった図、gone_chartsは使えなくなった図、new_attentionは前回の注意点にないattentionの番号である。
+- 図は、新しくなったものだけを渡している。渡していない図は前回と同じなので、その読み取りは前回の文章を使う。
+- changed_chartsの図は、chartsのfindingとimpactを全て書き、その図を使った項目（study、points、route、places）を見直す。study.marksのうち、新しくなった図の印は消してあるので、図を読んで、前回にないnumberで描き直す。
+- changed_factsとgone_factsを使った項目は、新しい値と時刻に直す。実況を述べた所も直す。
+- new_attentionのうちwarningは、必ずどれかのpointのattention_idsに入れる。当てはまらなくなった注意点は取り消す。
+- 変わった所の影響がない項目は、直さない。
+"""
 CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実確認担当です。
 収集データ（facts）・気象図・参考資料（library）と、資料の文章（document）を照合し、次の問題だけを指摘してください。
 - データや図にない数値・現象・時刻・空港・予報を書いている。参考資料の事例を今回の天気として書いている
@@ -364,16 +375,65 @@ def merge(previous, change):
     return out
 
 
-def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard'):
-    """(result, checks). When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
+LIVE = ('chart:satellite', 'chart:radar')  # these change every few minutes
+
+
+def carried(before, bundle, charts, library_passages):
+    """(the text of an earlier document of this flight, ready to be brought up to date, and what is new since), or None when all of it has to be written."""
+    old = before.get('result') or {}
+    if not old.get('by') or not old.get('study') or before.get('checks') and not before['checks'][-1]['ok']:
+        return None
+    issue, then = lambda c: (c['available'], c.get('issued'), c.get('valid')), {c['id']: c for c in before['charts']}
+    shown = {c['id']: c for c in charts if c['available']}
+    new = [i for i, c in shown.items() if i in LIVE or i not in then or issue(then[i]) != issue(c)]
+    if 2 * len([i for i in new if i not in LIVE]) > len(shown):
+        return None
+    facts, had, docs = {f['id']: f for f in bundle['facts']}, {f['id']: f for f in before['facts']}, {p['id'] for p in library_passages}
+    known = {(p['place'], p['title']): i for i, p in enumerate(bundle['attention'])}
+    moved = {i: known.get((p['place'], p['title'])) for i, p in enumerate(before['attention'])}
+    old = json.loads(json.dumps({k: v for k, v in old.items() if k != 'by'}))
+
+    def tidy(part):
+        for key, held in (('facts', facts), ('charts', shown), ('docs', docs)):
+            if key in part:
+                part[key] = [i for i in part[key] if i in held]
+        return part
+    for p in old['points']:
+        tidy(p)['attention_ids'] = [moved[i] for i in p['attention_ids'] if moved.get(i) is not None]
+    for part in [*old['airports'], old['route'], *(old['study'][k] for k in STUDY), *(p[k] for p in old.get('places', []) for k in point.ITEMS)]:
+        tidy(part)
+    old['airports'] = [a for a in old['airports'] if a['role'] in bundle['airports']]
+    old['charts'] = [c for c in old['charts'] if c['id'] in shown and c['id'] not in new]
+    near = {n['id'] for i, c in shown.items() if i not in new for n in c.get('near') or []}
+    old['study']['marks'] = [m for m in old['study']['marks'] if m['chart'] in near]
+    same = lambda i: i in had and json.dumps(had[i], sort_keys=True) == json.dumps(facts[i], sort_keys=True)
+    return old, {'changed_facts': [i for i in facts if not same(i)], 'gone_facts': [i for i in had if i not in facts], 'changed_charts': new,
+                 'gone_charts': [i for i, c in then.items() if c['available'] and i not in shown], 'new_attention': [i for i in range(len(bundle['attention'])) if i not in moved.values()]}
+
+
+def parts_to_check(bundle, charts, library_passages, result, folder, work):
+    """All that the checking AI gets for one text."""
+    drawn = drawn_marks(charts, bundle, result, folder, work)
+    return [*chart_parts(charts, folder, work, drawn), 'データ:\n' + data_part(bundle, library_passages, charts), *marked_parts(charts, drawn, result['study']['marks'], work),
+            '資料の文章（document）:\n' + json.dumps(result, ensure_ascii=False, separators=(',', ':'))]
+
+
+def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard', before=None):
+    """(result, checks). before: what carried() gave, when only the parts with news are to be written. When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
     how = providers.writing(provider, quality)
     form, checks, result, compact = schema(bundle, charts, library_passages), [], None, lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))
     with tempfile.TemporaryDirectory() as work:
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
-        to_write = [*shown, providers.Repeated(data) if checker else data]
+        to_write = [*shown, providers.Repeated(data) if checker and not before else data]
         progress('analysing')
-        text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document', **how)
+        if before:
+            previous, news = before
+            fresh = chart_parts([c for c in charts if c['id'] in news['changed_charts']], folder, Path(work))
+            change, model = generate(provider, SYSTEM, [*fresh, data, UPDATE + PATCH + '\n' + compact({'previous': previous, 'news': news})], form, 'briefing_document', **how)
+            text = merge(previous, change)
+        else:
+            text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document', **how)
         numbered(text['points'])
         try:
             result, issues = verify(text, bundle, charts), []
@@ -398,7 +458,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
                 break
             progress('revising')
             previous = result or text
-            change, model = generate(provider, SYSTEM, [*to_write, REVISE + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document', **how)
+            change, model = generate(provider, SYSTEM, [*to_write, REVISE + PATCH + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document', **how)
             try:
                 result = verify(merge(previous, change), bundle, charts)
             except AnalysisError as exc:
