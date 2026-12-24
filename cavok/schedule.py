@@ -77,8 +77,7 @@ class Schedule:
             raise RequestError('飛行計画の形式が不正です。')
         body = dict(body)
         wanted, cheap = body.pop('brief_at', None), body.pop('cheap', False)
-        with providers.paid_by(owner):
-            plan, ai, film = documents.take_wishes(body)
+        plan, ai, film, *_ = self.documents.wishes(body, owner)  # what pays is settled again when the document is made
         req = flight.validate(plan)
         if not isinstance(cheap, bool) or cheap and ai['writer'] == 'none':
             raise RequestError('割安プランは、AIで解説を作るときに選べます。')

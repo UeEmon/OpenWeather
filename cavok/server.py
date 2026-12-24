@@ -14,16 +14,17 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, swim, typed, users
+from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
 from .spots import MAX_CSV
 
 WEB = Path(__file__).resolve().parent.parent / 'web'
+HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -44,7 +45,7 @@ def handler(app):
                 return self.json(200, {'status': 'alive'})
             self.user = app.users.who(self.token())
             if path == '/api/me':
-                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor()})
+                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised()})
             if path == '/api/puzzle':
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
@@ -71,8 +72,12 @@ def handler(app):
             if path == '/api/tafs':
                 return self.json(200, typed.overview(app.store, self.user['id']))
             if path == '/api/options':
-                with providers.paid_by(self.user['id']):
+                with providers.paid_by(self.user['id'], app.documents.usual_fund(self.user['id'])):
                     return self.json(200, documents.options())
+            if path == '/api/sponsors/me':
+                return self.json(200, self.allowance())
+            if path == '/api/sponsors' and self.user['role'] == 'admin':
+                return self.json(200, {**app.sponsors.overview(app.users.names()), 'yen': spending.YEN})
             if path == '/api/keys':
                 with providers.paid_by(self.user['id']):
                     return self.json(200, providers.key_status())
@@ -144,6 +149,8 @@ def handler(app):
                 return self.json(403, {'error': '別のサイトからの操作は受け付けません。'})
             self.user = app.users.who(self.token())
             try:
+                if path == '/api/sponsors/webhook':
+                    return self.hook()
                 if path in ACCOUNT:
                     return self.account(path)
                 if not self.user:
@@ -161,9 +168,16 @@ def handler(app):
                     return self.json(415, {'error': 'JSONで送ってください。'})
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/estimate':
-                    with providers.paid_by(self.user['id']):
-                        plan, ai, film = documents.take_wishes(body)
-                    return self.json(200, app.documents.book.estimate(ai, plan, self.user['id'], film))
+                    plan, ai, film, fund, free = app.documents.wishes(body, self.user['id'], strict=False)
+                    return self.json(200, {**app.documents.book.estimate(ai, plan, self.user['id'], film), 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None})
+                if m := re.fullmatch(r'/api/sponsors/(claim|prove|forget|come|leave)', path):
+                    {'claim': lambda: app.sponsors.claim(self.user['id'], body), 'prove': lambda: app.sponsors.prove(self.user['id']), 'forget': lambda: app.sponsors.forget(self.user['id']),
+                     'come': lambda: app.sponsors.come(self.user['id']), 'leave': lambda: app.documents.leave(self.user['id'])}[m[1]]()
+                    return self.json(200, self.allowance())
+                if path == '/api/sponsors/rate':
+                    app.sponsors.set_rate(body)
+                    logging.info('share for donors changed by %s: %s%%', self.user['id'], body['rate'])
+                    return self.json(200, {**app.sponsors.overview(app.users.names()), 'yen': spending.YEN})
                 if path == '/api/documents':
                     return self.json(202, app.documents.submit(body, self.user['id']))
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/trial', path)) and self.mine(m[1]):
@@ -238,7 +252,7 @@ def handler(app):
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/(ask|video|delete)', path)) and self.mine(m[1]):
                     if m[2] == 'ask':
                         question = body.get('question') if isinstance(body, dict) else None
-                        with providers.paid_by(self.user['id']), providers.metered(lambda call: app.documents.used(m[1], call)):  # who asks pays
+                        with providers.paid_by(self.user['id'], app.documents.answer_fund(self.user['id'])), providers.metered(lambda call: app.documents.used(m[1], call)):  # who asks pays
                             return self.stream(forecaster.answer(app.documents, m[1], question))
                     if m[2] == 'video':
                         return self.json(202, app.documents.submit_video(m[1], body, self.user['id']))
@@ -250,6 +264,22 @@ def handler(app):
             except ValueError as exc:  # includes RequestError
                 message = 'JSONの形式が不正です。' if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)) else str(exc)
                 return self.json(400, {'error': message})
+
+        def hook(self):
+            """What GitHub Sponsors reports. No login: the signature shows who sent it."""
+            if not sponsors.secret():
+                return self.missing()
+            raw = self.body(HOOK_LIMIT)
+            try:
+                sponsors.signed(raw, self.headers.get('X-Hub-Signature-256'))
+            except sponsors.Forged as exc:
+                return self.json(403, {'error': str(exc)})
+            event = json.loads(raw)
+            known = self.headers.get('X-GitHub-Event') == 'sponsorship'
+            return self.json(200, {'received': app.sponsors.take(self.headers.get('X-GitHub-Delivery'), event) if known else 'ignored'})
+
+        def allowance(self):
+            return {**app.sponsors.mine(self.user['id']), 'yen': spending.YEN}
 
         def token(self):
             try:

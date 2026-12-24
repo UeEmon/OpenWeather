@@ -260,6 +260,19 @@ TAFを取得できなかった自衛隊・米軍の飛行場と、共用の7空�
 - 評価には、そのときの文章とAIの名前を写して残すので、資料が消えたあとも読めます。`/data/feedback.sqlite3` に置きます。
 - 評価がAIの解説を自動で変えることはなく、AIの会社へも送りません。
 
+## 寄付の還元（`sponsors.py`）
+
+GitHub Sponsorsの寄付額の一部を、寄付した本人のAI利用枠として返します。`CAVOK_SPONSORS_WEBHOOK_SECRET` と `CAVOK_SENROLAB_SECRET` の両方を設定するまで、還元も案内もしません。
+
+- **還元率**：既定は75%（SenroLabの既定と同じ）。管理者が「設定」画面で0〜100%に変えます。変えた率は、そのあとの寄付と、毎月の寄付の次の月から使います。
+- **期限**：毎月の寄付の枠は、次の月の枠ができるまで（繰り越さない）。1回だけの寄付の枠は30日です。
+- **結び付け**：利用者が「設定」画面でGitHubのユーザー名を入れ、表示された文字をGitHubのプロフィールのBioに足して、自分のものだと示します。1つのGitHubアカウントは1人だけが使えます。
+- **SenroLabとの選択**：同じ運営者のSenroLabも、同じGitHub Sponsorsの寄付に還元します。寄付した人は、どちらか一方で使います。はじめはSenroLabで、「設定」画面の「CAVOKで使う」で移り、同じ画面で戻せます。移るときにSenroLab（`/api/sponsors/cavok`）へ署名を付けて伝え、使った分を互いに引き継ぐので、二重には使えません。SenroLabに伝わるまでは、移りません。
+- **使い方**：資料・動画・質問の費用を、最初の管理者のAPIキーで払い、実際の額を枠から引きます。作る前に、費用の目安の上限を枠が満たすときだけ使い、足りないときは自分のAPIキーを使います。
+- **Webhook**：GitHub Sponsorsの管理画面で、`<このサイトのURL>/api/sponsors/webhook`、Content type `application/json`、同じSecretを登録します。署名の合わない知らせは断ります。
+- **限界**：GitHubは毎月の支払いを1回ごとには知らせないため、終了の知らせが来るまで続いているとみなします。返金は分かりません。Webhookを登録する前の1回だけの寄付は数えません。
+- `/data/sponsors.sqlite3` に、寄付した人のGitHubのユーザー名と番号、額、続いているかを置きます。
+
 ## 設定（`.env`。Gitには入れない）
 
 | 名前 | 内容 |
@@ -273,6 +286,8 @@ TAFを取得できなかった自衛隊・米軍の飛行場と、共用の7空�
 | `CAVOK_SMTP_URL` | 確認メールの送信。`smtp://ユーザー名:パスワード@ホスト:587`（STARTTLS）か `smtps://…:465`。ユーザー名とパスワードはURLエンコードする。空なら、登録と決め直しを受け付けない |
 | `CAVOK_MAIL_FROM`、`CAVOK_URL` | 差出人（`CAVOK <noreply@example.com>`）と、メールのリンクに使うこのサイトのURL |
 | `CAVOK_SPONSOR_URL` | 寄付を受けるページ（`https://github.com/sponsors/…`）。各画面の一番下と「設定」画面に案内を出す。空なら出さない |
+| `CAVOK_SPONSORS_WEBHOOK_SECRET` | 寄付の知らせ（GitHub SponsorsのWebhook）の署名を確かめる文字。空なら、寄付の還元をしない |
+| `CAVOK_SENROLAB_SECRET`、`CAVOK_SENROLAB_URL` | 還元を使う場所をSenroLabに伝えるときの署名の文字（SenroLabの `NINEGAGE_CAVOK_SECRET` と同じ値。空なら、還元をしない）と、SenroLabの場所（空なら `https://www.senrolab.com`） |
 | `CAVOK_KEEP` | 利用者ごとに残す資料の数（既定30）。古いものから消す |
 | `CAVOK_DATA`、`PORT` | データの置き場所（`/data`）と番号（8080） |
 

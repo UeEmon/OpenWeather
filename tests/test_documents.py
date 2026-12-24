@@ -419,7 +419,7 @@ class EndToEnd(Running):
         for s in json.loads(self.call('/api/spots')[1])['spots']:
             self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)
         with mock.patch.object(video, 'make', side_effect=lambda document, *a: {'spots': document['spots']}):  # as registered now, not as it was
-            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1))
+            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1, None))
         self.assertEqual(self.app.documents.status(did)['video']['spots'], [])
 
     def test_restart_ends_a_running_job(self):

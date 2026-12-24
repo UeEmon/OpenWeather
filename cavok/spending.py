@@ -130,6 +130,8 @@ class Spending:
             db.execute('CREATE TABLE IF NOT EXISTS call(id INTEGER PRIMARY KEY, at REAL, month TEXT, person INTEGER, did TEXT, flight TEXT, kind TEXT, step TEXT, provider TEXT, '
                        'model TEXT, batch INTEGER, input INTEGER, cached INTEGER, written INTEGER, output INTEGER, seconds REAL, usd REAL)')
             db.execute('CREATE INDEX IF NOT EXISTS call_person ON call(person, month)')
+            if 'fund' not in [r['name'] for r in db.execute('PRAGMA table_info(call)')]:
+                db.execute('ALTER TABLE call ADD COLUMN fund INTEGER NOT NULL DEFAULT 0')  # 1: paid from the allowance for a donation
 
     @contextlib.contextmanager
     def connect(self):
@@ -147,9 +149,9 @@ class Spending:
         day = dt.datetime.fromtimestamp(now, JST).date().isoformat()
         usd = dollars(call, day)
         with self.connect() as db:
-            db.execute('INSERT INTO call(at,month,person,did,flight,kind,step,provider,model,batch,input,cached,written,output,seconds,usd) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            db.execute('INSERT INTO call(at,month,person,did,flight,kind,step,provider,model,batch,input,cached,written,output,seconds,usd,fund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                        (now, day[:7], providers.payer(), status['id'], flight_name(req, {k: {'name': v} for k, v in (req.get('names') or {}).items()}), kind_of(status),
-                        call['step'], call['provider'], call['model'], bool(call.get('batch')), call['input'], call['cached'], call['written'], call['output'], call.get('seconds'), usd))
+                        call['step'], call['provider'], call['model'], bool(call.get('batch')), call['input'], call['cached'], call['written'], call['output'], call.get('seconds'), usd, bool(call.get('fund'))))
         return usd
 
     def past(self, person, wanted):
@@ -175,6 +177,11 @@ class Spending:
         spare = normal and usual and slower and [n * s / u for n, s, u in zip(normal, slower, usual)]
         return {**out, 'normal': told(normal), 'cheap': told(cheap), 'spare': told(spare)}
 
+    def most(self, ai, body, person, film=None):
+        """The most that this may cost in US dollars, or None when no price is known."""
+        found = self.estimate(ai, body, person, film)
+        return (found['normal'][1] + found['video'][1]) / YEN if found['normal'] and found['video'] else None
+
     def book(self, person, month=None):
         """One month of a person's calls, by document and by company."""
         with self.connect() as db:
@@ -195,7 +202,7 @@ class Spending:
                 'documents': sorted(documents.values(), key=lambda d: d['at'], reverse=True)}
 
 
-EMPTY = {'calls': 0, 'input': 0, 'cached': 0, 'written': 0, 'output': 0, 'seconds': 0, 'usd': 0, 'unknown': 0}
+EMPTY = {'calls': 0, 'input': 0, 'cached': 0, 'written': 0, 'output': 0, 'seconds': 0, 'usd': 0, 'fund': 0, 'unknown': 0}
 
 
 def name(call):
@@ -207,4 +214,5 @@ def count(total, call):
     total['calls'] += 1
     for k in ('input', 'cached', 'written', 'output', 'seconds', 'usd'):
         total[k] += call.get(k) or 0
+    total['fund'] = total.get('fund', 0) + (call.get('usd') or 0 if call.get('fund') else 0)  # records from before have no such part
     total['unknown'] += call.get('usd') is None
