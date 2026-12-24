@@ -71,6 +71,12 @@ class Voice(unittest.TestCase):
                               ('1000 2000 3000 8000', 'セン フタセン サンゼン ハッセン'), ('12,000 10,000 24,000 1.5', 'イチマンフタセン イチマン フタマンヨンセン ヒトテンゴ'), ('FBJP112の図', 'FBJPヒトヒトフタの図'), ('12月24日', 'ジュウニガツニジュウヨッカ'), ('1/1 04:00', 'イチガツツイタチ、マルヨンマルマル'), ('13:50に出発', 'ヒトサンゴウマルに出発'), ('24日午後3時、午前9時', 'ニジュウヨッカ、ヒトゴウマルマル、マルキュウマルマル'), ('24日 15時ごろ、9時5分、15時台', 'ニジュウヨッカ、ヒトゴウマルマルごろ、マルキュウマルゴウ、ジュウゴジ台'), ('4月20日から3日間', 'シガツハツカからミッカ間'), ('1日中、6時間', 'イチニチ中、ロク時間'), ('1つ、2人、12件', '1つ、2人、ジュウフタ件')):
             self.assertEqual(speech.spoken(written), read)
 
+    def test_a_letter_alone_is_said_in_the_phonetic_alphabet(self):
+        self.assertEqual((len(speech.LETTERS), speech.LETTERS['Z']), (26, 'ズールー'))
+        for written, read in (('候補Aと候補B', '候補アルファと候補ブラボー'), ('航空路Y10とV59', '航空路ヤンキーワンゼロとビクターファイブナイナー'), ('C-130とF-15', 'シーヒャクサンジュウとエフジュウゴ'), ('C-2、P-3C、UH-60J、KC-46', 'シーツー、ピースリーシー、ユーエイチロクジュウジェイ、ケーシーヨンジュウロク'), ('T-12とC-1', 'ティージュウニとシーワン'), ('AIのTAFとSIGMET、VMC、FBJP', 'AIのタフとシグメット、VMC、FBJP'),
+                              ('気温-3°C', '気温マイナスサン度'), ('35°N 140°E', '北緯サンジュウゴ度 東経ヒャクヨンジュウ度'), ('FL350の風', 'フライトレベルスリーファイブゼロの風')):
+            self.assertEqual(speech.spoken(written), read)
+
     def test_bursts_and_silence_around_the_voice_are_cut(self):
         tone, quiet = array.array('h', [9000, -9000]).tobytes(), b'\0\0'
         second = speech.RATE
