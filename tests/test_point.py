@@ -5,6 +5,7 @@ from pathlib import Path
 
 from cavok import analysis, charts, flight, point, script
 from tests.samples import PLAN, at, datasets, iso
+from tests.test_documents import study
 
 SEA = {'lat': 37.6, 'lon': 142.0, 'name': '訓練海域', 'hold_min': 60}
 
@@ -134,7 +135,7 @@ class Words(unittest.TestCase):
         b['facts'] += point.facts(b, found)
         form = analysis.schema(b, found, [])['properties']['places']['items']['properties']
         self.assertTrue(set(point.ITEMS) <= set(form))
-        good = {'headline': '題', 'summary': ['要点'], 'points': [], 'charts': [{'id': found[0]['id'], 'finding': '', 'impact': ''}], 'airports': [], 'route': {'explanation': ''},
+        good = {'headline': '題', 'summary': ['要点'], 'points': [], 'charts': [{'id': found[0]['id'], 'finding': '', 'impact': ''}], 'airports': [], 'route': {'explanation': ''}, 'study': study(),
                 'places': [{'role': 'stop1', 'overview': '', **{k: {'text': '図では', 'charts': []} for k in point.ITEMS}}]}
         self.assertTrue(analysis.verify(good, {**b, 'attention': []}, found))
         good['places'][0]['wind']['text'] = ' '

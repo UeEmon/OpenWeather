@@ -1,5 +1,6 @@
 """Planned briefings against a clock that the test moves, without the network."""
 import http.client
+import copy
 import json
 import os
 import tempfile
@@ -81,6 +82,38 @@ class Planned(unittest.TestCase):
         self.plans.tick(BRIEF - 100)
         self.plans.tick(BRIEF - 50)
         self.assertEqual((self.one(pid)['document'], self.one(pid)['building']), (second, None))
+
+    def test_the_cheap_plan_starts_early_and_falls_back_to_the_ordinary_time(self):
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20):
+            usual, cheap = self.add(BRIEF + 2400), self.add(cheap=True)
+            start = epoch(self.one(cheap)['starts_at'])
+            self.plans.tick(start)
+            did = self.one(cheap)['building']
+            status = self.app.documents.status(did)
+            self.assertEqual((status['cheap'], round(status['until'] - start)), ('waiting', schedule.CHEAP_WAIT))
+            self.assertIsNone(self.one(usual)['building'])
+            with mock.patch.object(self.app.documents, 'hurry') as hurry:
+                self.assertEqual(self.plans.act(cheap, 'now', {}, start)['building'], did)
+                hurry.assert_called_once_with(did)
+            self.finish()
+            self.plans.tick(start + 60)
+            self.changes = [{'major': True}]
+            self.plans.plans[cheap]['news'] = None
+            self.plans.tick(start + 120)
+            self.assertEqual((self.one(cheap)['document'], self.one(cheap)['building'], len(self.one(cheap)['news']['changes'])), (did, None, 1))  # shown, but not paid for again
+            for bad in ({'brief': MORNING + 3600, 'cheap': True}, {'cheap': 'yes'}, {'cheap': True, 'ai': {'writer': 'none'}}):
+                with self.assertRaises(RequestError, msg=bad):
+                    self.add(**bad)
+
+    def test_a_video_is_asked_for_with_the_plan(self):
+        pid, plain = self.add(video={'voice': 'none', 'length': 'short'}), self.add()
+        self.assertEqual(self.one(pid)['wishes']['video'], {'voice': 'none', 'length': 'short'})
+        self.assertNotIn('video', self.one(plain)['wishes'])
+        self.assertLess(epoch(self.one(pid)['starts_at']), BRIEF - schedule.MARGIN - schedule.VIDEO_NEED)
+        self.plans.tick(BRIEF - 700)
+        self.assertEqual(self.app.documents.status(self.one(pid)['building'])['film']['length'], 'short')
+        with self.assertRaises(RequestError):
+            self.add(video={'length': 'long'})
 
     def test_nothing_is_remade_after_the_briefing(self):
         pid = self.add()
@@ -203,8 +236,46 @@ class Newer(unittest.TestCase):
         data['taf'] = {'forecasts': {'RJSK': {**data['taf']['forecasts']['RJSK'], 'rawTAF': 'TAF AMD RJSK'}}}
         data['notam'] = {'fetched_at': iso(22, 4), 'notams': []}
         found = latest.reports(document, data.get)
-        self.assertEqual({c['type'] for c in found}, {'METAR', 'TAF', 'NOTAM'})
-        self.assertTrue(all(c['major'] for c in found))
+        self.assertEqual({c['type']: c['major'] for c in found}, {'METAR': True, 'TAF': True, 'NOTAM': False})  # nothing is known of the old forecast; no NOTAM of this flight before or after
+
+    def test_a_forecast_that_says_the_same_for_this_flight_is_no_reason_to_write_again(self):
+        old = datasets()['taf']['forecasts']['RJSK']
+        document = {**self.document(), 'tafs': {'RJSK': old}}
+        self.assertEqual(latest.times_at(document, 'RJSK'), {at(22, 6)})
+
+        def major(change):
+            data, new = datasets(), {**copy.deepcopy(old), 'rawTAF': 'TAF AMD RJSK'}
+            for f in new['fcsts']:
+                change(f)
+            data['taf'] = {'forecasts': {'RJSK': new}}
+            found, = latest.reports(document, data.get)
+            self.assertEqual('note' in found, not found['major'])
+            return found['major']
+
+        def wind(**values):
+            return lambda f: f.update(values) if f.get('wspd') is not None else None
+        self.assertFalse(major(lambda f: None))
+        self.assertFalse(major(lambda f: f.update(wspd=f['wspd'] + 3) if f.get('wspd') is not None else None))
+        self.assertFalse(major(lambda f: f.update(visib=0.5) if f['timeFrom'] >= at(22, 20) else None))  # long after the arrival
+        self.assertTrue(major(wind(wspd=30)))
+        self.assertTrue(major(lambda f: f.update(visib=0.5) if f.get('visib') is not None else None))
+        self.assertFalse(latest.same_weather(old, old, set()))
+
+    def test_a_sigmet_and_a_notam_count_when_they_touch_the_flight(self):
+        document, data = {**self.document(), 'notam_at': 'x', 'notams': []}, datasets()
+
+        def major(**change):
+            box = [{'lat': 35, 'lon': 139}, {'lat': 35, 'lon': 142}, {'lat': 41, 'lon': 142}, {'lat': 41, 'lon': 139}]
+            data['sigmet'] = {'sigmets': [{'rawSigmet': 'RJJJ SIGMET 1', 'coords': box, 'validFromIso': iso(22, 4), 'validToIso': iso(22, 8), 'firId': 'RJJJ', 'hazard': 'TURB', 'base': 20000, 'top': 30000, **change}]}
+            found, = latest.reports(document, data.get)
+            return found['major']
+        self.assertTrue(major())
+        self.assertFalse(major(base=32000, top=40000))
+        self.assertFalse(major(validFromIso=iso(22, 10), validToIso=iso(22, 14)))
+        listed = {'number': 'H1103/26', 'code': 'QMRLC', 'raw': 'RWY CLSD'}
+        for before, now, wanted in (([], [listed], True), ([listed], [listed], False), ([listed], [{**listed, 'raw': 'RWY OPEN'}], True)):
+            with mock.patch('cavok.notam.brief', return_value=(now, [], [])):
+                self.assertEqual(latest.notams_differ({**document, 'notams': before}, {}), wanted)
 
     def test_a_chart_with_a_later_issue(self):
         now = at(22, 4)

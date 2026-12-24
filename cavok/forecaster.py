@@ -7,8 +7,10 @@ and the newest reports in front of it, and cites them by id.
 import json
 import logging
 import re
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 from . import analysis, charts, flight, providers, spots, units
 from .documents import now_jst, options, read_json, write_json
@@ -148,7 +150,8 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
             entry['by'] = {'label': providers.LABELS[writer], 'model': providers.MODELS[writer]}
             result = document['result']
             context = {'briefing': {k: result[k] for k in ('headline', 'summary', 'points')}, 'changes': entry['changes'], 'conversation': history}
-            parts = [*analysis.chart_parts(entry['charts'], folder), 'データ:\n' + analysis.data_part(bundle, entry['docs'], entry['charts']),
+            work = tempfile.TemporaryDirectory()
+            parts = [*analysis.chart_parts(entry['charts'], folder, Path(work.name)), 'データ:\n' + analysis.data_part(bundle, entry['docs'], entry['charts']),
                      '資料の内容と、これまでの会話:\n' + json.dumps(context, ensure_ascii=False), ANSWER_TASK + '\n\n質問: ' + question]
             try:
                 for piece in stream(writer, analysis.SYSTEM, parts):
@@ -158,6 +161,8 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
                 logging.warning('answer failed: %s', type(exc).__name__)
                 entry['error'] = providers.explain(exc) or f'AIの応答が途中で止まりました（{type(exc).__name__}）。'
                 yield {'type': 'error', 'text': entry['error']}
+            finally:
+                work.cleanup()
         entry['answer'] = units.house_style(entry['answer'])
         with documents.lock:
             write_json(folder / 'chat.json', [*(read_json(folder / 'chat.json') or []), entry])

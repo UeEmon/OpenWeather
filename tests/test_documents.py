@@ -4,13 +4,14 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, charts, documents, forecaster, providers, script, server, taf, video
+from cavok import analysis, batches, charts, documents, forecaster, providers, script, server, taf, video
 from cavok.__main__ import App
 from cavok.places import PLACES
 from tests.samples import PLAN, at, datasets, iso, png
@@ -22,9 +23,13 @@ NO_KEYS = {k: '' for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_
 
 def written(b, shown, **change):
     """A document text that follows every rule."""
-    point = {'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
+    point = {'number': 1, 'level': 'warning', 'title': '題', 'when': '', 'analysis': '解析', 'impact': '', 'check': '', 'attention_ids': list(range(len(b['attention']))), 'facts': [], 'charts': [], 'docs': []}
     return {'headline': '見出し', 'summary': ['要点'], 'points': [point], 'charts': [{'id': c['id'], 'finding': '見える', 'impact': '影響'} for c in shown if c['available']],
-            'airports': [], 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
+            'airports': [], 'study': study(), 'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}, **change}
+
+
+def study(text='解析', marks=()):
+    return {'overview': text, **{k: {'text': text, 'charts': []} for k in analysis.STUDY}, 'marks': list(marks)}
 
 
 class Analysis(unittest.TestCase):
@@ -42,7 +47,7 @@ class Analysis(unittest.TestCase):
         good = written(self.bundle, self.charts)
         self.assertTrue(analysis.verify(good, self.bundle, self.charts))
         self.assertEqual(analysis.verify({**good, 'headline': '最大風速25m/s'}, self.bundle, self.charts)['headline'], '最大風速49kt')
-        for change in ({'headline': ' '}, {'charts': []}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
+        for change in ({'headline': ' '}, {'charts': []}, {'study': study(' ')}, {'points': [{**good['points'][0], 'attention_ids': []}]}, {'summary': ['RJOOへ向かいます']}):
             with self.assertRaises(analysis.AnalysisError, msg=change):
                 analysis.verify({**good, **change}, self.bundle, self.charts)
 
@@ -68,11 +73,65 @@ class Analysis(unittest.TestCase):
             analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, []), 'm'))
 
 
+    def test_the_quality_decides_the_model_the_effort_and_the_revisions(self):
+        doubt = [{'where': '見出し', 'problem': 'x'}]
+        for quality, writes, more in (('light', 2, {'effort': 'low', 'model': providers.QUALITY['light']['models']['claude']}), ('standard', 2, {}), ('high', 3, {'effort': 'high'})):
+            seen = []
+
+            def generate(provider, *rest, **how):
+                seen.append((provider, how))
+                return ({'issues': doubt} if provider == 'gemini' else written(self.bundle, self.charts)), 'm'
+            analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate, quality=quality)
+            self.assertEqual([how for p, how in seen if p == 'claude'], [more] * writes)
+            self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made cheaper
+
+    def test_only_the_named_parts_are_written_again(self):
+        first = written(self.bundle, self.charts, summary=['一', '二'])
+        first['points'].append({**first['points'][0], 'number': 2, 'level': 'info', 'title': '二つ目', 'attention_ids': []})
+        empty = {**{k: '' for k in ('title', 'when', 'analysis', 'impact', 'check')}, 'attention_ids': [], 'facts': [], 'charts': [], 'docs': []}
+        change = {'headline': '', 'summary': [], 'points': [{**empty, 'number': 1, 'level': 'warning', 'analysis': '直した解析'}], 'charts': [], 'airports': [], 'study': study(''),
+                  'route': {'explanation': '', 'facts': [], 'charts': [], 'docs': []}}
+        joined = analysis.merge(first, change)
+        self.assertEqual(joined, {**first, 'points': [{**first['points'][0], 'analysis': '直した解析'}, first['points'][1]]})
+        gone = analysis.merge(first, {**change, 'points': [{**empty, 'number': 2, 'level': 'info'}]})
+        self.assertEqual([p['title'] for p in gone['points']], ['題'])
+        added = analysis.merge(first, {**change, 'points': [{**empty, 'number': 3, 'level': 'warning', 'title': '新しい'}]})
+        self.assertEqual([(p['number'], p['title']) for p in added['points']], [(1, '題'), (2, '新しい'), (3, '二つ目')])
+
+    def test_a_revision_that_breaks_the_rules_leaves_the_first_text(self):
+        texts, doubts = iter([written(self.bundle, self.charts), written(self.bundle, self.charts, headline='RJOOへ')]), [{'where': '見出し', 'problem': '時刻が違う'}]
+        generate = lambda provider, *rest: (({'issues': doubts} if provider == 'gemini' else next(texts)), 'm')
+        with self.assertLogs(level='WARNING'):
+            result, checks = analysis.analyse('claude', 'gemini', self.bundle, self.charts, [], self.folder, generate=generate)
+        self.assertEqual((result['headline'], [c['issues'] for c in checks]), ('見出し', [doubts]))
+
+    def test_every_broken_rule_is_named_at_once(self):
+        with self.assertRaises(analysis.AnalysisError) as caught:
+            analysis.verify(written(self.bundle, [], headline='RJOOへ', summary=['气象']), self.bundle, self.charts)
+        self.assertEqual(len(caught.exception.found), 3)
+
+    def test_what_both_ais_get_again_is_marked_only_when_there_is_a_checker(self):
+        marked = lambda parts: [isinstance(p, providers.Repeated) for p in parts]
+        _, _, calls = self.run_with([[{'where': '見出し', 'problem': 'x'}], []])
+        self.assertEqual([marked(parts)[-2:] for _, parts in calls], [[True, False]] * 4)
+        self.assertEqual(calls[0][1][:-1], calls[2][1][:-1])  # the revision begins as the first draft did
+        alone = []
+        analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda p, s, parts, *r: (alone.append(parts), (written(self.bundle, self.charts), 'm'))[1])
+        self.assertFalse(any(marked(alone[0])))
+
+    def test_tables_hold_every_value(self):
+        rows = [{'a': i, 'b': None if i else 'x'} for i in range(3)]
+        made = analysis.table({'levels': rows})['levels']
+        self.assertEqual([dict(zip(made['columns'], row)) for row in made['rows']], rows)
+        for uneven in (rows[:2], [*rows, {'a': 9}], [*rows, {'a': 9, 'b': [1]}], [1, 2, 3], []):  # nothing to gain, or not the same fields
+            self.assertEqual(analysis.table(uneven), uneven)
+
+
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, 'CAVOK_DATA': folder.name}), mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline'))):
+        for patch in (mock.patch.dict(os.environ, {**NO_KEYS, 'CAVOK_DATA': folder.name}), mock.patch('urllib.request.urlopen', side_effect=urllib.error.URLError('offline')), mock.patch('cavok.upper.PAUSE', 0)):
             patch.start()
             self.addCleanup(patch.stop)
         charts._cache.clear()
@@ -150,6 +209,57 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(self.call(f'/api/documents/{did}/{bad}')[0], 404)
         self.assertEqual(self.call(f'/api/documents/{did}/delete', {})[0], 200)
         self.assertEqual(self.call(f'/api/documents/{did}')[0], 404)
+
+    def waiting(self, analyse, **more):
+        """Build a document that waits for the cheaper answer, with analyse in the place of the AIs."""
+        with mock.patch.dict(os.environ, ANTHROPIC_API_KEY='k' * 20), mock.patch.object(analysis, 'analyse', analyse):
+            did = self.app.documents.submit({**PLAN, 'ai': {'writer': 'claude'}, **more}, until=time.time() + 60)['id']
+            self.app.documents.jobs.get_nowait()
+            thread = self.app.documents.build(did)
+            self.assertTrue(self.app.documents.status(did)['early'])
+            return did, thread
+
+    def test_a_cheap_document_waits_without_holding_up_the_others(self):
+        go, seen = threading.Event(), []
+
+        def analyse(writer, checker, bundle, shown, *rest, **more):
+            rest[2]('analysing')
+            seen.append(providers._patience.get().open())
+            go.wait(10)
+            return {**written(bundle, shown), 'by': None}, []
+        did, thread = self.waiting(analyse, video={'voice': 'none', 'length': 'short'})
+        while not seen:
+            time.sleep(0.01)
+        self.assertIn('割安', self.app.documents.status(did)['label'])
+        self.app.documents.hurry(did)
+        self.assertFalse(self.app.documents.waiting[did].open())
+        go.set()
+        thread.join(10)
+        status = self.app.documents.status(did)
+        self.assertEqual((status['step'], status['cheap'], status['label'], status['video']['step']), ('done', 'done', '完成', 'queued'))
+        self.assertEqual(self.app.documents.jobs.get_nowait()[:2], ('video', did))
+        self.assertEqual(self.app.documents.waiting, {})
+
+    def test_a_cheap_document_that_is_late_begins_again(self):
+        did, thread = self.waiting(mock.Mock(side_effect=batches.Late()))
+        thread.join(10)
+        self.assertEqual((self.app.documents.status(did)['step'], self.app.documents.status(did)['cheap']), ('queued', 'late'))
+        self.assertEqual(self.app.documents.jobs.get_nowait()[:2], ('document', did))
+        with mock.patch.object(analysis, 'analyse', side_effect=analysis.AnalysisError('x')):
+            self.assertIsNone(self.app.documents.build(did))  # no second wait
+        self.assertEqual(self.app.documents.status(did)['step'], 'done')
+
+    def test_estimate_and_book_over_the_web(self):
+        code, raw, _ = self.call('/api/estimate', {'ai': {'writer': 'none'}, 'aircraft': 'airplane', 'video': {'voice': 'none'}})
+        self.assertEqual((code, json.loads(raw)['normal'], json.loads(raw)['video']), (200, [0, 0], [0, 0]))
+        self.assertEqual(self.call('/api/estimate', {'ai': {'quality': 'best'}})[0], 400)
+        did = self.made()
+        with providers.paid_by(json.loads(self.call('/api/me')[1])['user']['id']):
+            for batch in (True, False):
+                self.app.documents.used(did, {'step': 'fact_check', 'provider': 'claude', 'model': 'claude-opus-5-6', 'input': 1000000, 'cached': 0, 'written': 0, 'output': 0, 'batch': batch})
+        self.assertEqual({k: v['usd'] for k, v in json.loads(self.call(f'/api/documents/{did}')[1])['usage'].items()}, {'fact_check/claude-opus-5-6/batch': 2, 'fact_check/claude-opus-5-6': 4})
+        self.assertEqual(json.loads(self.call('/api/usage')[1])['total']['usd'], 6)
+        self.assertEqual(self.call('/usage')[0], 200)
 
     def test_round_trip_with_stops_from_plan_to_video(self):
         import xml.etree.ElementTree as ET
@@ -233,7 +343,7 @@ class EndToEnd(unittest.TestCase):
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
             entry = list(forecaster.answer(self.app.documents, did, 'ベース北の霧は?', lambda *a: (choice, 'm'), stream, lambda url: (png(), 1766360000)))[-1]['entry']
         self.assertEqual([(d['title'], d['heading']) for d in entry['docs']], [('地点の呼称', '北基地')])
-        self.assertIn('"name": "北基地"', sent['text'])
+        self.assertIn('"name":"北基地"', sent['text'])
         self.assertNotIn('遠い島', sent['text'])
         for s in json.loads(self.call('/api/spots')[1])['spots']:
             self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)

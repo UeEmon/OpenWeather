@@ -10,6 +10,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+from .analysis import STUDY
 from .guard import Limits
 
 VERDICTS = {'good': '役に立った', 'bad': '直してほしい'}
@@ -49,6 +50,9 @@ def part(found, target):
     result, by = document['result'], document['result']['by']
     if target == 'overall':
         return '資料全体', '\n'.join([result['headline'], *result['summary']]), by
+    if target == 'study' and result.get('study'):
+        study = result['study']
+        return '上空と悪天の解析', '\n'.join([study['overview'], *(f"{title}: {study[k]['text']}" for k, title in STUDY.items())]), by
     if target == 'route' and result['route']:
         return '経路と上空', result['route']['explanation'], by
     if kind == 'point' and re.fullmatch(r'\d{1,2}', name) and int(name) < len(result['points']):

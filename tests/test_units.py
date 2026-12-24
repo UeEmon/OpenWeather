@@ -25,7 +25,7 @@ class Wind(unittest.TestCase):
 
     def test_the_text_for_the_ai_is_in_knots(self):
         chart = {'id': 'c', 'name': '短期予報解説資料', 'available': True, 'valid_jst': None, 'issued_jst': '1/1', 'gap_hours': None, 'what': '', 'how': '', 'text': '沿岸で20m/sの風', 'file': 'x'}
-        self.assertIn('沿岸で39ktの風', analysis.chart_parts([chart], Path('.'))[0])
+        self.assertIn('沿岸で39ktの風', analysis.chart_parts([chart], Path('.'), Path('.'))[0])
 
 
 if __name__ == '__main__':

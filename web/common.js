@@ -33,6 +33,27 @@ export const local = iso => iso ? new Date(iso).toLocaleString('ja-JP', {timeZon
 export const level = ft => ft >= 14000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : ft.toLocaleString('ja-JP') + 'ft';
 // An aerodrome has a four-letter ICAO code; a heliport or a landing site has only its name.
 export const icao = code => /^[A-Z]{4}$/.test(code || '') ? code : '';
+// Money, as a range when it is one: 約160〜220円.
+const yen = v => v < 1 ? '1円未満' : (v < 20 ? Math.round(v) : Math.round(v / 5) * 5).toLocaleString('ja-JP') + '円';
+export const about = ([least, most]) => yen(least) === yen(most) ? (least < 1 ? yen(least) : `約${yen(least)}`) : `約${yen(least).replace('円', '')}〜${yen(most)}`;
+export const add = (a, b) => a && b && [a[0] + b[0], a[1] + b[1]];
+// The estimate of /api/estimate in words. cheap: at the price of the batch services.
+export function forecast(e, film, cheap = false) {
+  const text = cheap ? e.cheap : e.normal, all = add(text, e.video);
+  if (!all) return '費用の目安は、単価の分からないモデルのため出せません。';
+  if (!all[1]) return 'AIを使わないので、費用はかかりません。';
+  return `費用の目安: ${about(all)}` + (film ? `（資料 ${about(text)}、動画 ${about(e.video)}）` : '');
+}
+export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答'};
+export const cost = (u, rate) => (u.usd ? about([u.usd * rate, u.usd * rate]) : u.unknown ? '' : '0円') + (u.unknown ? '（料金の分からない分を除く）' : '');
+export function usageRows(usage, rate) {
+  const n = v => v.toLocaleString('ja-JP');
+  return el('ul', {class: 'stack'}, Object.entries(usage).map(([key, u]) => {
+    const [step, model, batch] = key.split('/');
+    return el('li', {}, `${WORK[step] || step}（${model}${batch ? '、割安プラン' : ''}）${u.calls}回　${cost(u, rate)}`,
+      el('div', {class: 'muted'}, u.seconds ? `音声 ${Math.round(u.seconds)}秒` : `入力 ${n(u.input)}${u.cached ? `（うち割引 ${n(u.cached)}）` : ''}、出力 ${n(u.output)}トークン`));
+  }));
+}
 export const failure = error => el('p', {class: 'error', role: 'alert'}, error.message || String(error));
 
 export function passage(p) {

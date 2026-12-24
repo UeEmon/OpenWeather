@@ -9,6 +9,7 @@ import json
 import math
 import threading
 import time
+import urllib.error
 import urllib.parse
 
 from . import collector
@@ -18,7 +19,7 @@ LEVELS = [1000, 925, 850, 700, 500, 400, 300, 250, 200]
 FIELDS = ('temperature', 'relative_humidity', 'wind_speed', 'wind_direction')
 SURFACE = {'wind_speed_10m': 'wind_kt', 'wind_direction_10m': 'wind_dir', 'wind_gusts_10m': 'gust_kt', 'precipitation': 'rain_mm', 'weather_code': 'code', 'visibility': 'visibility_m',
            'cloud_cover_low': 'low', 'cloud_cover_mid': 'mid', 'cloud_cover_high': 'high'}
-CACHE_SECONDS = 1800
+CACHE_SECONDS, PAUSE = 1800, 1
 _cache, _lock = {}, threading.Lock()
 
 
@@ -41,15 +42,30 @@ def url(points, start, end, levels=LEVELS):
 
 
 def fetch(points, start, end, get=None, levels=LEVELS):
-    address = url(points, start, end, levels)
+    return ask(url(points, start, end, levels), len(points), get)
+
+
+def steady(address):
+    """One more try when the connection breaks; an answer that refuses is final."""
+    try:
+        return collector.download(address)
+    except urllib.error.HTTPError:
+        raise
+    except OSError:
+        time.sleep(PAUSE)
+        return collector.download(address)
+
+
+def ask(address, count, get=None):
+    """The answer for each of the points in the address, kept for half an hour."""
     with _lock:
         for key in [k for k, (kept, _) in _cache.items() if time.time() - kept > CACHE_SECONDS]:
             del _cache[key]
         if address in _cache:
             return _cache[address][1]
-    data = json.loads((get or collector.download)(address))
+    data = json.loads((get or steady)(address))
     data = data if isinstance(data, list) else [data]
-    if len(data) != len(points) or not all(isinstance(d, dict) and isinstance(d.get('hourly'), dict) for d in data):
+    if len(data) != count or not all(isinstance(d, dict) and isinstance(d.get('hourly'), dict) for d in data):
         raise ValueError('unexpected Open-Meteo response shape')
     with _lock:
         if len(_cache) > 64:
@@ -92,12 +108,14 @@ def components(level):
 
 
 def layers(levels):
-    """Vector wind difference per 1,000 ft between neighbouring levels."""
+    """Vector wind difference per 1,000 ft between neighbouring levels, and their Richardson number: how far the stability holds the shear down."""
     out = []
     for low, high in zip(levels, levels[1:]):
         (u1, v1), (u2, v2) = components(low), components(high)
-        out.append({'base_ft': low['ft'], 'top_ft': high['ft'],
-                    'shear_kt': round(math.hypot(u2 - u1, v2 - v1) / ((high['ft'] - low['ft']) / 1000), 1)})
+        apart, thick = math.hypot(u2 - u1, v2 - v1), high['ft'] - low['ft']
+        a, b = potential(low), potential(high)
+        ri = 9.81 * (b - a) / ((a + b) / 2) * thick * .3048 / max(apart * .5144, .5) ** 2
+        out.append({'base_ft': low['ft'], 'top_ft': high['ft'], 'shear_kt': round(apart / (thick / 1000), 1), 'ri': round(max(-9, min(99, ri)), 1)})
     return out
 
 
@@ -120,3 +138,51 @@ def freezing_ft(levels):
         if low['temp_c'] > 0 >= high['temp_c']:
             return round(low['ft'] + (high['ft'] - low['ft']) * low['temp_c'] / (low['temp_c'] - high['temp_c']))
     return None
+
+
+# the stability of the air, from the same levels
+
+def potential(level):
+    """Potential temperature in kelvin."""
+    return (level['temp_c'] + 273.15) * (1000 / level['hpa']) ** .2857
+
+
+def dew_point(temp_c, rh):
+    a = math.log(max(rh, 1) / 100) + 17.625 * temp_c / (243.04 + temp_c)
+    return 243.04 * a / (17.625 - a)
+
+
+def lifted(temp_c, dew_c, base, top):
+    """The temperature of air lifted from one pressure to another: dry until it is saturated, then with the heat of condensation."""
+    t, dew = temp_c + 273.15, dew_c + 273.15
+    condensed = 1 / (1 / (dew - 56) + math.log(t / dew) / 800) + 56  # Bolton (1980)
+    p = min(base, base * (condensed / t) ** 3.5)
+    if p <= top:
+        return t * (top / base) ** .2857 - 273.15
+    t, steps = condensed, 60
+    ratio = (top / p) ** (1 / steps)
+    for _ in range(steps):
+        c = t - 273.15
+        vapour = 6.112 * math.exp(17.67 * c / (c + 243.5))
+        mixed = .622 * vapour / (p - vapour)
+        t += (287 * t + 2.501e6 * mixed) / (1004 + 2.501e6 ** 2 * mixed * .622 / (287 * t * t)) * math.log(ratio)
+        p *= ratio
+    return t - 273.15
+
+
+CLOUD_RH, DRY_RH = 80, 50  # CAVOK's own guides on levels this far apart
+
+
+def indices(levels):
+    """What the profile says about convection, inversions and turbulence under a layer of middle cloud."""
+    at, out = {l['hpa']: l for l in levels}, {'showalter': None, 'k_index': None}
+    if {850, 700, 500} <= set(at):
+        low, mid, high = at[850], at[700], at[500]
+        dew = dew_point(low['temp_c'], low['rh'])
+        out['showalter'] = round(high['temp_c'] - lifted(low['temp_c'], dew, 850, 500), 1)
+        out['k_index'] = round(low['temp_c'] - high['temp_c'] + dew - (mid['temp_c'] - dew_point(mid['temp_c'], mid['rh'])))
+    out['inversions'] = [{'base_ft': a['ft'], 'top_ft': b['ft'], 'warmer_c': round(b['temp_c'] - a['temp_c'], 1)} for a, b in zip(levels, levels[1:]) if b['hpa'] >= 700 and b['temp_c'] > a['temp_c']]
+    # Thick middle cloud, freezing at its base, over dry air: the falling snow evaporates and the cooled air turns over, whatever the shear.
+    out['cloud_base_ft'] = next((b['ft'] for a, b, c in zip(levels, levels[1:], levels[2:])
+                                 if 700 >= b['hpa'] >= 500 and min(b['rh'], c['rh']) >= CLOUD_RH and b['temp_c'] <= 0 and a['rh'] <= DRY_RH), None)
+    return out

@@ -8,8 +8,9 @@ from an AI, and never say whether the flight can go.
 import datetime as dt
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 
-from . import geo, notam, places, taf, upper
+from . import geo, notam, places, synoptic, taf, upper
 from .places import PLACES
 from .taf import JST
 
@@ -311,7 +312,7 @@ def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
         if len(levels) < 2:
             return {**fact, 'available': False, 'note': '上空の風・気温の予報が、この時刻の値を持っていません。'}
         out.append({'fraction': f, **({'hold': over} if over else {}), 'lat': round(point[0], 2), 'lon': round(point[1], 2), 'time_jst': taf.label(when), 'levels': levels,
-                    'layers': upper.layers(levels), 'freezing_ft': upper.freezing_ft(levels), 'cruise': upper.at_altitude(levels, altitude) if altitude else None})
+                    'layers': upper.layers(levels), 'freezing_ft': upper.freezing_ft(levels), **upper.indices(levels), 'cruise': upper.at_altitude(levels, altitude) if altitude else None})
     return {**fact, 'available': True, 'points': out}
 
 
@@ -414,8 +415,20 @@ def attention(facts, req, airports, extra=()):
         elif not f['available'] and f['type'] in ('SIGMET', '航空機からの報告', '上空の予報'):
             words = '復路の' if f['id'] == 'upper-return' else ''
             add(points, 'unknown', words + '経路', f"{words}{f['type']}がありません", f['note'], [f['id']], 'データなし')
+        elif f['type'] == '空港の下層の計算' and f['available']:
+            for a in f['airports']:
+                place, name = ROLES[a['role']] + (f" {airports[a['role']]['icao']}" if places.is_icao(airports[a['role']]['icao']) else ''), a['name']
+                if synoptic.foggy(a):
+                    add(points, 'caution', place, f'{name}は霧の出やすい気温・湿り・風の予想', f"{a['time_jst']}の数値予報で、気温と露点の差{a['spread_c']:g}℃、地上の風{a['wind_kt']:.0f}kt。TAFと実況の視程を確かめてください。",
+                        [f['id']], f'気温と露点の差が{synoptic.FOG_SPREAD_C}℃以下で風が{synoptic.FOG_WIND_KT}kt以下（FAA-H-8083-28B 18章）')
+                if synoptic.unstable(a):
+                    add(points, 'caution', place, f'{name}は大気の状態が不安定の予想', f"{a['time_jst']}の数値予報で、リフティド指数{a['lifted_index']:g}、CAPE {a['cape']:.0f}J/kg。対流雲が発達する可能性の目安です。",
+                        [f['id']], 'リフティド指数が負で、CAPEが0より大きい（FAA-H-8083-28B 13.5）')
     for ending, words, plan in ways(req):
         profile, altitude, place = by_id['upper' + ending], plan.get('altitude_ft'), words + '経路'
+        if profile['available'] and (over := [p for p in profile['points'] if p.get('cloud_base_ft') and (not altitude or p['cloud_base_ft'] <= altitude + 2000)]):
+            add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{over[0]['cloud_base_ft']:,}ftに氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
+                [profile['id']], f'湿度{upper.CLOUD_RH}%以上の層の下が{upper.DRY_RH}%以下（湿度の値はCAVOKの目安。考え方は気象庁の羽田空港の解説）')
         if not profile['available'] or not altitude:
             continue
         layers = [(layer['shear_kt'], p) for p in profile['points'] for layer in p['layers'] if layer['base_ft'] <= altitude <= layer['top_ft']]
@@ -496,7 +509,12 @@ def gather(read, req, get_upper=None):
     else:
         facts += sigmet_facts(sigmet, out['route'], out['etd'], out['eta'], out['altitude'])
         facts += report_facts(reports, out['route'], out['altitude'])
-    facts += [upper_fact(w['corners'], w['etd'], w['eta'], w['altitude'], get_upper, w['plan']['waypoints'], 'upper' + w['ending']) for w in flown]
+    # Asked for side by side: one slow answer must not hold up the others.
+    wanted = [lambda w=w: upper_fact(w['corners'], w['etd'], w['eta'], w['altitude'], get_upper, w['plan']['waypoints'], 'upper' + w['ending']) for w in flown]
+    wanted += [lambda w=w: synoptic.pattern_fact(w['corners'], w['etd'], w['eta'], get_upper, 'pattern' + w['ending']) for w in flown]
+    wanted.append(lambda: synoptic.ground_fact(airports, get_upper))
+    with ThreadPoolExecutor(len(wanted)) as pool:
+        facts += [f.result() for f in [pool.submit(w) for w in wanted]]
     notams, listed, told = notam.brief(read('notam'), req, [p for w in flown for p in w['route']], stops={r: (a['icao'], ROLES[r]) for r, a in airports.items() if 'until' in a and a['kind'] != 'point'})
     facts += listed
     facts += [{'id': key, 'type': label, 'available': False, 'raw': None, 'note': note} for key, (label, note) in NOT_CONNECTED.items()]
