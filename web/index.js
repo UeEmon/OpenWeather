@@ -156,7 +156,7 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
-  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、事実確認はGeminiが使えればGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
+  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、ChatGPTのキーがなくGeminiが使えれば、事実確認をGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
 let checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
 function checking() {
   const f = form.elements, cheaper = checkers?.of_quality[f.quality.value];

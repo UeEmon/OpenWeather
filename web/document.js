@@ -289,7 +289,7 @@ function checksNote() {
     last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
 }
 
-// For administrators: two models check this document with known errors in it.
+// For administrators: several models check this document with known errors in it.
 function trialBox(trial) {
   const box = el('div', {class: 'no-print', id: 'trial'});
   if (step !== 'done' || !doc.result.by || !doc.result.study) return box;

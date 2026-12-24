@@ -85,9 +85,9 @@ def guess(ai, body, batch, flex=False):
         common = text * size + (pixels if provider == 'claude' else pictures * PICTURE[provider])
         return dollars({'model': model, 'input': common + more * size, 'cached': common if cached else 0, 'written': common if written else 0,
                         'output': out * size + thinking, 'batch': batch or flex and provider in providers.FLEX})
-    how = providers.writing(writer, quality)
+    how, checks = providers.writing(writer, quality), checker != 'none' and (providers.checking(checker).get('model') or providers.MODELS[checker])
     model, thinking = how.get('model') or providers.MODELS[writer], THINKING['standard' if 'model' in how else quality]
-    check = lambda again: call(checker, providers.MODELS[checker], CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept, written=not again and kept and checker != 'gemini') if checker != 'none' else 0
+    check = lambda again: call(checker, checks, CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept, written=not again and kept and checker != 'gemini') if checker != 'none' else 0
     first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer != 'gemini'), check(False)]
     again = [call(writer, model, WRITTEN, PART, thinking / 2, cached=kept), check(True)] if checker != 'none' else [0]
     if None in first:
@@ -115,7 +115,7 @@ def guess_film(ai, film):
         return None if speech is None else (speech, speech)
     usual = providers.MODELS[writer]
     first = [call(writer, providers.SCRIPT_MODELS.get(writer, usual) if checker != 'none' else usual, 0, out)]
-    check = call(checker, providers.MODELS[checker], 0, REPORT) if checker != 'none' else 0
+    check = call(checker, providers.checking(checker).get('model') or providers.MODELS[checker], 0, REPORT) if checker != 'none' else 0
     again = [call(writer, usual, out, out), check]
     if speech is None or None in [*first, *again]:
         return None
