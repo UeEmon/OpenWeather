@@ -44,10 +44,12 @@ def whole(n):
 
 
 def figure(match):
-    """A figure in words. One digit at a time after a letter (a name such as FBJP112) and when it starts with 0."""
+    """A figure in words. One digit at a time after letters (in English after a single one, as in the airway Y10) and when it starts with 0."""
     digits = match[1].replace(',', '')
-    named = match.start() and re.match('[A-Za-z]', match.string[match.start() - 1])
-    apart = named or len(digits) > 8 or len(digits) > 1 and digits[0] == '0'
+    before = re.search('[A-Za-z]*$', match.string[:match.start()])[0]
+    if len(before) == 1 and not match[2]:
+        return ''.join(LEVEL_DIGITS[int(d)] for d in digits)
+    apart = before or len(digits) > 8 or len(digits) > 1 and digits[0] == '0'
     each = lambda t: ''.join(DIGITS[int(d)] for d in t)
     return (each(digits) if apart else whole(int(digits))) + ('テン' + each(match[2]) if match[2] else '')
 
