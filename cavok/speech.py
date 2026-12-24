@@ -27,9 +27,9 @@ FIGURE = re.compile(r'(?<![\d.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?!つ
 
 
 def whole(n):
-    """A whole number below 100,000,000 as aviators say it: 120 -> ヒャクフタジュウ."""
+    """A whole number below 100,000,000 as aviators say it: 120 -> ヒャクフタジュウ, 12,000 -> イチマンフタセン."""
     if n >= 10000:
-        return whole(n // 10000) + 'マン' + (whole(n % 10000) if n % 10000 else '')
+        return ('イチ' if n < 20000 else whole(n // 10000)) + 'マン' + (whole(n % 10000) if n % 10000 else '')
     out = ''
     for size, name in ((1000, 'セン'), (100, 'ヒャク'), (10, 'ジュウ')):
         count, n = divmod(n, size)
@@ -46,6 +46,19 @@ def figure(match):
     apart = named or len(digits) > 8 or len(digits) > 1 and digits[0] == '0'
     each = lambda t: ''.join(DIGITS[int(d)] for d in t)
     return (each(digits) if apart else whole(int(digits))) + ('テン' + each(match[2]) if match[2] else '')
+
+
+MONTHS = 'イチ ニ サン シ ゴ ロク シチ ハチ ク ジュウ ジュウイチ ジュウニ'.split()
+DAYS = ('ツイタチ フツカ ミッカ ヨッカ イツカ ムイカ ナノカ ヨウカ ココノカ トオカ ジュウイチニチ ジュウニニチ ジュウサンニチ ジュウヨッカ ジュウゴニチ ジュウロクニチ ジュウシチニチ ジュウハチニチ ジュウクニチ ハツカ '
+        'ニジュウイチニチ ニジュウニニチ ニジュウサンニチ ニジュウヨッカ ニジュウゴニチ ニジュウロクニチ ニジュウシチニチ ニジュウハチニチ ニジュウクニチ サンジュウニチ サンジュウイチニチ').split()
+LEVEL_DIGITS = ('ゼロ', 'ワン', 'ツー', 'スリー', 'フォー', 'ファイブ', 'シックス', 'セブン', 'エイト', 'ナイナー')
+# FL350, フライトレベル350 or FL200/380; a second figure with a unit, as in FL350から100kt, is not a level.
+FLIGHT_LEVEL = re.compile(r'(?<![A-Za-z])(?:フライトレベル ?(?:FL ?)?|FL ?)(\d{2,3})(?!\d)(?:(?:/|から|-)(\d{3})(?! ?[\d,.A-Za-z°度℃%％ノフメキヘ]))?')
+
+
+def level(digits):
+    """A flight level in words, one digit at a time in English: 350 -> フライトレベルスリーファイブゼロ."""
+    return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
 
 
 def bearing(digits):
@@ -65,8 +78,7 @@ def spoken(text):
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
     for written, read in READINGS:
         text = text.replace(written, read)
-    text = re.sub(r'(?<![A-Za-z])(FL ?\d{2,3})/(?=(?:FL ?)?\d{2,3}(?!\d))', r'\1から', text)
-    text = re.sub(r'(?:フライトレベル ?)?(?<![A-Za-z])FL ?(?=\d)', 'フライトレベル', text)
+    text = FLIGHT_LEVEL.sub(lambda m: level(m[1]) + ('から' + level(m[2]).removeprefix('フライトレベル') if m[2] else ''), text)
     text = re.sub(r'(\d+)/(\d+)地点', r'\2地点のうち\1地点', text)
     text = re.sub(r'(?<=日)(\d{1,2}):(\d{2})|(?<![\d/:日 ])(\d{1,2}):(\d{2})', lambda m: clock(m[1] or m[3], m[2] or m[4]), text)
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
@@ -74,9 +86,12 @@ def spoken(text):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
     text = re.sub(r'(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])(?: (\d{1,2}):(\d{2}))?', lambda m: f'{int(m[1])}月{int(m[2])}日' + (clock(m[3], m[4]) if m[3] else ''), text)
-    for unit, read in (('月', 'ガツ'), ('日', 'ニチ'), ('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
+    # Dates are said the everyday way, unlike the other figures.
+    text = re.sub(r'(?<![\d.,])(1[0-2]|0?[1-9])月', lambda m: MONTHS[int(m[1]) - 1] + 'ガツ', text)
+    text = re.sub(r'(?<![\d.,])1日(?=[間中])', 'イチニチ', text)
+    text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日(?=(\d?))', lambda m: DAYS[int(m[1]) - 1] + ('、' if m[2] else ''), text)
+    for unit, read in (('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
         text = re.sub(rf'(?<=\d){unit}', read, text)
-    text = re.sub(r'(?<=ニチ)(?=\d)', '、', text)
     return FIGURE.sub(figure, text)
 
 
