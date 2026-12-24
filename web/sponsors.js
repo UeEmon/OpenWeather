@@ -12,7 +12,7 @@ function mine(a) {
   const account = a.account, button = (what, text, sure) => el('button', {class: 'button', onclick: () => (!sure || confirm(sure)) && send(what)}, text);
   const away = () => [el('p', {}, `GitHubの ${account.login} と結び付いています。`),
     ...(account.home === 'leaving' ? [el('p', {class: 'error'}, 'SenroLabに戻している途中です。SenroLabに伝わるまで、どちらでも使えません。'), button('leave', 'もう一度SenroLabに伝える')] : [
-      el('p', {}, '還元を使う場所: ', el('b', {}, 'SenroLab')), el('p', {class: 'muted'}, '還元は、SenroLabかCAVOKのどちらか一方で使えます。あとから変えられます。先に使った分は、変えた先でも引かれます。'),
+      el('p', {}, '還元を使う場所: ', el('b', {}, 'SenroLab')), el('p', {class: 'muted'}, '還元は、SenroLabかCAVOKのどちらか一方で使えます。あとから変えられます。先に使った分は、変えた先でも引かれます。変えるときに、GitHubのユーザー名・番号と、使った額・日時を、同じ運営者のSenroLabと送り合います。'),
       el('div', {class: 'row'}, a.ready ? button('come', 'CAVOKで使う', '還元をCAVOKで使いますか。SenroLabでは、寄付によるAIの利用枠を使えなくなります。') : el('p', {class: 'muted'}, 'CAVOKでの還元は、まだ始まっていません。'), forget())])];
   const forget = () => el('button', {class: 'button plain', onclick: () => confirm('GitHubアカウントとの結び付けを解除しますか。') && send('forget')}, '結び付けを解除する');
   const claim = () => el('form', {class: 'stack', onsubmit: event => { event.preventDefault(); send('claim', {login: event.target.elements.login.value}); }},
