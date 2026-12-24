@@ -101,7 +101,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
         entry = {'question': question, 'answer': '', 'charts': [], 'docs': [], 'changes': [], 'at': now_jst(), 'by': None, 'error': None}
         yield {'type': 'step', 'text': '最新の実況と予報を確かめています'}
         try:
-            bundle = flight.gather(documents.store.read, document['request'])
+            bundle = flight.gather(documents.seen_by(folder.name).read, document['request'])
         except RequestError:
             bundle = document
         entry['changes'] = changed(document['facts'], bundle['facts'])
@@ -123,7 +123,7 @@ def _answer(documents, folder, document, chat, question, generate, stream, get):
                 wanted, queries = pick_without_ai(catalogue, question), []
             queries.append(question)
         if extra:
-            data = {k: documents.store.read(k) for k in ('metar', 'taf')}
+            data = {k: documents.seen_by(folder.name).read(k) for k in ('metar', 'taf')}
             for code in extra:
                 bundle['facts'] += [flight.metar_fact(code, data['metar']), *flight.taf_facts(code, code, bundle['request']['eta'], data['taf'])]
             held = {c['id'] for c in catalogue}

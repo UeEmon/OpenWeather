@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spots, video
+from . import analysis, charts, collector, detour, flight, mapsvg, point, providers, routes, script, spots, typed, video
 from .flight import RequestError
 from .taf import JST
 
@@ -122,6 +122,10 @@ class Documents:
         """A document or a plan belongs to who made it. Administrators see all, also those from before there were users."""
         return user['role'] == 'admin' or status.get('owner') == user['id']
 
+    def seen_by(self, did):
+        """The store with the forecasts that the owner of this document typed."""
+        return typed.Own(self.store, self.status(did).get('owner') or providers.FIRST)
+
     def read(self, did):
         folder = self.folder(did)
         if not folder:
@@ -186,19 +190,20 @@ class Documents:
         self.status(did, step='collecting')
         collector.freshen(self.store, FRESH_SECONDS)
         charts.forget(FRESH_SECONDS)
-        notams = self.store.read('notam')
-        bundle = flight.gather(self.store.read, status['request'])
+        read = self.seen_by(did).read
+        notams = read('notam')
+        bundle = flight.gather(read, status['request'])
         routes.refresh(self.root.parent / 'airways')
         for ending, words, way in flight.ways(status['request']):
-            (bundle['back'] if ending else bundle)['detour'] = found = detour.find(bundle, way, self.store.read, ending=ending)
+            (bundle['back'] if ending else bundle)['detour'] = found = detour.find(bundle, way, read, ending=ending)
             if found:
                 bundle['facts'].append(detour.fact(found, ending, words))
                 bundle['attention'] = sorted([detour.point(found, ending, words), *bundle['attention']], key=lambda p: flight.ORDER[p['level']])
         self.status(did, step='charts', progress=[0, 0])
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
-        read = point.facts(bundle, found)
-        bundle['attention'], bundle['facts'] = point.points(bundle, read, found), bundle['facts'] + read
+        points = point.facts(bundle, found)
+        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points
         bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle))
         mapsvg.to_png(svg, folder / 'route.png')

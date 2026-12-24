@@ -2,6 +2,7 @@ import {$, el, api, clock, level, failure, header, icao} from './common.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
+import {tafPanel} from './taf.js';
 
 header('/');
 const form = $('#plan'), list = $('#list');
@@ -110,8 +111,15 @@ function flightBack() {
 const spot = role => { const p = place(role); return typeof p === 'string' ? known.places[p] : {...p, name: p.name || ROLES[role]}; };
 const routes = routePlanner($('#route'), position, flight, spot, 'route', () => spots);
 const routesBack = routePlanner($('#back-route'), position, flightBack, role => spot(role === 'departure' ? 'arrival' : 'departure'), 'route-back', () => spots);
-const stops = stopList($('#stops'), position, groups, () => known.places, () => routes.changed(), () => spots);
-const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => routesBack.changed(), () => spots, false);
+const stops = stopList($('#stops'), position, groups, () => known.places, () => { routes.changed(); tafs.want(wanted()); }, () => spots);
+const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => { routesBack.changed(); tafs.want(wanted()); }, () => spots, false);
+
+const tafs = tafPanel($('#tafs'));
+// The aerodromes of the plan; a stop that is not complete yet names none.
+function wanted() {
+  const landed = list => { try { return list.read().map(p => p.place); } catch { return []; } };
+  return [...Object.keys(ROLES).map(role => form.elements[role].value), ...landed(stops), ...(form.elements.round.checked ? landed(backStops) : [])];
+}
 
 const wall = (value, minutes) => new Date(Date.parse(value + 'Z') + minutes * 60000).toISOString().slice(0, 16);  // the screen's times are wall-clock times of Japan
 function round() {
@@ -127,6 +135,7 @@ function round() {
 form.addEventListener('change', event => {
   const {name} = event.target, places = ['aircraft', 'departure', 'arrival', 'altitude'].includes(name) || event.target.closest('.site');
   if (name === 'round') round();
+  if (places || name === 'round' || name === 'alternate') tafs.want(wanted());
   if (places || ['etd', 'eta'].includes(name)) routes.changed();
   if (form.elements.round.checked && (places || ['back_etd', 'back_eta', 'back_altitude'].includes(name))) routesBack.changed();
 });
@@ -193,6 +202,7 @@ try {
   backStops.fill(last.back_stops || []);
   round();
   starting();
+  tafs.want(wanted());
   for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) {
     $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
   }
