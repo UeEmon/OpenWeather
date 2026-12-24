@@ -157,7 +157,7 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
-  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、事実確認はGeminiが使えればGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
+  light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、ChatGPTのキーがなくGeminiが使えれば、事実確認をGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
 let checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
 function checking() {
   const f = form.elements, cheaper = checkers?.of_quality[f.quality.value];
@@ -184,7 +184,8 @@ function estimate() {
       box.replaceChildren(el('p', {}, el('b', {}, forecast(e, Boolean(body.video), cheap))),
         !none && e.normal && el('p', {class: 'muted'}, `${e.from ? `自分の同じ条件の資料、直近${e.from}件の実績から出しました。` : '標準的な分量から計算した目安です。幅は、指摘を受けた書き直しの有無によります。'}1ドル${e.yen}円。`,
           twice && e.normal && e.spare?.[1] < e.normal[1] && `ChatGPTとGeminiには、間に合えば半額の処理で頼みます。全て間に合うと、${forecast({...e, normal: e.spare}, false).replace('費用の目安: ', '')}です（資料）。`,
-          twice && '予定時刻までに新しい発表があれば、変わった所だけを書き直す費用が加わります。変わった所が多いときは、もう1回分かかります。', cheap && e.normal && `間に合わず通常で作ると、${forecast(e, false).replace('費用の目安: ', '')}です。`));
+          twice && '予定時刻までに新しい発表があれば、変わった所だけを書き直す費用が加わります。変わった所が多いときは、もう1回分かかります。', cheap && e.normal && `間に合わず通常で作ると、${forecast(e, false).replace('費用の目安: ', '')}です。`),
+        !none && e.fund && el('p', {class: 'muted'}, `寄付の利用枠は、残り約${e.fund.left}円です。${e.fund.pays ? 'この費用は利用枠から払います。' : '利用枠では足りないため、自分のAPIキーで払います。キーがないときは作れません。'}${twice || cheap ? '予約では、作るときの残りで決まります。' : ''}`));
       box.hidden = false;
     } catch { box.hidden = true; }  // the flight can be planned without it
   }, 250);

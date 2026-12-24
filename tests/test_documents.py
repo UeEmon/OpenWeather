@@ -86,13 +86,23 @@ class Analysis(unittest.TestCase):
             self.assertTrue(all(how == {} for p, how in seen if p == 'gemini'))  # the check is never made with less thought
         self.assertEqual(providers.writing('openai', 'light'), {'effort': 'low'})
 
-    def test_the_light_quality_is_checked_by_the_cheapest_ai(self):
+    def test_chatgpt_checks_with_its_own_model_for_it(self):
+        seen = []
+
+        def generate(provider, *rest, **how):
+            seen.append((provider, how))
+            return ({'issues': []} if provider == 'openai' else written(self.bundle, self.charts)), 'm'
+        analysis.analyse('claude', 'openai', self.bundle, self.charts, [], self.folder, generate=generate)
+        self.assertEqual(seen, [('claude', {}), ('openai', {'model': providers.CHECK_MODELS['openai']})])
+
+    def test_chatgpt_checks_every_quality_and_gemini_the_light_one_without_it(self):
         def checker(keys, **ai):
             with mock.patch.object(providers, 'available', return_value=keys), mock.patch.dict(os.environ, NO_KEYS):
                 return documents.choose(ai, documents.WANTED)['checker']
         everyone = ['claude', 'openai', 'gemini']
-        self.assertEqual([checker(everyone, quality=q) for q in ('light', 'standard', 'high')], ['gemini', 'openai', 'openai'])
-        self.assertEqual(checker(everyone, quality='light', checker='openai'), 'openai')
+        self.assertEqual([checker(everyone, quality=q) for q in ('light', 'standard', 'high')], ['openai'] * 3)
+        self.assertEqual(checker(everyone, quality='light', checker='gemini'), 'gemini')
+        self.assertEqual(checker(['claude', 'gemini'], quality='light'), 'gemini')
         self.assertEqual(checker(everyone, quality='light', writer='gemini'), 'openai')
         self.assertEqual(checker(['claude', 'openai'], quality='light'), 'openai')
 
@@ -147,10 +157,13 @@ class Analysis(unittest.TestCase):
         self.assertEqual((wrong['charts'][0]['finding'], wrong['study']['marks'][0]['points'][0]['lon'], result['study']['marks'][0]['points'][0]['lon']), ('寒気は-53℃', 135, 130))
 
         def generate(provider, system, parts, schema, name, model):
+            self.assertEqual(provider, 'gemini' if 'gemini' in model else 'openai')
             self.assertIn('-53℃', parts[-1])
             return {'issues': [{'where': '図 chart:a', 'problem': '-53℃は-36℃の誤り'}] + ([{'where': 'study.marks 印3', 'problem': '谷がずれている'}, {'where': 'x', 'problem': '文が長い'}] if 'sol' in model else [])}, model
-        found = trial.run(document, self.folder, generate=generate)
-        self.assertEqual([(sum(m['found']), m['other']) for m in found['models']], [(2, 1), (1, 0)])
+        for keys, names in ((('openai',), ['gpt-6.1-sol', 'gpt-6.1-terra']), (('gemini', 'openai'), [providers.MODELS['gemini'], 'gpt-6.1-sol', 'gpt-6.1-terra'])):
+            with mock.patch.object(providers, 'configured', lambda name: name in keys):
+                found = trial.run(document, self.folder, generate=generate)['models']
+            self.assertEqual([(m['model'], sum(m['found']), m['other']) for m in found], [(n, 2, 1) if 'sol' in n else (n, 1, 0) for n in names])
 
     def test_a_revision_that_breaks_the_rules_leaves_the_first_text(self):
         texts, doubts = iter([written(self.bundle, self.charts), written(self.bundle, self.charts, headline='RJOOへ')]), [{'where': '見出し', 'problem': '時刻が違う'}]
@@ -446,7 +459,7 @@ class EndToEnd(Running):
         for s in json.loads(self.call('/api/spots')[1])['spots']:
             self.assertEqual(self.call(f"/api/spots/{s['id']}/delete", {})[0], 200)
         with mock.patch.object(video, 'make', side_effect=lambda document, *a: {'spots': document['spots']}):  # as registered now, not as it was
-            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1))
+            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1, None))
         self.assertEqual(self.app.documents.status(did)['video']['spots'], [])
 
     def test_restart_ends_a_running_job(self):

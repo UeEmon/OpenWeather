@@ -291,7 +291,7 @@ function checksNote() {
     last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
 }
 
-// For administrators: two models check this document with known errors in it.
+// For administrators: several models check this document with known errors in it.
 function trialBox(trial) {
   const box = el('div', {class: 'no-print', id: 'trial'});
   if (step !== 'done' || !doc.result.by || !doc.result.study) return box;
@@ -299,9 +299,9 @@ function trialBox(trial) {
     const start = el('button', {type: 'button', class: 'button plain', onclick: async () => {
       start.disabled = true;
       try { show((await api(`documents/${id}/trial`, {})).trial); } catch (error) { start.after(failure(error)); start.disabled = false; }
-    }}, t?.step === 'done' ? 'もう一度比べる' : '比べる（約50円）');
+    }}, t?.step === 'done' ? 'もう一度比べる' : '比べる（約60円）');
     box.replaceChildren(el('details', {open: Boolean(t)}, el('summary', {}, '確認のAIを比べる（管理者）'),
-      el('p', {class: 'muted'}, 'この資料の写しに、時刻・風速・図の印などの誤りをわざと入れ、GPT-6.1 SolとTerraが見つけられるかを比べます。元の資料は変わりません。費用は、比べる人のChatGPTのキーにかかります。'),
+      el('p', {class: 'muted'}, 'この資料の写しに、時刻・風速・図の印などの誤りをわざと入れ、Gemini、GPT-6.1 Sol、GPT-6.1 Terraが見つけられるかを比べます。元の資料は変わりません。費用は、比べる人のGeminiとChatGPTのキーにかかります。Geminiのキーがなければ、SolとTerraだけを比べます。'),
       t?.step === 'failed' && failure(t.error),
       t?.step === 'running' ? el('p', {class: 'working', role: 'status'}, '比べています（数分かかります）') : start,
       t?.step === 'done' && [

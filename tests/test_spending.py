@@ -33,6 +33,9 @@ class Money(unittest.TestCase):
         least = lambda batch=False, body=PLAN, **ai: spending.guess({**AI, **ai}, body, batch)[0]
         self.assertTrue(least(quality='light') < least() < least(quality='high'))
         self.assertTrue(least(checker='none') < least() < least(body={**PLAN, 'return': {}}))
+        with mock.patch.dict(providers.CHECK_MODELS, openai='gpt-6.1-sol'):
+            dearer = least()
+        self.assertTrue(least() < dearer)
         self.assertTrue(0.4 < least(True) / least() < 0.55)
 
 

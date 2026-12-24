@@ -447,7 +447,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             drawn = drawn_marks(charts, bundle, result, folder, Path(work))
             if to_check is None or not set(drawn_on) <= set(drawn):  # a close-up is shown once, with its marks when it has any
                 to_check, drawn_on = [*(chart_parts(charts, folder, Path(work), drawn) if drawn else shown), providers.Repeated(data)], drawn
-            found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, *marked_parts(charts, drawn, result['study']['marks'], Path(work)), '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check')
+            found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, *marked_parts(charts, drawn, result['study']['marks'], Path(work)), '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check', **providers.checking(checker))
             doubts = [i for i in found['issues'] if i['problem'].strip()][:20]
             checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts, 'issues': doubts})
             return doubts
