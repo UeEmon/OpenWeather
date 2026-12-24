@@ -73,7 +73,7 @@ class Voice(unittest.TestCase):
 
     def test_a_letter_alone_is_said_in_the_phonetic_alphabet(self):
         self.assertEqual((len(speech.LETTERS), speech.LETTERS['Z']), (26, 'ズールー'))
-        for written, read in (('候補Aと候補B', '候補アルファと候補ブラボー'), ('航空路Y10とV59', '航空路ヤンキーワンゼロとビクターファイブナイナー'), ('C-130とF-15', 'シーヒャクサンジュウとエフジュウゴ'), ('C-2、P-3C、UH-60J、KC-46', 'シーツー、ピースリーシー、ユーエイチロクジュウジェイ、ケーシーヨンジュウロク'), ('T-12とC-1', 'ティージュウニとシーワン'), ('AIのTAFとSIGMET、VMC、FBJP', 'AIのタフとシグメット、VMC、FBJP'),
+        for written, read in (('代替空港の秋田、代替の経路、代替地、代替地点', 'ダイタイ空港の秋田、ダイタイの経路、ダイタイチ、ダイタイ地点'), ('候補Aと候補B', '候補アルファと候補ブラボー'), ('航空路Y10とV59', '航空路ヤンキーワンゼロとビクターファイブナイナー'), ('C-130とF-15', 'シーヒャクサンジュウとエフジュウゴ'), ('C-2、P-3C、UH-60J、KC-46', 'シーツー、ピースリーシー、ユーエイチロクジュウジェイ、ケーシーヨンジュウロク'), ('T-12とC-1', 'ティージュウニとシーワン'), ('AIのTAFとSIGMET、VMC、FBJP', 'AIのタフとシグメット、VMC、FBJP'),
                               ('気温-3°C', '気温マイナスサン度'), ('35°N 140°E', '北緯サンジュウゴ度 東経ヒャクヨンジュウ度'), ('FL350の風', 'フライトレベルスリーファイブゼロの風')):
             self.assertEqual(speech.spoken(written), read)
 
