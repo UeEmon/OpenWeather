@@ -201,6 +201,9 @@ def fill(text, values):
     return TOKEN.sub(lambda m: values[m[1]], text)
 
 
+LOOSE = re.compile(r'[ねよ](?=[。？\s]|$)|！|!')  # endings of a chat, not of a briefing
+
+
 def problems(texts, material):
     """What the code itself can tell is wrong with a script: [{'chapter', 'problem'}]."""
     out = []
@@ -215,6 +218,8 @@ def problems(texts, material):
         bare = TOKEN.sub('', text)
         if re.search(r'[0-9０-９{}]', bare) or KANJI_FIGURE.search(bare):
             tell('数字を直接書いています。材料の {{名前}} を使ってください。')
+        if LOOSE.search(bare):
+            tell('文末に「ね」「よ」や感嘆符があります。「です」「ます」で言い切ってください。')
         if foreign_kanji(bare):
             tell('日本の字体ではない漢字があります: ' + '、'.join(foreign_kanji(bare)))
         if not unknown and len(fill(text, values)) > chapter['seconds'] * CHARS_PER_SECOND * 1.4:

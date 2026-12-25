@@ -29,7 +29,7 @@ class Script(unittest.TestCase):
         return listed[0]['text'].removeprefix(guides.GREETINGS['akane']), about, listed
 
     def test_the_guide_words_the_script_and_only_that(self):
-        self.write(['{{overview_1}}に出るよ！'], [[]])
+        self.write(['{{overview_1}}に出ます。'], [[]])
         self.assertIn(guides.STYLES['akane'], self.systems['video_script'])
         self.assertEqual(self.systems['video_check'], script.CHECK)
 
@@ -41,7 +41,7 @@ class Script(unittest.TestCase):
         self.assertNotIn('13:50', self.calls[0][1][0].split('"values"')[0])
 
     def test_a_figure_or_an_unknown_name_is_sent_back(self):
-        for wrong in ('視程は2000mです。', '高さは三千フィートです。', '{{overview_9}}に着きます。', '', '气象です。', 'あ' * 400):
+        for wrong in ('視程は2000mです。', '高さは三千フィートです。', '{{overview_9}}に着きます。', '', '气象です。', '{{overview_1}}に出ますね。', '{{overview_1}}に出るよ！', 'あ' * 400):
             text, about, _ = self.write([wrong, '{{overview_1}}に出ます。'], [[]])
             self.assertEqual((text, about['note']), ('13:50に出ます。', None), wrong)
             self.assertIn('指摘', self.calls[1][1][1])
@@ -69,7 +69,8 @@ class Voice(unittest.TestCase):
         for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS):
             self.assertEqual((set(told), len(set(told.values()))), (set(guides.GUIDES), len(guides.GUIDES)))
         for who, name in guides.GUIDES.items():
-            self.assertIn(f'AIの{name}', guides.GREETINGS[who])
+            self.assertIn(f'AIの{name}です。', guides.GREETINGS[who])
+            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
 
     def test_abbreviations_are_read_as_words(self):
