@@ -10,9 +10,10 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from . import geo, notam, places, synoptic, taf, upper
+from . import geo, navwarn, notam, places, pressure, synoptic, taf, upper
 from .places import PLACES
 from .taf import JST
+from .units import feet
 
 MAX_WAYPOINTS = 60  # a long route along airways lists every point it passes
 NEAR_KM = 150
@@ -32,9 +33,7 @@ ROLES = {**PLACED, **STOPS, **{BACK + role: '復路' + name for role, name in {*
 HAZARDS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '雷電', 'TSGR': 'ひょうを伴う雷電', 'VA': '火山灰', 'TC': '熱帯低気圧',
            'MTW': '山岳波', 'DS': '砂じん嵐', 'SS': '砂嵐', 'RDOACT': '放射性物質'}
 TYPED = '利用者が手で入力した電文。CAVOKは取得していない'
-NOT_CONNECTED = {
-    'navwarn': ('航行警報', '航行警報は未接続です。海上保安庁の航行警報を必ず確認してください。'),
-}
+STEP_KM = 5  # how closely the line is followed to find the areas of navigational warnings
 
 
 class RequestError(ValueError):
@@ -184,6 +183,22 @@ class Passage:
         return out
 
 
+def moments(words, plan, corners):
+    """One way as the navigational warnings are compared with it: where it is when, and whether it is low there (or no altitude is known)."""
+    line, passage = geo.densify(corners, STEP_KM), Passage(corners, plan['waypoints'], epoch(plan['etd']), epoch(plan['eta']))
+    gone = [0]
+    for a, b in zip(line, line[1:]):
+        gone.append(gone[-1] + geo.distance_km(a, b))
+    low = plan.get('altitude_ft') is None or plan['altitude_ft'] <= navwarn.LOW_FT
+    stays = [((p['lat'], p['lon']), t, True) for _, p, since, until in passage.visits() if p['hold_min'] for t in (since, until)]
+    return {'words': words or '経路', 'step_nm': STEP_KM / geo.KM_PER_NM, 'samples': [(p, passage.at(d / (gone[-1] or 1)), low) for p, d in zip(line, gone)] + stays}
+
+
+def ways_flown(document):
+    """The same for a document made before."""
+    return [moments(words, plan, [tuple(p) for p in (document['back'] if ending else document)['corners']]) for ending, words, plan in ways(document['request'])]
+
+
 def during(start, end):
     """Moments to look at while the flight stays at a point: both ends and at least every hour, but only a few."""
     n = max(1, min(HOLD_SAMPLES, -(-(end - start) // 3600)))
@@ -213,10 +228,6 @@ def epoch(iso):
 
 def jst(iso):
     return taf.label(epoch(iso)) if iso else None
-
-
-def feet(ft):
-    return f'FL{round(ft / 100):03d}' if ft >= 14000 else f'{round(ft):,}ft'
 
 
 def metar_fact(code, data):
@@ -377,7 +388,7 @@ def icing(level):
 
 
 def attention(facts, req, airports, extra=()):
-    """Attention points, most serious first; extra ones come from the NOTAMs. Rules only; no judgement on whether to fly."""
+    """Attention points, most serious first; extra ones come from the NOTAMs and the navigational warnings. Rules only; no judgement on whether to fly."""
     by_id, points, told, seen = {f['id']: f for f in facts}, [], set(), set()
     round_trip = 'return' in req
     for role, airport in airports.items():
@@ -431,7 +442,7 @@ def attention(facts, req, airports, extra=()):
     for ending, words, plan in ways(req):
         profile, altitude, place = by_id['upper' + ending], plan.get('altitude_ft'), words + '経路'
         if profile['available'] and (over := [p for p in profile['points'] if p.get('cloud_base_ft') and (not altitude or p['cloud_base_ft'] <= altitude + 2000)]):
-            add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{over[0]['cloud_base_ft']:,}ftに氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
+            add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{feet(over[0]['cloud_base_ft'])}に氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
                 [profile['id']], f'湿度{upper.CLOUD_RH}%以上の層の下が{upper.DRY_RH}%以下（湿度の値はCAVOKの目安。考え方は気象庁の羽田空港の解説）')
         if not profile['available'] or not altitude:
             continue
@@ -517,12 +528,14 @@ def gather(read, req, get_upper=None):
     wanted = [lambda w=w: upper_fact(w['corners'], w['etd'], w['eta'], w['altitude'], get_upper, w['plan']['waypoints'], 'upper' + w['ending']) for w in flown]
     wanted += [lambda w=w: synoptic.pattern_fact(w['corners'], w['etd'], w['eta'], get_upper, 'pattern' + w['ending']) for w in flown]
     wanted.append(lambda: synoptic.ground_fact(airports, get_upper))
+    wanted.append(lambda: pressure.fact([p for w in flown for p in w['route']], [(w['etd'] + w['eta']) / 2 for w in flown], get_upper))
     with ThreadPoolExecutor(len(wanted)) as pool:
         facts += [f.result() for f in [pool.submit(w) for w in wanted]]
     notams, listed, told = notam.brief(read('notam'), req, [p for w in flown for p in w['route']], stops={r: (a['icao'], ROLES[r]) for r, a in airports.items() if 'until' in a and a['kind'] != 'point'})
     facts += listed
-    facts += [{'id': key, 'type': label, 'available': False, 'raw': None, 'note': note} for key, (label, note) in NOT_CONNECTED.items()]
+    navwarns, listed, warned = navwarn.brief(read('navwarn'), [moments(w['words'], w['plan'], w['corners']) for w in flown], (read('notam') or {}).get('notams'))
+    facts += listed
     lines = [{'corners': [list(p) for p in w['corners']], 'route': [[round(v, 4) for v in p] for p in w['route']], 'route_text': route_text(w['plan']),
               'distance_nm': round(sum(geo.distance_km(a, b) for a, b in zip(w['corners'], w['corners'][1:])) / geo.KM_PER_NM)} for w in flown]
-    return {'request': req, 'airports': airports, **lines[0], 'back': lines[1] if back else None, 'facts': facts, 'notams': notams,
-            'attention': attention(facts, req, airports, told), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}
+    return {'request': req, 'airports': airports, **lines[0], 'back': lines[1] if back else None, 'facts': facts, 'notams': notams, 'navwarns': navwarns,
+            'attention': attention(facts, req, airports, told + warned), 'collected_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')}

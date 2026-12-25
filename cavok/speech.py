@@ -16,7 +16,13 @@ LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and
 
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
-            ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から')]
+            ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から'),
+            ('10分比', 'ジュウブンヒ'), ('雲量', 'ウンリョウ'),
+            ('千島', 'チシマ'), ('三陸沖', 'サンリクオキ'), ('沿海州', 'エンカイシュウ'), ('ボッ海', 'ボッカイ'), ('黄海', 'コウカイ'), ('華北', 'カホク'), ('華中', 'カチュウ'), ('華南', 'カナン'),
+            ('北日本', 'キタニホン'), ('東日本', 'ヒガシニホン'), ('西日本', 'ニシニホン')]
+SKY = {'SKC': 'スカイクリア', 'CAVOK': 'キャボック', 'NSC': 'ノーシグニフィカントクラウド', 'FEW': 'フュー', 'SCT': 'スキャッタード', 'BKN': 'ブロークン',
+       'OVC': 'オーバーキャスト', 'VV': 'バーティカルビジビリティ', 'okta': 'オクター', 'oktas': 'オクター'}
+SKY_WORD = re.compile(r'(?<![A-Za-z])(' + '|'.join(SKY) + r')(?![A-Za-z])(\d{3}(?!\d))?')  # alone, or with a height as in BKN008
 
 
 TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -25,6 +31,28 @@ TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロ�
 def clock(hour, minute):
     """A time of day in four digits: 15:00 -> ヒトゴウマルマル."""
     return ''.join(TIME_DIGITS[int(d)] for d in f'{int(hour):02d}{int(minute):02d}')
+
+
+HOUR = r'(?<![\d.,/:A-Za-z])(2[0-4]|[01]?\d)'
+CLOCK = HOUR + r'(?:時(?!間)(?:([0-5]?\d)分|(半))?|:([0-5]\d)(?![\d:]))'
+UNTIL = r'\s*(?:〜|～|から|-)\s*'
+AFTERNOON = re.compile(r'午(前|後) ?' + CLOCK + '(?:(' + UNTIL + ')' + CLOCK + ')?')
+
+
+def full_clock(text):
+    """Every time of day written with its hour and minutes, so that it is read in four digits: 12〜13時 -> 12:00から13:00."""
+    before = None
+    while before != text:  # an hour that shares its 時 with the next one, also in a row such as 6、9、12時
+        before, text = text, re.sub(HOUR + r'(?=\s*(?:〜|～|から|-|、|・)\s*(?:2[0-4]|[01]?\d)時(?!間))', r'\1時', text)
+
+    def half_day(m):
+        later = 12 * (m[1] == '後')
+        minute = lambda h, a, b, c: f"{int(h) + later * (int(h) < 12):02d}:{30 if b else int(a or c or 0):02d}"
+        return minute(*m.group(2, 3, 4, 5)) + (m[6] + minute(*m.group(7, 8, 9, 10)) if m[6] else '')
+    text = AFTERNOON.sub(half_day, text)
+    text = re.sub(HOUR + '時半', r'\1:30', text).replace('正午', '12:00')
+    text = re.sub(r'(?<![\d.,/:A-Za-z])([01]\d|2[0-4])([0-5]\d)(?= ?(?:JST|UTC|Z)(?![A-Za-z]))', r'\1:\2', text)
+    return re.sub(r'(?<=:\d\d)-(?=\d{1,2}:\d\d)', 'から', re.sub(CLOCK, lambda m: f"{int(m[1]):02d}:{30 if m[3] else int(m[2] or m[4] or 0):02d}", text))
 
 
 DIGITS = ('ゼロ', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -76,6 +104,18 @@ def level(digits):
     return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
 
 
+# 滑走路16, RWY 16R/34L; not a count or a length such as 滑走路2本 or 滑走路10km.
+STRIP = r'(3[0-6]|[0-2]\d|[1-9])([LRC](?![A-Za-z]))?(?! ?(?:[.,:]?\d|[A-Za-z%℃°]|本|か所|カ所|箇所|つ|件|時|分|日|月|度|メートル|フィート|キロ|ノット))'
+RUNWAY = re.compile(r'(?:滑走路|ランウェイ|(?<![A-Za-z])(?:RWY|[Rr]unway)) ?' + STRIP + '(?: ?[/・と、] ?' + STRIP + ')?')
+SIDES = {'L': 'レフト', 'R': 'ライト', 'C': 'センター'}
+
+
+def runway(match):
+    """A runway in English with two digits: 滑走路16 -> ランウェイ ワンシックス, RWY 4L -> ランウェイ ゼロフォーレフト."""
+    said = lambda n, side: ''.join(LEVEL_DIGITS[int(d)] for d in n.zfill(2)) + SIDES.get(side, '')
+    return 'ランウェイ ' + said(match[1], match[2]) + ('、' + said(match[3], match[4]) if match[3] else '')
+
+
 def everyday(n):
     return whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
 
@@ -106,9 +146,11 @@ HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
-    text = AIRCRAFT_TYPE.sub(aircraft, text)
+    text = RUNWAY.sub(runway, text)
+    text = AIRCRAFT_TYPE.sub(aircraft, full_clock(text))
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
+    text = SKY_WORD.sub(lambda m: SKY[m[1]] + ''.join(DIGITS[int(d)] for d in m[2] or ''), text)
     for written, read in READINGS:
         text = text.replace(written, read)
     text = re.sub(r'(?<![\d.])(\d+(?:\.\d+)?) ?° ?([NSEW])(?![A-Za-z])', lambda m: HEMISPHERES[m[2]] + m[1] + '度', text)
@@ -118,8 +160,6 @@ def spoken(text):
     text = re.sub(r'(?<![\d/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\d/]|以上|以下|程度|件)', r'\1月\2日', text)
     text = re.sub(r'(?<=\d日) ?[(（]([月火水木金土日])(?:曜日?)?[)）]', r'、\1曜日', text)
     text = re.sub(r'((?<=日)\s*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: ('' if m[1] is None else '、') + clock(m[2], m[3]), text)
-    text = re.sub(r'午(前|後) ?(\d{1,2})時(?!間)', lambda m: f"{int(m[2]) + 12 * (m[1] == '後' and int(m[2]) < 12)}時", text)
-    text = re.sub(r'(?:(?<=\d)(日\s*)|(?<![\d.,]))([01]?\d|2[0-4])時(?![間台])(?:([0-5]?\d)分)?', lambda m: ('日、' if m[1] else '') + clock(m[2], m[3] or 0), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):

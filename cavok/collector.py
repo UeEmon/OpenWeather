@@ -1,4 +1,4 @@
-"""Scheduled collection from the NOAA/NWS Aviation Weather Center Data API.
+"""Scheduled collection from the NOAA/NWS Aviation Weather Center Data API, and of navigational warnings from 海しる.
 
 Server-side only: the API does not allow CORS, limits clients to 100 requests a
 minute and asks for a custom User-Agent. One request covers every station, so
@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+from . import navwarn
 from .places import STATIONS
 from .store import SOURCES
 
@@ -111,8 +112,8 @@ def parse_aireport(items, now):
 PARSERS = {'metar': parse_metar, 'taf': parse_taf, 'sigmet': parse_sigmet, 'aireport': parse_aireport}
 
 
-def download(address, timeout=25):
-    request = urllib.request.Request(address, headers={'User-Agent': USER_AGENT, 'Accept': 'application/json'})
+def download(address, timeout=25, **headers):
+    request = urllib.request.Request(address, headers={'User-Agent': USER_AGENT, 'Accept': 'application/json', **headers})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         raw = response.read(LIMIT + 1)
     if len(raw) > LIMIT:
@@ -122,7 +123,11 @@ def download(address, timeout=25):
 
 def collect(store, kind, get=download):
     try:
-        store.save(kind, PARSERS[kind](decode(get(url(kind))), int(time.time())))
+        if kind == 'navwarn':
+            key = {'Ocp-Apim-Subscription-Key': store.key(kind) or navwarn.TRIAL}
+            store.save(kind, navwarn.fetch(lambda address: get(address, **key), int(time.time())))
+        else:
+            store.save(kind, PARSERS[kind](decode(get(url(kind))), int(time.time())))
         return True
     except Exception as exc:  # one failing source must not stop the others
         code, headers = getattr(exc, 'code', None), getattr(exc, 'headers', None)
@@ -138,7 +143,7 @@ def freshen(store, seconds):
     kinds = store.older(seconds)
     if kinds:
         with ThreadPoolExecutor(len(kinds)) as pool:
-            list(pool.map(lambda kind: collect(store, kind, lambda address: download(address, 8)), kinds))
+            list(pool.map(lambda kind: collect(store, kind, lambda address, **headers: download(address, 8, **headers)), kinds))
 
 
 def loop(store, stop):

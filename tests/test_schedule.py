@@ -317,7 +317,7 @@ class Newer(unittest.TestCase):
             store.save('metar', {}, now=1000)
             store.save('taf', {}, now=1290)
             store.fail('sigmet', 'x', now=1290)
-            self.assertEqual(set(store.older(120, now=1300)), {'metar', 'aireport'})
+            self.assertEqual(set(store.older(120, now=1300)), {'metar', 'aireport', 'navwarn'})
             with mock.patch('cavok.collector.collect') as collect:
                 collector.freshen(store, 120)
-                self.assertEqual({c.args[1] for c in collect.call_args_list}, {'metar', 'taf', 'sigmet', 'aireport'})
+                self.assertEqual({c.args[1] for c in collect.call_args_list}, {'metar', 'taf', 'sigmet', 'aireport', 'navwarn'})

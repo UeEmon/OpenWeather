@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from cavok import aip, flight, notam, routes, swim, tac, taf
+from cavok import script, aip, flight, notam, routes, swim, tac, taf
 from cavok.store import Store
 from tests.samples import PLAN, at, datasets, iso
 
@@ -135,6 +135,22 @@ class Notams(Case):
         self.assertEqual(hours(one(1, 'RJSK', schedule='0615/0900')), [True])  # Akita is reached at 06:00
         self.assertEqual(hours(one(1, 'RJSK', schedule='0300/0445')), [False])
         self.assertEqual(hours(one(1, schedule='0615/0900'), arrival='RJTT', waypoints=[{'lat': 36, 'lon': 140, 'name': 'A'}]), [True])  # back to the same place
+
+    def test_the_video_tells_what_is_in_force_around_departure_and_arrival(self):
+        b = self.bundle(one(1), one(2, code='QICAS', text='ILS RWY 34R U/S', start=NOW + 86400, end=NOW + 90000), one(3, start=NOW + 3 * 3600, text='RWY 05 CLSD'), one(4, schedule='0615/0900', text='RWY 22 CLSD'),
+                        one(5, code='QOBCE', text='CRANE'), one(6, code='QOBCE', text='CRANE'), one(7, 'RJSK', code='QICAS', text='ILS RWY 28 U/S', schedule='0500/0700'), one(8, 'RJSK', schedule='SR/SS', text='RWY 10/28 CLSD'))
+        told = script.notams(b, 2)
+        self.assertEqual([[(h[0]['what'], len(h)) for h in p['told']] for p in told], [[('滑走路16R/34Lの閉鎖', 1), ('障害物の設置', 2)], [('滑走路10/28の閉鎖', 1), ('滑走路28のILSの停止', 1)]])
+        words = script.notam_words(told)
+        self.assertEqual(words[1:3], ['出発の羽田は、滑走路16R/34Lの閉鎖、23日13:00までです。', '障害物の設置が2件、23日13:00までです。'])
+        self.assertIn('原文で確かめて', words[3])
+        self.assertIn('22日16:00までです', words[4])  # the hours of its schedule, in Japan's time
+        self.assertEqual([p['more'] for p in script.notams(b, 1)], [2, 1])
+
+    def test_nothing_is_told_as_none_without_a_file(self):
+        b = self.bundle(one(1, 'RJFF'))
+        self.assertIn('かかるものがありません', script.notam_words(script.notams(b, 2))[1])
+        self.assertIsNone(script.notams({**b, 'facts': []}, 2))
 
     def test_old_and_missing_files_are_said(self):
         b = self.bundle(one(1), saved=NOW - 4 * 3600)

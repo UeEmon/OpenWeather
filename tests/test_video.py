@@ -29,7 +29,7 @@ class Script(unittest.TestCase):
         return listed[0]['text'].removeprefix(guides.GREETINGS['akane']), about, listed
 
     def test_the_guide_words_the_script_and_only_that(self):
-        self.write(['{{overview_1}}に出るよ！'], [[]])
+        self.write(['{{overview_1}}に出ます。'], [[]])
         self.assertIn(guides.STYLES['akane'], self.systems['video_script'])
         self.assertEqual(self.systems['video_check'], script.CHECK)
 
@@ -41,7 +41,7 @@ class Script(unittest.TestCase):
         self.assertNotIn('13:50', self.calls[0][1][0].split('"values"')[0])
 
     def test_a_figure_or_an_unknown_name_is_sent_back(self):
-        for wrong in ('視程は2000mです。', '高さは三千フィートです。', '{{overview_9}}に着きます。', '', '气象です。', 'あ' * 400):
+        for wrong in ('視程は2000mです。', '高さは三千フィートです。', '{{overview_9}}に着きます。', '', '气象です。', '{{overview_1}}に出ますね。', '{{overview_1}}に出るよ！', 'あ' * 400):
             text, about, _ = self.write([wrong, '{{overview_1}}に出ます。'], [[]])
             self.assertEqual((text, about['note']), ('13:50に出ます。', None), wrong)
             self.assertIn('指摘', self.calls[1][1][1])
@@ -65,16 +65,37 @@ class Script(unittest.TestCase):
 
 
 class Voice(unittest.TestCase):
+    def test_a_time_is_always_read_in_four_digits(self):
+        noon_to_one = 'ヒトフタマルマルからヒトサンマルマル'
+        for written, said in (*((w, noon_to_one) for w in ('12:00〜13:00', '12〜13時', '12時から13時', '12から13時', '12-13時', '12:00-13:00', '正午から午後1時', '１２：００〜１３：００')),
+                              ('6、9、12時', 'マルロクマルマル、マルキュウマルマル、ヒトフタマルマル'), ('12時半', 'ヒトフタサンマル'), ('午後1〜3時', 'ヒトサンマルマルからヒトゴウマルマル'), ('午後1時から3時半', 'ヒトサンマルマルからヒトゴウサンマル'),
+                              ('午前9時から午後3時', 'マルキュウマルマルからヒトゴウマルマル'), ('21時〜翌3時', 'フタヒトマルマルから翌マルサンマルマル'), ('13時台', 'ヒトサンマルマル台'), ('0300UTC', 'マルサンマルマルUTC'), ('1200JST', 'ヒトフタマルマル'),
+                              ('24日00〜06時', 'ニジュウヨッカ、マルマルマルマルからマルロクマルマル'), ('12〜13時間', 'ジュウフタからジュウサン時間'), ('12時から3時間', 'ヒトフタマルマルからサン時間'), ('視程1200m', '視程センフタヒャクメートル')):
+            self.assertEqual(speech.spoken(written), said, written)
+
+    def test_clouds_are_read_in_english(self):
+        for written, said in (('CAVOKの予報', 'キャボックの予報'), ('SKC', 'スカイクリア'), ('NSC', 'ノーシグニフィカントクラウド'), ('FEW・SCT', 'フュー・スキャッタード'),
+                              ('BKN008とOVC120', 'ブロークンゼロゼロハチとオーバーキャストヒトフタゼロ'), ('VV001', 'バーティカルビジビリティゼロゼロヒト'), ('BKN008CB', 'ブロークンゼロゼロハチCB'),
+                              ('雲量は3okta', 'ウンリョウはサンオクター'), ('4 oktas', 'ヨン オクター'), ('10分比で6', 'ジュウブンヒでロク'), ('10分後', 'ジュウ分後'), ('NSCX', 'NSCX')):
+            self.assertEqual(speech.spoken(written), said)
+
     def test_every_guide_has_a_way_of_speaking(self):
         for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS):
             self.assertEqual((set(told), len(set(told.values()))), (set(guides.GUIDES), len(guides.GUIDES)))
         for who, name in guides.GUIDES.items():
-            self.assertIn(f'AIの{name}', guides.GREETINGS[who])
+            self.assertIn(f'AIの{name}です。', guides.GREETINGS[who])
+            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
+
+    def test_a_runway_is_read_in_english_with_two_digits(self):
+        for written, read in (('滑走路16', 'ランウェイ ワンシックス'), ('RWY 16R/34Lは', 'ランウェイ ワンシックスライト、スリーフォーレフトは'), ('滑走路4', 'ランウェイ ゼロフォー'), ('ランウェイ09Cに', 'ランウェイ ゼロナイナーセンターに'),
+                              ('滑走路１６と34の風は10kt', 'ランウェイ ワンシックス、スリーフォーの風はジュウノット'), ('滑走路16、15時から', 'ランウェイ ワンシックス、ヒトゴウマルマルから'),
+                              ('滑走路2本', '滑走路フタ本'), ('滑走路3,000m', '滑走路サンゼンメートル'), ('滑走路の閉鎖', '滑走路の閉鎖')):
+            self.assertEqual(speech.spoken(written), read)
 
     def test_abbreviations_are_read_as_words(self):
         for written, read in (('12/23 15:00 JSTのもの', 'ジュウニガツニジュウサンニチ、ヒトゴウマルマルのもの'), ('5,000ftの風は10kt', 'ゴセンフィートの風はジュウノット'), ('-3℃', 'マイナスサン度'),
-                              ('3/9地点', 'キュウ地点のうちサン地点'), ('24日03:00〜07:30', 'ニジュウヨッカ、マルサンマルマルからマルナナサンマル'), ('0.2mm/h', 'ゼロテンフタミリ毎時'), ('雲量は80%', '雲量はハチジュウパーセント'),
+                              ('3/9地点', 'キュウ地点のうちサン地点'), ('24日03:00〜07:30', 'ニジュウヨッカ、マルサンマルマルからマルナナサンマル'), ('0.2mm/h', 'ゼロテンフタミリ毎時'), ('雲量は80%', 'ウンリョウはハチジュウパーセント'),
                               ('計画高度FL350の風は85kt', '計画高度フライトレベルスリーファイブゼロの風はハチジュウゴノット'), ('FL200/380', 'フライトレベルツーゼロゼロからスリーエイトゼロ'),
                               ('FL180〜FL240', 'フライトレベルワンエイトゼロからフライトレベルツーフォーゼロ'), ('フライトレベルFL350', 'フライトレベルスリーファイブゼロ'), ('フライトレベル290', 'フライトレベルツーナイナーゼロ'), ('FL350から100kt', 'フライトレベルスリーファイブゼロからヒャクノット'), ('FL200から380で', 'フライトレベルツーゼロゼロからスリーエイトゼロで'),
                               ('風は010°から12kt', '風はまるジュウ度からジュウフタノット'), ('090°8kt', 'まるキュウジュウ度ハチノット'), ('風向は20度', '風向はまるフタジュウ度'), ('120°から6kt', 'ヒャクフタジュウ度からロクノット'),
@@ -83,7 +104,7 @@ class Voice(unittest.TestCase):
 
     def test_every_figure_is_said_the_aviation_way(self):
         for written, read in (('0 1 2 3 4 5 6 7 8 9 10', 'ゼロ ヒト フタ サン ヨン ゴ ロク ナナ ハチ キュウ ジュウ'), ('21 100 200 300 600 800', 'フタジュウヒト ヒャク フタヒャク サンビャク ロッピャク ハッピャク'),
-                              ('1000 2000 3000 8000', 'セン フタセン サンゼン ハッセン'), ('12,000 10,000 24,000 1.5', 'イチマンフタセン イチマン フタマンヨンセン ヒトテンゴ'), ('FBJP112の図', 'FBJPヒトヒトフタの図'), ('12月24日', 'ジュウニガツニジュウヨッカ'), ('1/1 04:00', 'イチガツツイタチ、マルヨンマルマル'), ('13:50に出発', 'ヒトサンゴウマルに出発'), ('24日午後3時、午前9時', 'ニジュウヨッカ、ヒトゴウマルマル、マルキュウマルマル'), ('24日 15時ごろ、9時5分、15時台', 'ニジュウヨッカ、ヒトゴウマルマルごろ、マルキュウマルゴウ、ジュウゴジ台'), ('4月20日から3日間', 'シガツハツカからミッカ間'), ('1日中、6時間', 'イチニチ中、ロク時間'), ('1つ、2人、12件', '1つ、2人、ジュウフタ件')):
+                              ('1000 2000 3000 8000', 'セン フタセン サンゼン ハッセン'), ('12,000 10,000 24,000 1.5', 'イチマンフタセン イチマン フタマンヨンセン ヒトテンゴ'), ('FBJP112の図', 'FBJPヒトヒトフタの図'), ('12月24日', 'ジュウニガツニジュウヨッカ'), ('1/1 04:00', 'イチガツツイタチ、マルヨンマルマル'), ('13:50に出発', 'ヒトサンゴウマルに出発'), ('24日午後3時、午前9時', 'ニジュウヨッカ、ヒトゴウマルマル、マルキュウマルマル'), ('24日 15時ごろ、9時5分、15時台', 'ニジュウヨッカ、ヒトゴウマルマルごろ、マルキュウマルゴウ、ヒトゴウマルマル台'), ('4月20日から3日間', 'シガツハツカからミッカ間'), ('1日中、6時間', 'イチニチ中、ロク時間'), ('1つ、2人、12件', '1つ、2人、ジュウフタ件')):
             self.assertEqual(speech.spoken(written), read)
 
     def test_a_date_is_said_the_same_way_however_it_is_written(self):

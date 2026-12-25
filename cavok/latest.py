@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import charts, collector, flight, notam, taf
+from . import charts, collector, flight, navwarn, notam, taf
 from .forecaster import changed
 
 CHART_SECONDS = 170  # how long the answer about the charts of one document is kept
@@ -73,7 +73,7 @@ def times_at(document, station):
 
 
 def reports(document, read):
-    """METAR, TAF, SIGMET and NOTAM files that came after the document. major: it can change what the document says about this flight."""
+    """METAR, TAF, SIGMET, NOTAM files and navigational warnings that came after the document. major: it can change what the document says about this flight."""
     old, metar, forecast = document['facts'], read('metar'), read('taf')
     new = [flight.metar_fact(f['station'], metar) for f in old if f['type'] == 'METAR']
     new += [flight.taf_facts('', f['station'], document['request']['eta'], forecast)[0] for f in old if f['type'] == 'TAF']
@@ -93,7 +93,16 @@ def reports(document, read):
     notams = read('notam')
     if notams and 'notam_at' in document and notams['fetched_at'] != document['notam_at']:
         out.append({'id': 'notam', 'type': 'NOTAM', 'name': '入れ直したNOTAMのファイル', 'raw': None, 'major': notams_differ(document, notams)})
+    warned = read('navwarn')
+    # They are fetched every hour, so only a change for this flight is worth a word.
+    if warned and 'navwarn_at' in document and warned['fetched_at'] != document['navwarn_at'] and navwarns_differ(document, warned, notams):
+        out.append({'id': 'navwarn', 'type': '航行警報', 'name': 'この飛行にかかる航行警報の変更', 'raw': None, 'major': True})
     return out
+
+
+def navwarns_differ(document, data, notams):
+    listed = navwarn.brief(data, flight.ways_flown(document), (notams or {}).get('notams'))[0]
+    return {(w['number'], w['raw']) for w in listed} != {(w['number'], w['raw']) for w in document.get('navwarns') or []}
 
 
 def notams_differ(document, data):

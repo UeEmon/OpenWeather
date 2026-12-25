@@ -25,6 +25,7 @@ from . import aloft, mapsvg, point, taf
 from .collector import USER_AGENT
 from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
+from .units import feet
 
 AIRINFO = 'https://www.data.jma.go.jp/airinfo/'
 BOSAI = 'https://www.jma.go.jp/bosai/'
@@ -123,7 +124,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
     trips = []  # (ending of the ids, words for the name, middle of the flight, altitude or None, why the altitude chose a chart)
     for ending, _, way in ways(req):
         altitude = None if everything else way.get('altitude_ft')
-        height = '巡航高度が指定されていないため' if altitude is None else f"巡航高度が{LOW_LEVEL_FT:,}ft{'より高い' if altitude > LOW_LEVEL_FT else '以下の'}ため"
+        height = '巡航高度が指定されていないため' if altitude is None else f"巡航高度が{feet(LOW_LEVEL_FT)}{'より高い' if altitude > LOW_LEVEL_FT else '以下の'}ため"
         if altitude is None and req.get('aircraft') == 'helicopter':
             altitude, height = HELICOPTER_FT, 'ヘリコプターの飛行のため'
         trips.append((ending, '（復路）' if ending else '', (epoch(way['etd']) + epoch(way['eta'])) / 2, altitude, height))
@@ -155,14 +156,14 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
           '低気圧・前線・上空の寒気の動きと、注意する時間帯を文章でつかみます。一般の天気予報向けの資料です。',
           [('https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', None, None)], '図の読み方を、予報官の説明と合わせるため', now, 'text')
     out.append({'id': 'chart:satellite', 'name': '気象衛星ひまわり 赤外画像', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'map.html#contents=himawari',
-                'what': '雲の広がり。白いほど雲頂が高く冷たい', 'how': '経路にかかる雲域を探し、天気図の前線や低気圧と重ねます。低い雲や霧は写りにくい画像です。',
+                'what': '雲の広がりと雲頂の高さ。濃淡は雲頂の温度を表す', 'how': '最も明るい所は高層の雲か積乱雲、次に明るい所は中層の雲、暗い所は低層の雲です。薄い高層の雲は中層の雲と間違えやすく、霧と層雲は赤外画像だけでは見つけにくいため、電文の雲の高さと比べます（気象庁「気象衛星画像の解析と利用」による見方）。',
                 'why': '経路にかかる雲域を見るため', 'target': now, 'tiles': 'satellite'})
     out.append({'id': 'chart:radar', 'name': 'レーダー 降水の強さ', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'nowc/',
                 'what': '今の降水の強さと場所', 'how': '経路と空港の周りの強い降水を、避ける範囲として確かめます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
 
     # The upper air explains the rest, so these are read for every flight, whatever its altitude.
     reason = '谷・ジェット気流・寒気・前線帯の位置と動きを解析するため'
-    chart('upper-300', '高層天気図 500・300hPa', 'upper', 'standard', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約30,000ft）、下段は500hPa（約18,000ft）の実況',
+    chart('upper-300', '高層天気図 500・300hPa', 'upper', 'standard', BOSAI + 'numericmap/#type=upper', '上段は300hPa（約FL300）、下段は500hPa（約FL180）の実況',
           '300hPaの等風速線でジェット気流の位置、500hPaで気圧の谷と寒気を見ます。', observed('aupq35'), reason, now)
     chart('upper-850', '高層天気図 850・700hPa', 'upper', 'standard', BOSAI + 'numericmap/#type=upper', '上段は700hPa（約10,000ft）、下段は850hPa（約5,000ft）の実況',
           '湿った空気の広がりと、気温の差が大きい前線帯を見ます。', observed('aupq78'), reason, now)
@@ -193,7 +194,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
             if role != 'alternate' and role.startswith(BACK) == bool(ending):
                 areas.setdefault(region(nearest(a['lat'], a['lon'], AREA_CODES, 5000)[0]), epoch(when_of(bundle, role)))
         for (area, label), when in areas.items():
-            chart(f'low-{area}{ending}', f'下層悪天予想図 {label}{words}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
+            chart(f'low-{area}{ending}', f'下層悪天予想図 {label}{words}', 'hazard', 'plan', AIRINFO + 'data/awfo_low-level_sigwx.html', '地上〜FL150の降水、視程、雲底・雲頂、乱気流、発雷、0℃線',
                   '計画高度と雲底・雲頂、0℃線を比べます。数字は上段が雲頂、下段が雲底（100ft単位）です。',
                   issues(lambda b, o, a=area: f'{AIRINFO}data/pict/low-level_sigwx/{a}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], when, 4),
                   height, when, 4)
@@ -252,8 +253,8 @@ def spots(bundle, now):
 
         area = point.low_area(*where)
         for n, t in enumerate(moments if area else []):
-            add('low', f'下層悪天予想図 {point.LOW[area][0]}', AIRINFO + 'data/awfo_low-level_sigwx.html', '印が地点。左は降水（緑が雨、紫が雪）・発雷・並の乱気流域、右は視程（薄い橙が5km未満、濃い橙が1km未満）・雲の範囲・0℃線。地上〜15,000ftの予想',
-                '波形の線が雲の範囲で、横線の上の数字が雲頂、下が雲底です（100ft単位。XXXは15,000ftより上）。印を囲む範囲の数字を読みます。',
+            add('low', f'下層悪天予想図 {point.LOW[area][0]}', AIRINFO + 'data/awfo_low-level_sigwx.html', '印が地点。左は降水（緑が雨、紫が雪）・発雷・並の乱気流域、右は視程（薄い橙が5km未満、濃い橙が1km未満）・雲の範囲・0℃線。地上〜FL150の予想',
+                '波形の線が雲の範囲で、横線の上の数字が雲頂、下が雲底です（100ft単位。XXXはFL150より上）。印を囲む範囲の数字を読みます。',
                 issues(lambda b, o: f'{AIRINFO}data/pict/low-level_sigwx/{area}{o:02d}.png', now, 3, 1.2 * H, [3, 6, 9], t, 4), t, n, verify=4, area=area)
         for n, t in enumerate(moments if point.shows(point.ELEMENTS, point.ELEMENTS_FRAME, *where) else []):
             add('elements', '国内悪天12時間予想図', AIRINFO + 'awfo_fbjp112/awfo_fbjp112.html', '印が地点。左上はジェット軸・鉛直シアー・積乱雲（CB）の可能域、右上は前線と700hPaの湿り（波形の線の内側）、左下は0℃線と着氷域、右下は雲量の指数',
@@ -262,7 +263,7 @@ def spots(bundle, now):
         point.shows(point.SURFACE, point.SURFACE_FRAME, *where) and add('surface', '地上気圧・降水量・風の予想図', BOSAI + 'numericmap/#type=nwp', '印が地点。実線は気圧、破線は前12時間の降水量（mm）、矢羽は地上（海上）の風の予想',
             '印に近い矢羽の軸の向きが風の吹いてくる方向で、短い羽根が5kt、長い羽根が10kt、三角の旗が50ktです。矢羽の間は、周りの矢羽と等圧線の間隔から読みます。',
             sorted(found, key=lambda c: (abs(c[2] - middle), -c[1])), width=point.SURFACE_WIDTH)
-        for kind, title, page, what, how in (('satellite', '気象衛星ひまわり 赤外画像', 'map.html#contents=himawari', '地点の周りの、今の雲。白いほど雲頂が高く冷たい', '地点の雲が白く厚いか、灰色の低い雲か、雲がないかを見ます。低い雲や霧は写りにくい画像です。'),
+        for kind, title, page, what, how in (('satellite', '気象衛星ひまわり 赤外画像', 'map.html#contents=himawari', '地点の周りの、今の雲。濃淡は雲頂の温度を表す', '最も明るい所は高層の雲か積乱雲、次に明るい所は中層の雲、暗い所は低層の雲です。霧と層雲は、赤外画像だけでは見つけにくい雲です（気象庁「気象衛星画像の解析と利用」による見方）。'),
                                                     ('radar', 'レーダー 降水の強さ', 'nowc/', '地点の周りの、今の降水の強さ', '地点へ近づく降水がないかを見ます。陸から遠い海上の弱い雨は、写らないことがあります。')) if near else ():
             add(kind, title, BOSAI + page, what, how, target=now, tiles=kind)
     return out

@@ -47,7 +47,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.id === 'pressure' ? 'pressure' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p, i) {
@@ -68,11 +68,22 @@ function timeline(j) {
     el('div', {class: 'ends'}, el('span', {}, day(j.bars_from)), el('span', {}, day(j.bars_to))));
 }
 
+// The TAF as it was issued, one line a group, with the groups that hold at the judged time marked. A TAF that does not match its decoded groups stays unmarked.
+function original(t, j) {
+  const lines = t.raw.trim().replace(/\s+(PROB\d\d(?:\s+TEMPO)?|BECMG|TEMPO|FM\d{6})\b/g, '\n$1').split('\n'), groups = t.groups, at = j.at;
+  const starts = (line, g) => { const m = /(?:^|\s)(?:FM)?(\d\d)(\d\d)(?:\/\d{4}|\d\d)\b/.exec(line), d = new Date(g.from * 1000 - (m?.[2] === '24' ? 864e5 : 0)); return m && +m[1] === d.getUTCDate() && +m[2] % 24 === d.getUTCHours(); };
+  const known = groups.length === lines.length && groups.every((g, i) => i === 0 || starts(lines[i], g)), afresh = groups.findLastIndex(g => g.kind === 'FM' && g.from <= at);
+  const holds = (g, i) => ['BASE', 'BECMG', 'FM'].includes(g.kind) ? i >= afresh && g.from <= at && (g.kind === 'BECMG' ? g.settled > at ? '変化中' : '変化済み' : '基本') : g.from <= at && at < g.to && '一時的';
+  const utc = new Date(at * 1000).toISOString();
+  return el('div', {class: 'original'}, el('p', {class: 'muted'}, `TAFの原文${known ? `（印が、予定時刻 ${day(at)}＝${utc.slice(8, 10)}${utc.slice(11, 13)}${utc.slice(14, 16)}Zに当たる部分）` : ''}`),
+    el('div', {class: 'raw'}, lines.map((line, i) => { const now = known && holds(groups[i], i); return el('div', {class: now ? 'on' : null}, line, now && el('small', {}, now)); })));
+}
+
 // Reports of the closest aerodrome, for a place that has none of its own.
 function nearby(a, role) {
   const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
   if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(observed(m)), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
-  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), t.source && el('p', {class: 'notice'}, `手で入力したTAFです（${t.typed}に入力）。CAVOKが取得したものではありません。`), el('p', {class: 'raw'}, t.raw)); }
+  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), t.source && el('p', {class: 'notice'}, `手で入力したTAFです（${t.typed}に入力）。CAVOKが取得したものではありません。`), worst.available ? original(t, worst) : el('p', {class: 'raw'}, t.raw)); }
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, `この場所の${near.metar && near.taf ? '電文' : near.taf ? '予報' : '実況'}がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。`), out);
 }
 
@@ -122,13 +133,13 @@ function airport(role) {
       cell('予定時刻の最低', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
     tafFact.source && el('p', {class: 'notice'}, `手で入力したTAFです（${tafFact.typed}に入力）。CAVOKが取得したものではありません。発表元の原文と見比べてください。`),
     said && [text(said.explanation), judge('airport-' + role)],
-    j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
+    j.available ? [timeline(j), original(tafFact, j)] : el('p', {class: 'muted'}, j.note),
     nearby(a, role),
     changes.length > 0 && el('ul', {class: 'changes'}, changes.map(([c, note]) => el('li', {}, el('b', {}, c.kind + ' ', el('br'), c.period), el('div', {}, cat(c.category), ` ${c.text}`, note && el('span', {class: 'muted'}, `　${note}`))))),
     j.available && j.limits.map(l => el('p', {class: 'muted'}, l)),
     first && tafs[a.icao] && !tafs[a.icao].collected && typing(a.icao),
     climate && el('p', {class: 'muted'}, link(climate.url, climate.title), `　${climate.note}`),
-    el('details', {}, el('summary', {}, '電文の原文'), el('div', {class: 'stack'}, [metar, tafFact].map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
+    el('details', {}, el('summary', {}, j.available ? '実況の原文' : '電文の原文'), el('div', {class: 'stack'}, [metar, !j.available && tafFact].filter(Boolean).map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
 }
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -202,7 +213,7 @@ function detour(d, back) {
   return el('div', {class: 'stack', id: back ? 'detour-return' : 'detour'}, el('h3', {}, `${back ? '復路の' : ''}代替の経路`),
     el('p', {}, el('span', {class: 'level ' + (d.plan.sigmets?.length ? 'warning' : 'caution')}, '変更を検討'), `計画の経路は、${d.reasons.join('、')}。`),
     d.routes.some(r => r.kind === 'route') && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '経路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '計画の経路と代替の経路'})}, el('img', {src: base + doc.route_map.file, alt: '計画の経路と代替の経路の地図'})),
-      el('figcaption', {}, el('p', {class: 'muted'}, `${doc.back ? '黄色の実線が往路、水色の実線が復路' : '黄色の実線が計画'}、緑の破線が代替、赤い範囲がSIGMETです。`), el('p', {class: 'credit'}, doc.route_map.credit))),
+      el('figcaption', {}, el('p', {class: 'muted'}, `${doc.back ? '黄色の実線が往路、水色の実線が復路' : '黄色の実線が計画'}、緑の破線が代替、赤い範囲がSIGMET${doc.navwarns?.length ? '、紫の破線の範囲が航行警報の区域' : ''}です。`), el('p', {class: 'credit'}, doc.route_map.credit))),
     price(planned()), d.routes.map((r, i) => el('article', {class: 'offer'}, el('h4', {}, `${LETTERS[i + (back ? OFFERS : 0)]}　${r.kind === 'route' ? '別の経路' : '同じ経路で高度を変える'}${r.altitude_ft ? '　' + level(r.altitude_ft) : ''}`),
       el('p', {class: 'raw'}, r.text),
       el('p', {}, `${r.distance_nm}NM（計画より${signed(r.extra_nm, 'NM')}）`, r.minutes !== null && `　約${r.minutes}分${r.extra_minutes !== null ? `（${signed(r.extra_minutes, '分')}）` : ''}`),
@@ -218,12 +229,23 @@ function route() {
   const reports = doc.facts.filter(f => f.type === 'SIGMET' || f.type === '航空機からの報告');
   return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && [cites([...r.charts, ...r.facts, ...r.docs]), judge('route')],
     doc.back && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '往路と復路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '往路と復路'})}, el('img', {src: base + doc.route_map.file, alt: '往路と復路の地図'})), el('figcaption', {}, el('p', {class: 'muted'}, '黄色が往路、水色が復路です。'), el('p', {class: 'credit'}, doc.route_map.credit))),
-    ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
+    ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。14,000ft未満の高さは標準大気から求めた値で、QNHに合わせた高度計の値とは差があります。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
     reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
 }
 
 const STUDY = [['jet', 'ジェット気流（300hPa）'], ['trough', '気圧の谷・尾根と渦度（500hPa）'], ['thermal', '寒気・暖気と前線帯（500・850hPa）'], ['moisture', '湿りと上昇流（700hPa）'], ['change', '飛行時刻までの変化'],
   ['convection', '大気の安定度と対流雲'], ['turbulence', '乱気流'], ['icing', '着氷'], ['low', '霧・低い雲・低層ウインドシアー'], ['agreement', '実況との答え合わせと確からしさ']];
+
+// The highs and lows of the surface charts. Documents made before this have none.
+function highsAndLows() {
+  const f = facts.get('pressure');
+  if (!f) return null;
+  return el('section', {class: 'sheet stack', id: 'pressure'}, el('h2', {}, '地上の高気圧・低気圧'), !f.available ? el('p', {class: 'notice'}, f.note) : f.charts.map(c => el('div', {},
+    el('h3', {}, `${c.forecast ? '予想図' : '実況図'}　${c.time_jst.replace(' JST', '')}`),
+    c.systems.length ? el('div', {}, el('table', {}, el('thead', {}, el('tr', {}, ['種類', '気圧', !c.forecast && '移動', '位置'].filter(Boolean).map(t => el('th', {scope: 'col'}, t)))),
+      el('tbody', {}, c.systems.map(s => el('tr', {}, [el('b', {}, s.kind), s.pressure_hpa ? s.pressure_hpa + 'hPa' : '—', !c.forecast && (s.moving || '—'), [s.area, el('br'), el('span', {class: 'muted'}, s.where)]].filter(Boolean).map((v, i) => el('td', i ? {} : {style: 'white-space:nowrap'}, v))))))) : el('p', {}, 'この図に、中心の記載はありません。'))),
+    f.available && el('p', {class: 'muted'}, '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'));
+}
 
 // What the upper-air charts and the figures say together. Documents made before this have neither.
 function study() {
@@ -262,6 +284,19 @@ function notams() {
     }),
     facts.get('notam').available && el('p', {class: 'muted'}, '原文の時刻は世界時（UTC）、見出しの期間は日本時間です。印は、NOTAMの符号（Qコード）から付けました。時間帯（D項）が、出発地では出発、到着地では到着の前後1時間、ほかでは飛行の前後1時間までにかからないものは、印を外しています。読み取れない時間帯は、かかるものとして扱います。'),
     el('p', {class: 'credit'}, '国土交通省航空局のデジタルノータム（SWIM）を、CAVOKが飛行に合わせて選びました。国が作成した資料ではありません。'));
+}
+
+function navwarns() {
+  const status = facts.get('navwarn'), items = doc.navwarns;
+  return el('section', {class: 'sheet stack', id: 'navwarn'}, el('h2', {}, '航行警報'), el('p', {class: status.stale || !status.available ? 'notice' : 'muted'}, status.note),
+    items.some(w => w.areas.length) && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '航行警報の区域の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '経路と航行警報の区域'})}, el('img', {src: base + doc.route_map.file, alt: '経路と航行警報の区域の地図', loading: 'lazy'})),
+      el('figcaption', {}, el('p', {class: 'muted'}, '紫の破線の範囲が、下の航行警報の区域です。'), el('p', {class: 'credit'}, doc.route_map.credit))),
+    items.map(w => el('div', {class: 'offer', id: w.id.replace(':', '-')}, el('p', {}, el('span', {class: 'level ' + w.level}, w.what), w.place),
+      w.uses.map(u => el('p', {}, u.period, '　', u.lies)),
+      w.notams && el('p', {class: 'muted'}, w.notams.length ? `区域と期間が重なるNOTAM: ${w.notams.join('・')}` : '区域と期間が重なるNOTAMは、取り込んだファイルには見当たりません。航空局の情報で確かめてください。'),
+      el('p', {class: 'raw'}, w.raw), w.also.length > 0 && el('p', {class: 'muted'}, `同じ内容: ${w.also.join('・')}`))),
+    status.available && el('p', {class: 'muted'}, '見出しの期間は日本時間です。原文の時刻は、Zの付くものが世界時（UTC）、付かないものが日本時間です。射撃・ロケット・落下物などの空に及ぶ種類と火山は全ての高度で、捜索救難・クレーン・無人機・気球などは2,000ft以下の飛行と滞空する地点で選びます。経路が区域の10NM以内を通る時刻の前後1時間に、期間がかかるものです。扇形の区域など、形を読み替えることがあります。船のための情報なので、空域の制限は分かりません。'),
+    el('p', {class: 'credit'}, 'このサービスは、海しるAPIを利用して取得した情報をもとに作成しているが、サービスの内容は海上保安庁によって保証されたものではない。'));
 }
 
 function chart(c) {
@@ -475,7 +510,7 @@ function render(status) {
   passages = new Map(doc.library.map(p => [p.id, p]));
   const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
   document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
-  const nav = [['points', '注意点'], ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  const nav = [['points', '注意点'], ...(facts.has('pressure') ? [['pressure', '高気圧・低気圧']] : []), ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ...(doc.navwarns ? [['navwarn', '航行警報']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), doc.back ? ' ⇄ ' : ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
@@ -491,6 +526,7 @@ function render(status) {
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
+    highsAndLows(),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, american() ? 'この資料は、VMC・IMCの表示に直す前に作ったものです。VFR・MVFR・IFR・LIFRは米国FAAの区分で、日本のVMC・IMCの判定ではありません。'
       : 'VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')),
     study(),
@@ -498,6 +534,7 @@ function render(status) {
     doc.spots?.length > 0 && el('section', {class: 'sheet', id: 'spots'}, el('h2', {}, '近くの地点の呼称'), el('p', {class: 'muted'}, '管理者が登録した呼称のうち、出発地・到着地・経路から20km以内の地点です。'),
       el('ul', {}, doc.spots.map(s => el('li', {class: 'source'}, el('b', {}, s.name), s.reading && `（${s.reading}）`, el('span', {class: 'muted'}, `　${[s.code, `${s.lat}, ${s.lon}`, s.aliases.length && '別の呼び方 ' + s.aliases.join('、')].filter(Boolean).join('　')}`), s.note && el('p', {class: 'muted'}, s.note))))),
     doc.notams && notams(),
+    doc.navwarns && navwarns(),
     el('section', {class: 'sheet', id: 'charts'}, el('h2', {}, '気象図'), Object.entries(doc.groups).map(([key, name]) => { const items = doc.charts.filter(c => c.group === key); return items.length > 0 && el('div', {style: 'margin-top:18px'}, el('h3', {}, name), el('div', {class: 'charts'}, items.map(chart))); })),
     el('section', {class: 'sheet', id: 'library'}, el('h2', {}, '参考資料'), el('p', {class: 'muted'}, '今回の現象に関わる部分です。題名を押すと本文が開きます。文中の事例は、今回の天気ではありません。'), Object.entries(doc.library.reduce((m, p) => ({...m, [p.topic]: [...(m[p.topic] || []), p]}), {})).map(([topic, items]) => el('div', {style: 'margin-top:14px'}, el('h3', {}, topic), items.map(passage)))),
     el('section', {class: 'sheet stack', id: 'confirm'}, el('h2', {}, '出発までに確認すること'), ['notam', 'navwarn'].filter(k => facts.has(k)).map(k => el('p', {}, el('b', {}, facts.get(k).type + '　'), facts.get(k).note)),
