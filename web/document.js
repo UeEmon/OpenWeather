@@ -68,11 +68,22 @@ function timeline(j) {
     el('div', {class: 'ends'}, el('span', {}, day(j.bars_from)), el('span', {}, day(j.bars_to))));
 }
 
+// The TAF as it was issued, one line a group, with the groups that hold at the judged time marked. A TAF that does not match its decoded groups stays unmarked.
+function original(t, j) {
+  const lines = t.raw.trim().replace(/\s+(PROB\d\d(?:\s+TEMPO)?|BECMG|TEMPO|FM\d{6})\b/g, '\n$1').split('\n'), groups = t.groups, at = j.at;
+  const starts = (line, g) => { const m = /(?:^|\s)(?:FM)?(\d\d)(\d\d)(?:\/\d{4}|\d\d)\b/.exec(line), d = new Date(g.from * 1000 - (m?.[2] === '24' ? 864e5 : 0)); return m && +m[1] === d.getUTCDate() && +m[2] % 24 === d.getUTCHours(); };
+  const known = groups.length === lines.length && groups.every((g, i) => i === 0 || starts(lines[i], g)), afresh = groups.findLastIndex(g => g.kind === 'FM' && g.from <= at);
+  const holds = (g, i) => ['BASE', 'BECMG', 'FM'].includes(g.kind) ? i >= afresh && g.from <= at && (g.kind === 'BECMG' ? g.settled > at ? '変化中' : '変化済み' : '基本') : g.from <= at && at < g.to && '一時的';
+  const utc = new Date(at * 1000).toISOString();
+  return el('div', {class: 'original'}, el('p', {class: 'muted'}, `TAFの原文${known ? `（印が、予定時刻 ${day(at)}＝${utc.slice(8, 10)}${utc.slice(11, 13)}${utc.slice(14, 16)}Zに当たる部分）` : ''}`),
+    el('div', {class: 'raw'}, lines.map((line, i) => { const now = known && holds(groups[i], i); return el('div', {class: now ? 'on' : null}, line, now && el('small', {}, now)); })));
+}
+
 // Reports of the closest aerodrome, for a place that has none of its own.
 function nearby(a, role) {
   const near = a.near || {}, worst = facts.get(`judge:${role}-near`), out = [];
   if (near.metar) { const m = facts.get('metar:' + near.metar.icao); out.push(el('p', {}, el('b', {}, `${near.metar.name} ${near.metar.icao}（約${near.metar.km}km）の実況　`), cat(observed(m)), ` ${m.time_jst.slice(6, 11)}`), el('p', {class: 'raw'}, m.raw)); }
-  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), t.source && el('p', {class: 'notice'}, `手で入力したTAFです（${t.typed}に入力）。CAVOKが取得したものではありません。`), el('p', {class: 'raw'}, t.raw)); }
+  if (near.taf) { const t = facts.get('taf:' + near.taf.icao); out.push(el('p', {}, el('b', {}, `${near.taf.name} ${near.taf.icao}（約${near.taf.km}km）の予報　`), worst.available ? ['予定時刻の最低 ', cat(worst.worst_at_time.category), ` 視程${worst.worst_at_time.visibility} シーリング${worst.worst_at_time.ceiling}`] : worst.note), t.source && el('p', {class: 'notice'}, `手で入力したTAFです（${t.typed}に入力）。CAVOKが取得したものではありません。`), worst.available ? original(t, worst) : el('p', {class: 'raw'}, t.raw)); }
   return out.length > 0 && el('div', {class: 'stack', style: 'margin-top:12px'}, el('p', {class: 'muted'}, `この場所の${near.metar && near.taf ? '電文' : near.taf ? '予報' : '実況'}がないため、最寄りの空港の電文を参考に出しています。距離や地形の違いで、天気は変わります。`), out);
 }
 
@@ -122,13 +133,13 @@ function airport(role) {
       cell('予定時刻の最低', j.available ? [cat(j.worst_at_time.category), el('br'), worst(j.worst_at_time)] : 'なし')),
     tafFact.source && el('p', {class: 'notice'}, `手で入力したTAFです（${tafFact.typed}に入力）。CAVOKが取得したものではありません。発表元の原文と見比べてください。`),
     said && [text(said.explanation), judge('airport-' + role)],
-    j.available ? timeline(j) : el('p', {class: 'muted'}, j.note),
+    j.available ? [timeline(j), original(tafFact, j)] : el('p', {class: 'muted'}, j.note),
     nearby(a, role),
     changes.length > 0 && el('ul', {class: 'changes'}, changes.map(([c, note]) => el('li', {}, el('b', {}, c.kind + ' ', el('br'), c.period), el('div', {}, cat(c.category), ` ${c.text}`, note && el('span', {class: 'muted'}, `　${note}`))))),
     j.available && j.limits.map(l => el('p', {class: 'muted'}, l)),
     first && tafs[a.icao] && !tafs[a.icao].collected && typing(a.icao),
     climate && el('p', {class: 'muted'}, link(climate.url, climate.title), `　${climate.note}`),
-    el('details', {}, el('summary', {}, '電文の原文'), el('div', {class: 'stack'}, [metar, tafFact].map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
+    el('details', {}, el('summary', {}, j.available ? '実況の原文' : '電文の原文'), el('div', {class: 'stack'}, [metar, !j.available && tafFact].filter(Boolean).map(f => el('p', {class: 'raw'}, f.raw || f.note)))));
 }
 
 const NS = 'http://www.w3.org/2000/svg';

@@ -24,6 +24,7 @@ main{max-width:1240px;margin:auto;padding:20px 16px 24px}
 .muted{color:var(--soft);font-size:.88rem}
 .error{color:var(--warning);background:var(--warning-wash);padding:10px 14px;border-radius:6px}
 .raw{font:.82rem/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);padding:8px 10px;border-radius:4px}
+.original .raw{margin-top:4px;padding-left:4px}.original .raw>div{padding:1px 6px 1px 2em;text-indent:-1.4em;border-left:4px solid transparent;color:var(--soft)}.original .raw>.on{border-color:var(--accent);color:var(--ink);font-weight:700}.original small{margin-left:.8em;font:600 .72rem var(--sans,inherit);color:var(--accent);white-space:nowrap}
 .button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 18px;border:1px solid var(--accent);border-radius:6px;background:var(--paper);color:var(--accent);font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap}
 .button.main{background:var(--accent);color:#fff}.button.plain{border-color:var(--line);color:var(--ink);font-weight:500}
 .button:disabled{opacity:.5;cursor:default}
