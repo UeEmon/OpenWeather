@@ -95,7 +95,7 @@ def guess(ai, body, batch, flex=False):
     return sum(first), sum(first) + sum(again) * providers.QUALITY[quality].get('revisions', 1)
 
 
-FILM = {'short': (2700, 550, 102), 'standard': (3800, 1150, 206)}  # text sent, text written, seconds of speech
+FILM = {'short': (3000, 640, 120), 'standard': (4200, 1230, 220)}  # text sent, text written, seconds of speech
 FILM_THINKING, SPEECH_TOKENS = 2500, 25  # a second
 
 

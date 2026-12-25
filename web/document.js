@@ -47,7 +47,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
-const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.id === 'pressure' ? 'pressure' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p, i) {
@@ -224,6 +224,17 @@ function route() {
 
 const STUDY = [['jet', 'ジェット気流（300hPa）'], ['trough', '気圧の谷・尾根と渦度（500hPa）'], ['thermal', '寒気・暖気と前線帯（500・850hPa）'], ['moisture', '湿りと上昇流（700hPa）'], ['change', '飛行時刻までの変化'],
   ['convection', '大気の安定度と対流雲'], ['turbulence', '乱気流'], ['icing', '着氷'], ['low', '霧・低い雲・低層ウインドシアー'], ['agreement', '実況との答え合わせと確からしさ']];
+
+// The highs and lows of the surface charts. Documents made before this have none.
+function highsAndLows() {
+  const f = facts.get('pressure');
+  if (!f) return null;
+  return el('section', {class: 'sheet stack', id: 'pressure'}, el('h2', {}, '地上の高気圧・低気圧'), !f.available ? el('p', {class: 'notice'}, f.note) : f.charts.map(c => el('div', {},
+    el('h3', {}, `${c.forecast ? '予想図' : '実況図'}　${c.time_jst.replace(' JST', '')}`),
+    c.systems.length ? el('div', {}, el('table', {}, el('thead', {}, el('tr', {}, ['種類', '気圧', !c.forecast && '移動', '位置'].filter(Boolean).map(t => el('th', {scope: 'col'}, t)))),
+      el('tbody', {}, c.systems.map(s => el('tr', {}, [el('b', {}, s.kind), s.pressure_hpa ? s.pressure_hpa + 'hPa' : '—', !c.forecast && (s.moving || '—'), [s.area, el('br'), el('span', {class: 'muted'}, s.where)]].filter(Boolean).map((v, i) => el('td', i ? {} : {style: 'white-space:nowrap'}, v))))))) : el('p', {}, 'この図に、中心の記載はありません。'))),
+    f.available && el('p', {class: 'muted'}, '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'));
+}
 
 // What the upper-air charts and the figures say together. Documents made before this have neither.
 function study() {
@@ -475,7 +486,7 @@ function render(status) {
   passages = new Map(doc.library.map(p => [p.id, p]));
   const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
   document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
-  const nav = [['points', '注意点'], ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  const nav = [['points', '注意点'], ...(facts.has('pressure') ? [['pressure', '高気圧・低気圧']] : []), ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), doc.back ? ' ⇄ ' : ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
@@ -491,6 +502,7 @@ function render(status) {
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
+    highsAndLows(),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, american() ? 'この資料は、VMC・IMCの表示に直す前に作ったものです。VFR・MVFR・IFR・LIFRは米国FAAの区分で、日本のVMC・IMCの判定ではありません。'
       : 'VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')),
     study(),

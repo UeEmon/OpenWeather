@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from . import point, providers, units
+from . import point, pressure, providers, units
 from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
 from .guides import GREETINGS, tone
@@ -32,6 +32,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 数字を1つも書かない。数値・時刻・高度・距離・日付は、材料にある {{名前}} をそのまま写して使う。漢数字でも書かない。
 - {{名前}} は、その章の材料にあるものだけを、材料と同じ意味で使う。どの場所・時刻・実況・予報の値かを取り違えない。値には単位が含まれているので、単位を書き足さない。
 - 材料にない現象・原因・予報を足さない。「参考」とある空港の値は、離れた最寄りの空港の値だと分かるように言う。
+- 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - 運航の可否を判断しない。起こり得ることとして述べる。気象状態はVMC・IMCで言い、VFR・IFR（飛行方式の名前）と言わない。VMCを「飛べる」と言い換えない。
 - 最も低くなる状態は「最低」と言い、「最悪」と言わない。
@@ -154,18 +155,22 @@ def chapters(document, length):
     stays = [f"途中で、{a['name']}{'の上空に' if a['kind'] == 'point' else 'に着陸し、'}{clock(when_of(document, r))}から{clock(a['until'])}までとどまります。" for r, a in document['airports'].items() if 'until' in a and not r.startswith('return')]
     if back := req.get('return'):
         stays.append(f"復路は、{int(back['etd'][5:7])}月{int(back['etd'][8:10])}日の{clock(back['etd'])}に出発し、{clock(back['eta'])}に到着します。")
+    systems = pressure.told(document, *((2, 1) if short else ()))
     add('overview', 'overview', '全体の見通し', 16 if short else 24,
         [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", *stays, result['headline']],
         result['summary'])
-    if not short:
+    if short:
+        if systems and 'chart:surface-now' in pictures:
+            add('weather', 'weather', '高気圧と低気圧', 18, systems, charts=[pictures['chart:surface-now']])
+    else:
         shown = [pictures[i] for i in ('chart:surface-now', 'chart:satellite', 'chart:radar') if i in pictures][:2]
         if shown:
             plain = [f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。{c['what'].split('。')[0]}を示しています。" for c in shown]
-            add('weather', 'weather', '天気の全体像', 28, plain, [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in shown if c['id'] in reading], charts=shown)
+            add('weather', 'weather', '天気の全体像', 42 if systems else 28, [plain[0], *systems, *plain[1:]], [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in shown if c['id'] in reading], charts=shown)
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
-        add('points', 'points', '注意すること', 30 if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
+        add('points', 'points', '注意すること', (20 if back else 30) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
             [f"{p['when']} {p['impact']} {p['check']}" for p in points], points=points)
     else:
         for n, p in enumerate(points, 1):
@@ -180,7 +185,7 @@ def chapters(document, length):
         add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, 26 if short else 42, [w for r in part for w in airport_words(document, r)],
             [] if short else [f'{ROLES[r]}の{names[r]}: {said[r]}' for r in part if r in said], roles=part)
     for ending, words, _ in ways(req):
-        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', 18 if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
+        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (14 if back else 18) if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
     out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [CLOSING], 'notes': [], 'fixed': True})
     return out
 
