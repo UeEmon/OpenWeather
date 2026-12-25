@@ -104,6 +104,18 @@ def level(digits):
     return 'フライトレベル' + ''.join(LEVEL_DIGITS[int(d)] for d in digits)
 
 
+# 滑走路16, RWY 16R/34L; not a count or a length such as 滑走路2本 or 滑走路10km.
+STRIP = r'(3[0-6]|[0-2]\d|[1-9])([LRC](?![A-Za-z]))?(?! ?(?:[.,:]?\d|[A-Za-z%℃°]|本|か所|カ所|箇所|つ|件|時|分|日|月|度|メートル|フィート|キロ|ノット))'
+RUNWAY = re.compile(r'(?:滑走路|ランウェイ|(?<![A-Za-z])(?:RWY|[Rr]unway)) ?' + STRIP + '(?: ?[/・と、] ?' + STRIP + ')?')
+SIDES = {'L': 'レフト', 'R': 'ライト', 'C': 'センター'}
+
+
+def runway(match):
+    """A runway in English with two digits: 滑走路16 -> ランウェイ ワンシックス, RWY 4L -> ランウェイ ゼロフォーレフト."""
+    said = lambda n, side: ''.join(LEVEL_DIGITS[int(d)] for d in n.zfill(2)) + SIDES.get(side, '')
+    return 'ランウェイ ' + said(match[1], match[2]) + ('、' + said(match[3], match[4]) if match[3] else '')
+
+
 def everyday(n):
     return whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
 
@@ -134,6 +146,7 @@ HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
+    text = RUNWAY.sub(runway, text)
     text = AIRCRAFT_TYPE.sub(aircraft, full_clock(text))
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)

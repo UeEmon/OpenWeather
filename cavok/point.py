@@ -69,7 +69,7 @@ WMO = {45: '霧', 48: '霧', 56: '着氷性の霧雨', 57: '着氷性の霧雨',
        **dict.fromkeys((51, 53, 55), '霧雨'), **dict.fromkeys((61, 63, 65), '雨'), **dict.fromkeys((71, 73, 75, 77), '雪'), **dict.fromkeys((80, 81, 82), 'しゅう雨'), **dict.fromkeys((85, 86), 'しゅう雪')}
 ITEMS = {'wind': '風向・風速', 'precipitation': '降水・現象', 'visibility': '視程', 'cloud_low': '下層の雲', 'cloud_mid': '中層の雲', 'cloud_high': '高層の雲'}
 NAMES = {'low': '下層悪天予想図', 'elements': '国内悪天12時間予想図', 'surface': '地上の予想図', 'radar': '今のレーダー', 'satellite': '今の衛星画像'}
-MODEL_LAYERS = {'cloud_low': ('low', '約10,000ftまで'), 'cloud_mid': ('mid', '約10,000〜26,000ft'), 'cloud_high': ('high', '約26,000ftより上')}
+MODEL_LAYERS = {'cloud_low': ('low', '約10,000ftまで'), 'cloud_mid': ('mid', '約10,000ft〜FL260'), 'cloud_high': ('high', '約FL260より上')}
 
 
 def alone(bundle):

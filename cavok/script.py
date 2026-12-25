@@ -119,7 +119,7 @@ def route_words(document, ending=''):
             out.append(f"{words}計画高度{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
         zero = [p['freezing_ft'] for p in upper['points'] if p['freezing_ft'] is not None]
         if zero:
-            out.append(f'0℃の高さは、経路で最も低い所で約{round(min(zero), -2):,}ftです。')
+            out.append(f'0℃の高さは、経路で最も低い所で約{feet(round(min(zero), -2))}です。')
         layers = [(l['shear_kt'], l) for p in upper['points'] for l in p['layers']]
         strong = max(layers, key=lambda x: x[0], default=None)
         if strong and strong[0] >= 12:

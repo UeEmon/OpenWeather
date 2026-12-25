@@ -87,6 +87,12 @@ class Voice(unittest.TestCase):
             self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
 
+    def test_a_runway_is_read_in_english_with_two_digits(self):
+        for written, read in (('滑走路16', 'ランウェイ ワンシックス'), ('RWY 16R/34Lは', 'ランウェイ ワンシックスライト、スリーフォーレフトは'), ('滑走路4', 'ランウェイ ゼロフォー'), ('ランウェイ09Cに', 'ランウェイ ゼロナイナーセンターに'),
+                              ('滑走路１６と34の風は10kt', 'ランウェイ ワンシックス、スリーフォーの風はジュウノット'), ('滑走路16、15時から', 'ランウェイ ワンシックス、ヒトゴウマルマルから'),
+                              ('滑走路2本', '滑走路フタ本'), ('滑走路3,000m', '滑走路サンゼンメートル'), ('滑走路の閉鎖', '滑走路の閉鎖')):
+            self.assertEqual(speech.spoken(written), read)
+
     def test_abbreviations_are_read_as_words(self):
         for written, read in (('12/23 15:00 JSTのもの', 'ジュウニガツニジュウサンニチ、ヒトゴウマルマルのもの'), ('5,000ftの風は10kt', 'ゴセンフィートの風はジュウノット'), ('-3℃', 'マイナスサン度'),
                               ('3/9地点', 'キュウ地点のうちサン地点'), ('24日03:00〜07:30', 'ニジュウヨッカ、マルサンマルマルからマルナナサンマル'), ('0.2mm/h', 'ゼロテンフタミリ毎時'), ('雲量は80%', 'ウンリョウはハチジュウパーセント'),

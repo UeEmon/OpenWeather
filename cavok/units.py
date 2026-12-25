@@ -1,4 +1,4 @@
-"""How wind and speed are written everywhere: directions with three digits, every speed in knots."""
+"""How figures are written everywhere: wind directions with three digits, every speed in knots, altitudes in feet or as flight levels."""
 import re
 
 KT_PER_MS, KT_PER_KMH, KT_PER_MPH = 3600 / 1852, 1 / 1.852, 1.609344 / 1.852
@@ -14,6 +14,32 @@ FACTORS = {'a': KT_PER_MS, 'b': KT_PER_MS, 'c': KT_PER_MS, 'd': KT_PER_KMH, 'e':
 KNOTS = r'\d+(?:\.\d+)? ?(?:kt|KT|ノット)'
 SPEED = re.compile(rf'(?<![\d.])(?:{METRES}|{KILOMETRES}|{MILES})(?! ?(?:=|＝|は ?約?{NUMBER} ?(?:kt|KT|ノット)))')
 TWICE = re.compile(rf'(?P<kept>{KNOTS}) ?[（(](?:約|およそ)?{KNOTS}[）)]')
+
+TRANSITION_FT = 14000  # in Japan QNH is set below this height above sea level (feet), and QNE from it on (flight levels)
+FEET = re.compile(r'(?<![\d.,/])(\d{1,3}(?:,\d{3})+|\d+)(?: ?(?:ft|フィート))?(?:( ?(?:〜|～|から|-|~) ?約?)(\d{1,3}(?:,\d{3})+|\d+))? ?(?:ft|フィート)(?![A-Za-z]| ?(?:高|低|上|下|厚|ずつ|の(?:差|厚)|(?:高度を)?変))')
+FLIGHT_LEVEL = re.compile(r'(?<![A-Za-z])(?:FL|フライトレベル) ?(\d{2,3})(?![\d,.])(?:( ?(?:/|〜|～|から|-|~) ?)(\d{3})(?! ?[\d,.A-Za-z°度℃%％ノフメキヘ]))?')
+ABOVE_GROUND = re.compile(r'(?:雲底|雲高|シーリング|対地|地上高|AGL|厚さ|FEW|SCT|BKN|OVC|VV)[^。、]{0,12}$')
+ALTIMETRY = re.compile(r'QNH|QNE|高度計|[転遷移]移高度|航空法|施行規則|第[\d一二三四五六七八九十百]+条')
+
+
+def feet(ft):
+    """An altitude above sea level: 9,500ft, or FL240 from 14,000 ft on."""
+    return f'FL{round(ft / 100):03d}' if ft >= TRANSITION_FT else f'{round(ft):,}ft'
+
+
+def by_altimeter(text):
+    """24,000ft as FL240 and FL090 as 9,000ft. A height above the ground (cloud base), a difference, and a text about the rule itself stay."""
+    def level(m):
+        low, high = (int(v.replace(',', '')) if v else 0 for v in m.group(1, 3))
+        if max(low, high) < TRANSITION_FT or ABOVE_GROUND.search(m.string[:m.start()]):
+            return m[0]
+        return feet(low) + (m[2] + feet(high) if high else '')
+
+    def height(m):
+        if int(m[1]) * 100 >= TRANSITION_FT:
+            return m[0]
+        return feet(int(m[1]) * 100) + (('〜' if '/' in m[2] else m[2]) + feet(int(m[3]) * 100) if m[3] else '')
+    return ''.join(s if ALTIMETRY.search(s) else FLIGHT_LEVEL.sub(height, FEET.sub(level, s)) for s in re.split('(?<=[。\n])', text))
 
 
 def bearing(degrees):
@@ -33,9 +59,9 @@ def in_knots(text):
 
 
 def house_style(value):
-    """The words of an AI, in a text or inside lists and dictionaries: speeds in knots, and 最低 for the lowest condition, never 最悪."""
+    """The words of an AI, in a text or inside lists and dictionaries: speeds in knots, altitudes by the altimeter setting, and 最低 for the lowest condition, never 最悪."""
     if isinstance(value, str):
-        return in_knots(value).replace('最悪', '最低')
+        return by_altimeter(in_knots(value)).replace('最悪', '最低')
     if isinstance(value, list):
         return [house_style(v) for v in value]
     return {k: house_style(v) for k, v in value.items()} if isinstance(value, dict) else value

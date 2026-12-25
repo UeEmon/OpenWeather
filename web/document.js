@@ -218,7 +218,7 @@ function route() {
   const reports = doc.facts.filter(f => f.type === 'SIGMET' || f.type === '航空機からの報告');
   return el('section', {class: 'sheet stack', id: 'route'}, el('h2', {}, '経路と上空'), r && text(r.explanation), r && [cites([...r.charts, ...r.facts, ...r.docs]), judge('route')],
     doc.back && el('figure', {class: 'chart'}, el('button', {type: 'button', 'aria-label': '往路と復路の地図を大きく見る', onclick: () => zoom({file: doc.route_map.file, name: '往路と復路'})}, el('img', {src: base + doc.route_map.file, alt: '往路と復路の地図'})), el('figcaption', {}, el('p', {class: 'muted'}, '黄色が往路、水色が復路です。'), el('p', {class: 'credit'}, doc.route_map.credit))),
-    ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
+    ways.map(({u, altitude, ends, found, back}) => [doc.back && el('h3', {}, `${back ? '復路' : '往路'}　${ends.join(' → ')}`), detour(found, back), u.available ? [section(u, altitude, ends), el('p', {class: 'muted'}, `矢印は風の吹いていく向き、数字は風速・気温・湿度です。色の付いた層は、鉛直シアーが12kt/1,000ft以上（赤は17以上）で、乱気流の可能性の目安です。14,000ft未満の高さは標準大気から求めた値で、QNHに合わせた高度計の値とは差があります。${u.note}`)] : el('p', {class: 'muted'}, u.note)]),
     reports.map(f => el('div', {}, el('h3', {}, f.type, f.time_jst ? `　${f.time_jst}` : f.valid ? `　${f.valid}` : ''), f.raw ? el('p', {class: 'raw'}, f.raw) : el('p', {class: 'muted'}, f.note))));
 }
 

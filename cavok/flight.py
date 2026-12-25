@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import geo, notam, places, pressure, synoptic, taf, upper
 from .places import PLACES
 from .taf import JST
+from .units import feet
 
 MAX_WAYPOINTS = 60  # a long route along airways lists every point it passes
 NEAR_KM = 150
@@ -213,10 +214,6 @@ def epoch(iso):
 
 def jst(iso):
     return taf.label(epoch(iso)) if iso else None
-
-
-def feet(ft):
-    return f'FL{round(ft / 100):03d}' if ft >= 14000 else f'{round(ft):,}ft'
 
 
 def metar_fact(code, data):
@@ -431,7 +428,7 @@ def attention(facts, req, airports, extra=()):
     for ending, words, plan in ways(req):
         profile, altitude, place = by_id['upper' + ending], plan.get('altitude_ft'), words + '経路'
         if profile['available'] and (over := [p for p in profile['points'] if p.get('cloud_base_ft') and (not altitude or p['cloud_base_ft'] <= altitude + 2000)]):
-            add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{over[0]['cloud_base_ft']:,}ftに氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
+            add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{feet(over[0]['cloud_base_ft'])}に氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
                 [profile['id']], f'湿度{upper.CLOUD_RH}%以上の層の下が{upper.DRY_RH}%以下（湿度の値はCAVOKの目安。考え方は気象庁の羽田空港の解説）')
         if not profile['available'] or not altitude:
             continue

@@ -22,6 +22,7 @@ from . import charts, mapsvg
 from .charts import AIRINFO, BOSAI, H, LIMIT
 from .collector import USER_AGENT
 from .places import PLACES, with_jma
+from .units import feet
 
 DATA = AIRINFO + 'data/'
 NWP = BOSAI + 'numericmap/data/nwpmap/'
@@ -80,11 +81,11 @@ def catalogue():
     add('cci', 'now', '積乱雲情報', '衛星で判定した積乱雲域（赤）、積雲が急に発達している域（緑）、上の雲に隠れて中・下層が分からない域（青緑）。', omaad + 'cci/', 30, [tiles('now', '実況', 'cbi')])
     add('fog', 'now', '霧プロダクト', '衛星で判定した霧域（橙）。上に雲があると、その下の霧は表示されません。', omaad + 'fog/', 30, [tiles('now', '実況', 'mfg')])
     add('profiler', 'now', 'ウィンドプロファイラ', '地上のレーダーで測った上空の風。矢羽根のそばの数字は「風向（真方位）/風速kt」です。', BOSAI + 'windprofiler/', 30,
-        [{'key': f'{km}km', 'label': f'高度 約{km}km（{round(km * 3280.84, -2):,.0f}ft）', 'kind': 'wind', 'level': str(km * 1000)} for km in range(1, 11)])
+        [{'key': f'{km}km', 'label': f'高度 約{km}km（{feet(round(km * 3280.84, -2))}）', 'kind': 'wind', 'level': str(km * 1000)} for km in range(1, 11)])
     maiji = DATA + 'awfo_maiji.html'
     planes, cuts = 'WANLF1', 'WANLC1'
     add('analysis-plane', 'now', '三十分大気解析 高度別', '観測と数値予報から作る、上空の風・気温・鉛直シアーの実況解析。', maiji, 20,
-        [{'key': f'fl{h:02d}0', 'label': f'FL{h:02d}0', 'kind': 'maiji', 'sheet': f'{planes}{h:02d}'} for h in range(5, 46, 2)])
+        [{'key': f'fl{h:02d}0', 'label': feet(h * 1000), 'kind': 'maiji', 'sheet': f'{planes}{h:02d}'} for h in range(5, 46, 2)])
     add('analysis-section', 'now', '三十分大気解析 断面', '航空路や経線に沿って縦に切った、上空の実況解析。', maiji, 20,
         [{'key': 'c' + k, 'label': label, 'kind': 'maiji', 'sheet': cuts + k} for k, label in SECTIONS.items()])
 
@@ -95,7 +96,7 @@ def catalogue():
         [cycle('latest', '12時間後', DATA + 'pict/nwp/fbjp112_{HH}.png', 3, 2.4, 12)])
     add('fxjp106', 'hazard', '国内航空路予想断面図 FXJP106・112', '石垣〜札幌の断面で見る風、鉛直シアー、気温、湿り、圏界面。上段が6時間後、下段が12時間後です。', AIRINFO + 'awfo_fxjp106/awfo_fxjp106.html', 30,
         [cycle('latest', '6・12時間後', DATA + 'pict/nwp/fxjp106_{HH}.png', 3, 2.4)])
-    add('low', 'hazard', '下層悪天予想図', '地上〜15,000ftの降水、視程、雲底・雲頂、乱気流、発雷、0℃線。', DATA + 'awfo_low-level_sigwx.html', 30,
+    add('low', 'hazard', '下層悪天予想図', '地上〜FL150の降水、視程、雲底・雲頂、乱気流、発雷、0℃線。', DATA + 'awfo_low-level_sigwx.html', 30,
         [cycle(f'{a}{o:02d}', f'{label} {o}時間後', f'{DATA}pict/low-level_sigwx/{a}{o:02d}.png', 3, 1.2, o, 4) for a, label in AREAS.items() for o in (3, 6, 9)])
     add('low-detail', 'hazard', '下層悪天予想図（詳細版）', '府県ほどの範囲ごとの、下層の風、雲、視程、発雷の1時間ごとの予想。', DATA + 'awfo_low-level_detailed-sigwx.html', 30,
         [file(f'fig{n}', label, f'{DATA}pict/low-level_sigwx_p/Lsigp_Fig{n}.png') for n, label in DETAILED.items()])
