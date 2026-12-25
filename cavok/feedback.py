@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .analysis import STUDY
 from .guard import Limits
+from .guides import GUIDES
 
 VERDICTS = {'good': '役に立った', 'bad': '直してほしい'}
 REASONS = {'wrong': '事実と違う', 'unclear': '分かりにくい', 'missing': '足りない', 'needless': '要らない', 'other': 'そのほか'}
@@ -44,7 +45,7 @@ def part(found, target):
         return None
     if kind == 'answer':
         entry = next((e for e in found['chat'] if e['at'] == name), None)
-        return entry and (f"AI予報士「{entry['question']}」", entry['answer'], entry['by'])
+        return entry and (f"{GUIDES.get(entry.get('who'), 'AI')}の回答「{entry['question']}」", entry['answer'], entry['by'])
     if found['step'] != 'done':  # the explanations are still to come
         return None
     result, by = document['result'], document['result']['by']

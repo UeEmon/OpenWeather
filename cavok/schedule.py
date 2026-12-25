@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import documents, flight, latest, providers
+from . import documents, flight, guides, latest, providers
 from .documents import Busy, read_json, write_json
 from .flight import RequestError, epoch
 from .taf import JST
@@ -77,6 +77,7 @@ class Schedule:
             raise RequestError('飛行計画の形式が不正です。')
         body = dict(body)
         wanted, cheap = body.pop('brief_at', None), body.pop('cheap', False)
+        body, guide = documents.take_guide(body)
         plan, ai, film, *_ = self.documents.wishes(body, owner)  # what pays is settled again when the document is made
         req = flight.validate(plan)
         if not isinstance(cheap, bool) or cheap and ai['writer'] == 'none':
@@ -88,7 +89,7 @@ class Schedule:
             if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:
                 raise RequestError(f'飛行予定は1人{MAX_PLANS}件までです。終わったものを消してください。')
             pid = secrets.token_hex(6)
-            self.plans[pid] = {'id': pid, 'body': {**plan, 'ai': ai, **({'video': film} if film else {})}, 'cheap': cheap, 'request': req, 'brief_at': brief_at, 'created_at': iso(now),
+            self.plans[pid] = {'id': pid, 'body': {**plan, 'ai': ai, 'guide': guide or guides.assign(), **({'video': film} if film else {})}, 'cheap': cheap, 'request': req, 'brief_at': brief_at, 'created_at': iso(now),
                                **({} if owner is None else {'owner': owner}), **self.blank()}
             self.save()
             return self.view(self.plans[pid], self.starts())
@@ -152,7 +153,7 @@ class Schedule:
         """The plan for the screen, with the state of its document."""
         status = self.documents.status(plan['building']) if plan['building'] else {}
         return {**{k: plan.get(k) for k in ('id', 'request', 'brief_at', 'started', 'building', 'document', 'news', 'error', 'owner', 'cheap')},
-                'wishes': {k: plan['body'][k] for k in ('ai', 'video') if k in plan['body']},
+                'wishes': {k: plan['body'][k] for k in ('ai', 'video') if k in plan['body']}, 'guide': plan['body'].get('guide'),
                 'starts_at': iso(starts[plan['id']]) if plan['id'] in starts else None,
                 'making': {k: status.get(k) for k in ('step', 'label', 'progress', 'early', 'cheap')} if status else None}
 

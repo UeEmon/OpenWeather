@@ -1,4 +1,5 @@
 import {el, api, clock, failure, forecast} from './common.js';
+import {GUIDES} from './guides.js';
 
 const time = iso => clock(iso).split(' ')[1];
 
@@ -33,7 +34,7 @@ export function planList(root, next, flown) {
     const at = el('input', {type: 'datetime-local', 'aria-label': 'ブリーフィングの予定時刻（日本時間）', value: p.brief_at.slice(0, 16)});
     const edit = el('div', {class: 'row', hidden: true}, at, el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'time', {brief_at: at.value})}, 'この時刻にする'));
     const gone = el('button', {type: 'button', class: 'button plain', onclick: () => { if (gone.dataset.sure) act(gone, 'delete'); else { gone.dataset.sure = 'yes'; gone.textContent = '本当に消す'; } }}, '消す');
-    return el('li', {class: 'plan-row'}, flown(p.request), el('p', {class: 'brief'}, `ブリーフィング ${clock(p.brief_at)}`, p.wishes.video && '　動画あり'), !p.by && fee(p), p.by && el('p', {class: 'muted'}, p.by), el('p', {class: 'state ' + look}, words), p.error && failure(p.error),
+    return el('li', {class: 'plan-row'}, flown(p.request), el('p', {class: 'brief'}, `ブリーフィング ${clock(p.brief_at)}`, p.wishes.video && '　動画あり', p.guide && `　担当 ${GUIDES[p.guide].name}`), !p.by && fee(p), p.by && el('p', {class: 'muted'}, p.by), el('p', {class: 'state ' + look}, words), p.error && failure(p.error),
       el('div', {class: 'row'}, id && el('a', {class: 'button main', href: 'document.html?id=' + id}, p.document && !p.started ? '前の資料を開く' : p.document ? 'ブリーフィングを開く' : '作成中の資料を開く'),
         p.making?.cheap === 'waiting' && !p.by && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, '待たずに作る（通常の料金）'),
         !p.building && !p.by && el('button', {type: 'button', class: 'button', onclick: e => act(e.target, 'now')}, p.document ? '最新で作り直す' : '今すぐブリーフィング'),

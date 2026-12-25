@@ -1,4 +1,5 @@
-import {$, el, api, forecast, clock, level, failure, header, icao, voices, voiceOf} from './common.js';
+import {$, el, api, forecast, clock, level, failure, header, icao, sound} from './common.js';
+import {chooser} from './guides.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
@@ -164,7 +165,7 @@ function checking() {
 }
 const wishes = () => {
   const f = form.elements;
-  return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value, ...voiceOf(f.voice)}})};
+  return {ai: {writer: f.writer.value, checker: f.checker.value, quality: f.quality.value}, ...(f.film.value === 'yes' && {video: {length: f.length_of_film.value}})};
 };
 let asked = 0, asking;
 function estimate() {
@@ -201,14 +202,14 @@ form.addEventListener('submit', async event => {
   $('#message').replaceChildren();
   button.disabled = true;
   try {
-    const body = {...flight(), waypoints: await routes.waypoints(), detail: f.detail.checked, ...wishes()};
+    const body = {...flight(), waypoints: await routes.waypoints(), detail: f.detail.checked, ...wishes(), ...(f.guide.value && {guide: f.guide.value})};
     if (f.alternate.value) body.alternate = place('alternate');
     if (f.round.checked) {
       const {etd, eta, altitude_ft} = flightBack();
       body.return = {etd, eta, altitude_ft, waypoints: await routesBack.waypoints()};
     }
     const later = f.start.value === 'later', made = later ? await api('plans', {...body, brief_at: f.brief_at.value, cheap: f.cheap.value === 'yes'}) : await api('documents', body);
-    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, voice: f.voice.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
+    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, guide: f.guide.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
     if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
     if (!later) { location.href = 'document.html?id=' + made.id; return; }
@@ -247,9 +248,9 @@ try {
     $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
   }
   const pick = (name, label, options, chosen) => el('label', {}, label, el('select', {name}, options.map(([value, text]) => el('option', {value, selected: value === chosen}, text))));
+  $('#guides').append(...chooser(last.guide));
   $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
-  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), pick('voice', '音声', []));
-  voices(form.elements.voice, ai, last.voice);
+  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), el('p', {class: 'muted wide'}, sound(ai)));
   form.elements.film.value = last.film || 'no';
   checkers = ai.checker;
   checking();

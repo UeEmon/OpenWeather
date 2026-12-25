@@ -18,7 +18,7 @@ import time
 import wave
 from pathlib import Path
 
-from . import batches
+from . import batches, guides
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
@@ -41,18 +41,6 @@ TTS_MODELS = {
     'openai': os.environ.get('OPENAI_TTS_MODEL', 'gpt-4o-mini-tts'),
     'gemini': os.environ.get('GEMINI_TTS_MODEL', 'gemini-3.8-flash-tts'),
 }
-TTS_VOICES = {
-    'openai': os.environ.get('OPENAI_TTS_VOICE', 'onyx'),
-    'gemini': os.environ.get('GEMINI_TTS_VOICE', 'Charon'),
-}
-# The voices to choose from. Google tells the sex and the manner of its voices; OpenAI tells neither.
-VOICES = {
-    'gemini': {'Charon': '男性・説明向き', 'Iapetus': '男性・明瞭', 'Orus': '男性・きっぱり', 'Algieba': '男性・なめらか', 'Schedar': '男性・むらのない調子',
-               'Kore': '女性・きっぱり', 'Erinome': '女性・明瞭', 'Despina': '女性・なめらか', 'Sulafat': '女性・温かい', 'Gacrux': '女性・大人びた'},
-    'openai': {'onyx': '', 'cedar': '', 'marin': '', 'coral': ''},
-}
-for _name, _voice in TTS_VOICES.items():
-    VOICES[_name].setdefault(_voice, '')  # the operator's own choice
 TTS_ENDS = {'gpt-4o-mini-tts': '2027-01-06'}  # the day on which the service stops a model
 KEYS = {
     'claude': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
@@ -62,7 +50,8 @@ KEYS = {
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
-TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、落ち着いた明瞭な口調で、やや速めに読み上げてください。'
+TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
+TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、{manner}読み上げてください。数字と地名は、はっきり発音してください。'
 
 
 def writing(provider, quality):
@@ -505,15 +494,15 @@ def wav_bytes(pcm, rate, channels=1, width=2):
     return out.getvalue()
 
 
-def speak(provider, text, voice=None):
-    """Return WAV bytes of synthetic speech for text. voice: one of VOICES, else the usual one."""
+def speak(provider, text, guide='hiyori'):
+    """Return WAV bytes of synthetic speech for text, in the voice and manner of this guide."""
     need(provider)
-    voice = voice or TTS_VOICES[provider]
+    voice, instructions = guides.VOICES[guide][provider], TTS_INSTRUCTIONS.format(manner=guides.MANNERS[guide])
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(
             model=TTS_MODELS['openai'], voice=voice, input=text,
-            instructions=TTS_INSTRUCTIONS, response_format='wav')
+            instructions=instructions, response_format='wav')
         raw, tell = response.read(), _meter.get()
         if tell:  # no tokens are reported; it is paid by the length, 24,000 samples of two bytes a second
             tell({'step': 'speech', 'provider': provider, 'model': TTS_MODELS['openai'], 'input': 0, 'cached': 0, 'written': 0, 'output': 0, 'seconds': max(0, len(raw) - 44) / 48000})
@@ -526,9 +515,9 @@ def speak(provider, text, voice=None):
         client = genai.Client(api_key=api_key('gemini'), http_options=types.HttpOptions(
             api_version='v1beta', retry_options=types.HttpRetryOptions(attempts=5, initial_delay=RETRY_SECONDS, max_delay=60)))
         response = client.models.generate_content(
-            model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=TTS_INSTRUCTIONS))])],
+            model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=instructions))])],
             config=types.GenerateContentConfig(
-                response_modalities=['AUDIO'],
+                response_modalities=['AUDIO'], seed=TTS_SEED,
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)))))
         note_usage('speech', provider, TTS_MODELS['gemini'], response.usage_metadata)
