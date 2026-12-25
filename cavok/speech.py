@@ -16,7 +16,11 @@ LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and
 
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
-            ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から')]
+            ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から'),
+            ('10分比', 'ジュウブンヒ'), ('雲量', 'ウンリョウ')]
+SKY = {'SKC': 'スカイクリア', 'CAVOK': 'キャボック', 'NSC': 'ノーシグニフィカントクラウド', 'FEW': 'フュー', 'SCT': 'スキャッタード', 'BKN': 'ブロークン',
+       'OVC': 'オーバーキャスト', 'VV': 'バーティカルビジビリティ', 'okta': 'オクター', 'oktas': 'オクター'}
+SKY_WORD = re.compile(r'(?<![A-Za-z])(' + '|'.join(SKY) + r')(?![A-Za-z])(\d{3}(?!\d))?')  # alone, or with a height as in BKN008
 
 
 TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロク', 'ナナ', 'ハチ', 'キュウ')
@@ -109,6 +113,7 @@ def spoken(text):
     text = AIRCRAFT_TYPE.sub(aircraft, text)
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)
     text = DIRECTION.sub(lambda m: bearing(next(filter(None, m.groups()))) + '度', text)
+    text = SKY_WORD.sub(lambda m: SKY[m[1]] + ''.join(DIGITS[int(d)] for d in m[2] or ''), text)
     for written, read in READINGS:
         text = text.replace(written, read)
     text = re.sub(r'(?<![\d.])(\d+(?:\.\d+)?) ?° ?([NSEW])(?![A-Za-z])', lambda m: HEMISPHERES[m[2]] + m[1] + '度', text)
