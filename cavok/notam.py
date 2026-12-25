@@ -30,6 +30,17 @@ RULES = (
     ('route', r'N.(AS|AU|CT)', 'caution', '無線施設の停止'),
 )
 
+# The subject and the condition of a Q code (ICAO Doc 8400), for the video.
+SUBJECTS = {'FA': '飛行場', 'FP': 'ヘリポート', 'FF': '消火・救難', 'FI': '除氷', 'FM': '気象業務', 'FS': '除雪設備', 'FT': '滑走路視距離の観測装置', 'FU': '燃料', 'FW': '風向灯・吹流し', 'FZ': '税関',
+            'MA': '走行区域', 'MB': '舗装の強度', 'MD': '公示距離', 'MK': '駐機場', 'MM': '標識', 'MN': 'エプロン', 'MO': '停止線灯', 'MP': '駐機スポット', 'MR': '滑走路', 'MS': '過走帯', 'MT': '滑走路末端', 'MU': '滑走路の転回場所', 'MW': '着陸帯・ショルダー', 'MX': '誘導路', 'MY': '高速離脱誘導路',
+            'LA': '進入灯', 'LB': '飛行場灯台', 'LC': '滑走路中心線灯', 'LE': '滑走路灯', 'LF': '連鎖式閃光灯', 'LH': '高光度の滑走路灯', 'LI': '滑走路末端識別灯', 'LP': 'PAPI', 'LT': '滑走路末端灯', 'LX': '誘導路中心線灯', 'LY': '誘導路灯', 'LZ': '接地帯灯',
+            'IC': 'ILS', 'ID': 'ILSのDME', 'IG': 'グライドパス', 'IL': 'ローカライザー', 'IS': 'カテゴリー1のILS', 'IT': 'カテゴリー2のILS', 'IU': 'カテゴリー3のILS',
+            'NB': 'NDB', 'ND': 'DME', 'NM': 'VORとDME', 'NN': 'TACAN', 'NT': 'VORTAC', 'NV': 'VOR', 'GA': 'GNSS', 'GW': 'GNSS',
+            'PA': '標準到着経路', 'PD': '標準出発経路', 'PF': '交通流の制御', 'PH': '待機の方式', 'PI': '計器進入方式', 'PK': 'VFRの進入方式', 'PM': '最低気象条件', 'PO': '障害物との間隔の高度', 'PU': '進入復行の方式',
+            'SA': 'ATIS', 'SF': '飛行場情報業務', 'SP': '進入管制', 'ST': '管制塔', 'SV': 'ボルメット', 'CR': '監視レーダー', 'CP': '精測進入レーダー', 'OB': '障害物', 'OL': '障害灯', 'WU': '無人機の飛行', 'WP': '落下傘の降下', 'WL': '気球の飛揚'}
+CONDITIONS = {'AC': '保守のための停止', 'AH': '運用時間の変更', 'AK': '復旧', 'AP': '事前の許可が必要', 'AS': '停止', 'AU': '利用不可', 'AW': '廃止', 'CA': '開始', 'CD': '終了', 'CE': '設置', 'CF': '周波数の変更', 'CH': '変更', 'CM': '移設', 'CS': '設置', 'CT': '試験中',
+              'HW': '工事', 'LC': '閉鎖', 'LP': '禁止', 'LT': '制限', 'LW': '実施', 'LS': '中断のおそれ', 'LX': '注意して運用'}
+
 MONTHS = dict(zip('JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(), range(1, 13)))
 
 
@@ -73,12 +84,39 @@ def hours(schedule, start, end):
     return out if timed else None
 
 
+def windows(n, end):
+    """The times of its schedule within its validity; empty when there is none or it cannot be read."""
+    last = n['to'] or max(end, n['from'] + 86400)
+    listed = hours(n['schedule'], n['from'], last) if n['schedule'] else None
+    return [(max(a, n['from']), min(b, last)) for a, b in listed or [] if a < last and b > n['from']]
+
+
 def applies(n, start, end):
     """True or False: in force at some time between start and end by its schedule. None when there is none or it cannot be read."""
-    last = n['to'] or max(end, n['from'] + 86400)
-    windows = hours(n['schedule'], n['from'], last) if n['schedule'] else None
-    windows = [(max(a, n['from']), min(b, last)) for a, b in windows or [] if a < last and b > n['from']]
-    return any(a < end and b > start for a, b in windows) if windows else None  # no time at all within the validity means it was read wrongly
+    listed = windows(n, end)
+    return any(a < end and b > start for a, b in listed) if listed else None  # no time at all within the validity means it was read wrongly
+
+
+def around(n, when):
+    """{'from', 'to', 'sure'} of a NOTAM in force within an hour of a time, else None. Not sure: the hours of its schedule cannot be read."""
+    if n['from'] > when + MARGIN or n['to'] is not None and n['to'] < when - MARGIN:
+        return None
+    listed = windows(n, when + MARGIN)
+    if not listed:
+        return {'from': n['from'], 'to': n['to'], 'sure': not n['schedule']}
+    return next(({'from': a, 'to': b, 'sure': True} for a, b in listed if a < when + MARGIN and b > when - MARGIN), None)
+
+
+def words(n):
+    """What a NOTAM is about, from its Q code and the runway its text names: 滑走路16R/34Lの閉鎖. None when the code does not say."""
+    code = re.search(r'Q\) ?\w{4}/Q([A-Z]{2})([A-Z]{2})/', n['raw'])
+    subject, condition = (SUBJECTS.get(code[1]), CONDITIONS.get(code[2])) if code else (None, None)
+    if not subject:
+        return n['title']
+    runways = list(dict.fromkeys(re.findall(r'\bRWY ?(\d\d[LRC]?(?:/\d\d[LRC]?)?)(?![\dA-Z])', n['text'])))
+    if len(runways) == 1 and re.match('M[DRST]|L[ACEFHILTZ]|I', code[1]):
+        subject = f'滑走路{runways[0]}' + ('' if code[1] == 'MR' else f'の{subject}')
+    return f'{subject}の{condition}' if condition else f'{subject}についてのお知らせ'
 
 
 def period(n):
@@ -121,6 +159,11 @@ def brief(data, req, line, now=None, stops=None):
         told = [applies(n, t - MARGIN, t + MARGIN) for t in times] or [applies(n, etd - MARGIN, eta + MARGIN)]
         return None if None in told else any(told)
 
+    def uses(n):
+        """[{'role', 'at', 'from', 'to', 'sure'}]: where it is in force around the time the flight uses the aerodrome."""
+        held = ((role, t, around(n, t)) for role, times in used.items() if req[role] in n['locations'] for t in times)
+        return [{'role': role, 'at': t, **found} for role, t, found in held if found]
+
     found = []
     for n in data['notams']:
         if n['from'] > eta + MARGIN or n['to'] is not None and n['to'] < etd - MARGIN:
@@ -130,7 +173,7 @@ def brief(data, req, line, now=None, stops=None):
         kind = 'route' if place == 'route' else 'airport'
         rule = next(((level, title) for k, pattern, level, title in RULES if k == kind and re.fullmatch('Q' + pattern, n['code'])), (None, None))
         found.append({'id': 'notam:' + n['number'].replace('/', '-'), 'number': n['number'], 'place': place, 'level': rule[0], 'title': rule[1],
-                      'period': period(n), 'schedule': n['schedule'], 'in_hours': in_hours(n, place), 'raw': n['raw'], 'text': n['text']})
+                      'period': period(n), 'schedule': n['schedule'], 'in_hours': in_hours(n, place), 'uses': uses(n), 'raw': n['raw'], 'text': n['text']})
     order = {'warning': 0, 'caution': 1, None: 2}
     found.sort(key=lambda n: ((*ROLES, *stops, 'route').index(n['place']), order[n['level'] if n['in_hours'] is not False else None], n['number']))
     saved = min((n['saved'] for n in data['notams']), default=taf.epoch_of(data['fetched_at']))

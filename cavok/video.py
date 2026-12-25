@@ -196,6 +196,27 @@ def points(s, document, chapter):
         s.text(LEFT + 26, y + 84, script.worded('　'.join(t for t in (p['when'], p['impact'] or p['analysis']) if t)), 19, em=60, rows=rows)
 
 
+def notams(s, document, chapter):
+    places = chapter['places']
+    w = (RIGHT - LEFT - 14 * (len(places) - 1)) / len(places)
+    for i, p in enumerate(places):
+        x, em = LEFT + i * (w + 14), (w - 40)
+        s.rect(x, TOP, w, BOTTOM - TOP, CARD, 8)
+        s.text(x + 18, TOP + 32, f"{ROLES[p['role']]}　{p['name']}", 23, bold=True, em=em / 23)
+        s.text(x + 18, TOP + 58, '予定時刻の前後1時間にかかるもの（日本時間）', 15, MUTED, em=em / 15)
+        if not p['told']:
+            s.text(x + 18, TOP + 120, '取り込んだファイルにはありません', 20, MUTED, em=em / 20)
+        for k, held in enumerate(p['told']):
+            n, y = held[0], TOP + 76 + k * 126
+            _, color, _ = LEVELS[n['level'] or 'info']
+            s.rect(x + 18, y, 6, 112, color, 3)
+            s.text(x + 36, y + 22, n['what'] + (f'（{len(held)}件）' if len(held) > 1 else ''), 21, bold=True, em=(em - 18) / 21)
+            s.text(x + 36, y + 47, script.notam_period(n['use']) + ('' if n['use']['sure'] else f"　時間帯 {n['schedule']}（UTC）"), 16, em=(em - 18) / 16)
+            s.text(x + 36, y + 72, f"{n['number']}　{' '.join(n['text'].split())}", 14, MUTED, em=(em - 18) / 14, rows=2)
+        if p['more']:
+            s.text(x + w - 18, TOP + 32, f"ほか{p['more']}件", 16, MUTED, 'end')
+
+
 def moment(label, start):
     """The time of a TAF label such as '12/24 01:00 JST', in the year that follows the TAF's start."""
     month, day, hour, minute = map(int, re.match(r'(\d+)/(\d+) (\d+):(\d+)', label).groups())
@@ -316,7 +337,7 @@ def summary(s, document, chapter):
         s.text(LEFT + 690, 508 + i * 24, t, 15, em=32)
 
 
-DRAW = {'overview': overview, 'weather': weather, 'point': point, 'points': points, 'airports': airports, 'route': route, 'summary': summary}
+DRAW = {'overview': overview, 'weather': weather, 'point': point, 'points': points, 'airports': airports, 'notams': notams, 'route': route, 'summary': summary}
 
 
 def slide(document, listed, index, folder):
