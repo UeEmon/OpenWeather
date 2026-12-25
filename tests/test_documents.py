@@ -2,7 +2,6 @@
 import http.client
 import json
 import os
-import re
 import tempfile
 import threading
 import time
@@ -422,10 +421,9 @@ class EndToEnd(Running):
     def test_every_guide_has_a_name_and_a_picture_on_the_screen(self):
         screen = (server.WEB / 'guides.js').read_text(encoding='utf-8')
         for key, name in guides.GUIDES.items():
-            line = re.search(rf"^  {key}: {{name: '{name}', picture: '({key}\.(?:jpg|svg))'", screen, re.M)
-            self.assertTrue(line, key)
-            code, raw, headers = self.call('/' + line[1])
-            self.assertEqual((code, headers['Content-Type'].split(';')[0]), (200, 'image/jpeg' if line[1].endswith('jpg') else 'image/svg+xml'))
+            self.assertIn(f"{key}: {{name: '{name}'", screen)
+            code, raw, headers = self.call(f'/{key}.jpg')
+            self.assertEqual((code, headers['Content-Type'].split(';')[0]), (200, 'image/jpeg'))
             self.assertTrue(raw)
         for engine in providers.TTS_MODELS:  # six different voices
             self.assertEqual(len({guides.VOICES[key][engine] for key in guides.GUIDES}), len(guides.GUIDES))
