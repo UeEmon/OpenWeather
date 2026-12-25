@@ -5,14 +5,15 @@ They differ in name, picture, voice and way of speaking only: what is looked up 
 import secrets
 
 GUIDES = {'hiyori': 'ひより', 'nagisa': 'なぎさ', 'akane': 'あかね', 'hayate': 'はやて', 'asahi': 'あさひ', 'aoto': 'あおと'}
-# The voice of each with every AI that can speak. Google tells the sex of its voices; OpenAI does not, so those are chosen by the name alone.
+# The voice of each with every AI that can speak, always the same one. Google describes its voices, which is noted here as
+# character and pitch, so the nearest to each profile is chosen; OpenAI does not, so those are chosen by the name alone.
 VOICES = {
-    'hiyori': {'gemini': 'Zephyr', 'openai': 'coral'},
-    'nagisa': {'gemini': 'Erinome', 'openai': 'marin'},
-    'akane': {'gemini': 'Kore', 'openai': 'nova'},
-    'hayate': {'gemini': 'Puck', 'openai': 'ash'},
-    'asahi': {'gemini': 'Algieba', 'openai': 'onyx'},
-    'aoto': {'gemini': 'Charon', 'openai': 'cedar'},
+    'hiyori': {'gemini': 'Zephyr', 'openai': 'coral'},  # bright, higher
+    'nagisa': {'gemini': 'Vindemiatrix', 'openai': 'marin'},  # gentle, middle
+    'akane': {'gemini': 'Laomedeia', 'openai': 'nova'},  # upbeat, higher
+    'hayate': {'gemini': 'Puck', 'openai': 'ash'},  # upbeat, middle
+    'asahi': {'gemini': 'Algieba', 'openai': 'onyx'},  # smooth, lower
+    'aoto': {'gemini': 'Schedar', 'openai': 'cedar'},  # even, lower middle
 }
 # How each words an answer and the script of the video.
 STYLES = {
@@ -23,14 +24,14 @@ STYLES = {
     'asahi': '重みと温かみのある、誠実な丁寧語。落ち着いて、一つずつ確かめるように話す。語尾の例: 「〜です。」「〜してください。」「〜しておきましょう。」',
     'aoto': '理知的で無駄のない「です・ます」。値と根拠を簡潔に並べる。渡されていない確率や誤差は言わない。語尾の例: 「〜です。」「〜の可能性が高いです。」「〜を確認してください。」',
 }
-# How each reads aloud, for the AI that speaks.
+# How each reads aloud, for the AI that speaks: pace and mood only. A pitch asked for here could turn the voice into another one.
 MANNERS = {
-    'hiyori': '明るく温かみのある高めの声で、弾むように、標準より少し速く',
-    'nagisa': '落ち着いた低めの声で、上品に、標準より少しゆっくり',
-    'akane': '張りのある明るい声で、元気にはきはきと、標準よりやや速く',
-    'hayate': 'さわやかな声で、歯切れよくテンポよく、標準よりやや速く',
-    'asahi': '低く温かい声で、頼もしく落ち着いて、標準より少しゆっくり',
-    'aoto': '落ち着いた低めの声で、冷静に淡々と、標準の速さで',
+    'hiyori': '明るく温かく、弾むように、標準より少し速く',
+    'nagisa': '落ち着いて上品に、標準より少しゆっくり',
+    'akane': '元気に、張りをもってはきはきと、標準よりやや速く',
+    'hayate': 'さわやかに、歯切れよくテンポよく、標準よりやや速く',
+    'asahi': '温かく、頼もしく落ち着いて、標準より少しゆっくり',
+    'aoto': '冷静に淡々と、標準の速さで',
 }
 # What each says first in the video. No hour of the day and no post: it can be played at any time, and dispatchers and forecasters are licensed.
 GREETINGS = {

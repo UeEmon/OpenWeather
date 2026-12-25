@@ -185,9 +185,11 @@ class Requests(unittest.TestCase):
         self.assertIn('/v1beta/', path)
         self.assertEqual(part['text'], '羽田は晴れです。')  # the text is read aloud as it is
         self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS.format(manner=guides.MANNERS['nagisa']))
+        self.assertEqual(body['generationConfig']['seed'], providers.TTS_SEED)  # the voice must not change from one request to the next
+        self.assertEqual(len({v['gemini'] for v in guides.VOICES.values()}), len(guides.GUIDES))
 
     def test_the_chosen_voice_speaks(self):
-        for name, voice in (('gemini', 'Kore'), ('openai', 'nova')):
+        for name, voice in (('gemini', 'Laomedeia'), ('openai', 'nova')):
             providers.speak(name, 'あ', 'akane')
             sent = str(self.fake.requests[-1][1])
             self.assertIn(f"'{voice}'", sent)

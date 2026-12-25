@@ -50,6 +50,7 @@ KEYS = {
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
+TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
 TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、{manner}読み上げてください。数字と地名は、はっきり発音してください。'
 
 
@@ -516,7 +517,7 @@ def speak(provider, text, guide='hiyori'):
         response = client.models.generate_content(
             model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=instructions))])],
             config=types.GenerateContentConfig(
-                response_modalities=['AUDIO'],
+                response_modalities=['AUDIO'], seed=TTS_SEED,
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)))))
         note_usage('speech', provider, TTS_MODELS['gemini'], response.usage_metadata)
