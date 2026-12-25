@@ -46,6 +46,7 @@ class Store:
             db.execute('CREATE TABLE IF NOT EXISTS dataset(kind TEXT PRIMARY KEY, payload TEXT, fetched REAL, attempted REAL, '
                        'error TEXT, failures INTEGER NOT NULL DEFAULT 0, due REAL NOT NULL DEFAULT 0)')
             db.execute('CREATE TABLE IF NOT EXISTS setting(kind TEXT PRIMARY KEY, enabled INTEGER NOT NULL, interval INTEGER NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS source_key(kind TEXT PRIMARY KEY, value TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS typed_taf(owner INTEGER, station TEXT, payload TEXT NOT NULL, ends REAL NOT NULL, PRIMARY KEY(owner, station))')
 
     @contextlib.contextmanager
@@ -65,6 +66,8 @@ class Store:
     def change(self, kind, data):
         if kind not in SCHEDULED:
             raise ValueError('変更できないデータです。')
+        if isinstance(data, dict) and set(data) == {'key'} and 'own_key' in SOURCES[kind]:
+            return self.keep_key(kind, data['key'])
         if not isinstance(data, dict) or set(data) != {'enabled', 'interval_seconds'} or not isinstance(data['enabled'], bool):
             raise ValueError('enabledとinterval_secondsを指定してください。')
         low, high = (SOURCES[kind][f'{end}imum_collection_interval_seconds'] for end in ('min', 'max'))
@@ -73,6 +76,21 @@ class Store:
         with self.connect() as db:
             db.execute('INSERT INTO setting VALUES (?,?,?) ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled, interval=excluded.interval',
                        (kind, data['enabled'], data['interval_seconds']))
+            db.execute('UPDATE dataset SET due=0 WHERE kind=?', (kind,))
+
+    def key(self, kind):
+        """The operator's own key for a source, or None."""
+        with self.connect() as db:
+            row = db.execute('SELECT value FROM source_key WHERE kind=?', (kind,)).fetchone()
+        return row and row[0]
+
+    def keep_key(self, kind, value):
+        if not isinstance(value, str) or value and not (value.isascii() and value.isalnum() and 16 <= len(value) <= 128):
+            raise ValueError('キーの形が違います。英数字だけを、そのまま貼り付けてください。')
+        with self.connect() as db:
+            db.execute('DELETE FROM source_key WHERE kind=?', (kind,))
+            if value:
+                db.execute('INSERT INTO source_key VALUES (?,?)', (kind, value))
             db.execute('UPDATE dataset SET due=0 WHERE kind=?', (kind,))
 
     def due(self, now=None):
@@ -89,7 +107,7 @@ class Store:
         out = []
         for kind in SCHEDULED:
             fetched, failures, due = rows.get(kind, (None, 0, 0))
-            if self.setting(kind)[0] and now - (fetched or 0) > seconds and (not failures or due <= now):
+            if self.setting(kind)[0] and now - (fetched or 0) > max(seconds, SOURCES[kind].get('fresh_seconds', 0)) and (not failures or due <= now):
                 out.append(kind)
         return out
 
@@ -139,6 +157,9 @@ class Store:
                 info.update(state=state, enabled=enabled, interval_seconds=interval, fetched_at=utc(fetched), attempted_at=utc(attempted),
                             error=error, failures=failures, next_at=utc(due), min_seconds=source['minimum_collection_interval_seconds'],
                             max_seconds=source['maximum_collection_interval_seconds'])
+                if 'own_key' in source:
+                    own = self.key(kind)
+                    info.update(own_key={**source['own_key'], 'set': bool(own), 'hint': own and '…' + own[-4:]})
             elif source.get('by_file'):
                 fetched = rows.get(kind, (None,))[0]
                 info.update(state='by_file' if fetched else 'missing', fetched_at=utc(fetched))

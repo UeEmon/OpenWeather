@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from . import aip, routes, tac
+from . import aip, navwarn, routes, tac
 from .aip import child, local, words
 from .places import STATIONS
 
@@ -32,6 +32,7 @@ METARS, TAFS, SIGMETS = ('FYV00105', 'FYV00106', 'FYV00107', 'FYV00108'), ('FYV0
 class Found:
     def __init__(self, now):
         self.now, self.notams, self.features, self.weather, self.kml, self.unread = now, {}, {}, [], {}, 0
+        self.warnings, self.lost = [], 0  # navigational warnings, and how many of them could not be read
         self.took = False  # something was understood, even when it held nothing
 
 
@@ -58,13 +59,24 @@ def expand(name, raw, found, depth=0):
     elif aip.KML_NAME.search(name):
         found.kml[name], found.took = raw, True
     elif raw.lstrip()[:1] == b'{':
-        answer(json.loads(raw), found)
+        data = json.loads(raw)
+        if 'features' in data:
+            return warnings(navwarn.from_features(data, found.now), found)
+        answer(data, found)
     elif b'MassMessage' in raw[:4096]:
         message(raw, found, depth)
     elif b'AIXMBasicMessage' in raw[:4096]:
         aixm(io.BytesIO(raw), found)
+    elif (text := navwarn.decoded(raw)) and (read := navwarn.from_text(text, found.now))[0]:
+        warnings(read, found)
     else:
-        raise ValueError(f'{name}は、読み取れる形ではありません。SWIMで保存したノータムのZIPか、航空路のKML（4つ）を選んでください。')
+        raise ValueError(f'{name}は、読み取れる形ではありません。SWIMで保存したノータムのZIPか、航空路のKML（4つ）か、航行警報を保存したファイルを選んでください。')
+
+
+def warnings(read, found):
+    found.warnings += read[0]
+    found.lost += read[1]
+    found.took = True
 
 
 def answer(data, found):
@@ -260,6 +272,9 @@ def take(store, folder, files, now=None):
     if found.notams:
         saved = min(now, *(t for _, _, t in files))
         told.append(f'NOTAM: {len(found.notams)}件を読みました。今あるのは、期限切れと取り消しを除いて{len(keep_notams(store, found, saved))}件です。')
+    if found.warnings:
+        kept = navwarn.keep(store, found.warnings, found.lost, min(now, *(t for _, _, t in files)))
+        told.append(f'航行警報: {len(kept)}件を入れました。' + (f'読み取れなかったものが{found.lost}件あります。海上保安庁の画面で確かめてください。' if found.lost else ''))
     if found.unread:
         told.append(f'読み取れなかったものが{found.unread}件あります。SWIMの画面で確かめてください。')
     if not told:

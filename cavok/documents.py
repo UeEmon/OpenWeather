@@ -339,7 +339,7 @@ class Documents:
         collector.freshen(self.store, FRESH_SECONDS)
         charts.forget(FRESH_SECONDS)
         read = self.seen_by(did).read
-        notams, forecasts = read('notam'), (read('taf') or {}).get('forecasts') or {}
+        notams, warned, forecasts = read('notam'), read('navwarn'), (read('taf') or {}).get('forecasts') or {}
         bundle = flight.gather(read, status['request'])
         routes.refresh(self.root.parent / 'airways')
         for ending, words, way in flight.ways(status['request']):
@@ -353,7 +353,7 @@ class Documents:
         points = point.facts(bundle, found)
         bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points
         bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
-        svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle))
+        svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle), warnings=bundle['navwarns'])
         mapsvg.to_png(svg, folder / 'route.png')
 
         def keep(passages, result, checks, notices):
@@ -367,7 +367,7 @@ class Documents:
             write_json(folder / 'document.json', {
                 **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
                 'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
-                'notam_at': notams and notams['fetched_at'], 'tafs': {f['station']: forecasts[f['station']] for f in bundle['facts'] if f['type'] == 'TAF' and f['station'] in forecasts}, 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
+                'notam_at': notams and notams['fetched_at'], 'navwarn_at': warned and warned['fetched_at'], 'tafs': {f['station']: forecasts[f['station']] for f in bundle['facts'] if f['type'] == 'TAF' and f['station'] in forecasts}, 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
 
         keep([], None, [], [])  # everything but the explanations can be briefed from now on
         self.status(did, step='grounding', progress=None, early=True)

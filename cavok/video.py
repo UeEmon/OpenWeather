@@ -197,8 +197,9 @@ def points(s, document, chapter):
 
 
 def notams(s, document, chapter):
-    places = chapter['places']
-    w = (RIGHT - LEFT - 14 * (len(places) - 1)) / len(places)
+    places, warned = chapter['places'], chapter.get('warnings')
+    columns = len(places) + bool(warned)
+    w = (RIGHT - LEFT - 14 * (columns - 1)) / columns
     for i, p in enumerate(places):
         x, em = LEFT + i * (w + 14), (w - 40)
         s.rect(x, TOP, w, BOTTOM - TOP, CARD, 8)
@@ -215,6 +216,22 @@ def notams(s, document, chapter):
             s.text(x + 36, y + 72, f"{n['number']}　{' '.join(n['text'].split())}", 14, MUTED, em=(em - 18) / 14, rows=2)
         if p['more']:
             s.text(x + w - 18, TOP + 32, f"ほか{p['more']}件", 16, MUTED, 'end')
+    if warned:
+        x, em = LEFT + len(places) * (w + 14), w - 40
+        s.rect(x, TOP, w, BOTTOM - TOP, CARD, 8)
+        s.text(x + 18, TOP + 32, '航行警報', 23, bold=True, em=em / 23)
+        s.text(x + 18, TOP + 58, '経路の近くを通る時刻の前後1時間（日本時間）', 15, MUTED, em=em / 15)
+        for k, n in enumerate(warned['told']):
+            y, use = TOP + 76 + k * 180, n['uses'][0]
+            s.rect(x + 18, y, 6, 162, LEVELS[n['level']][1], 3)
+            s.text(x + 36, y + 22, n['what'], 21, bold=True, em=(em - 18) / 21)
+            s.text(x + 36, y + 47, n['place'], 16, em=(em - 18) / 16)
+            s.text(x + 36, y + 71, script.warning_period(use) or use['period'], 16, em=(em - 18) / 16)
+            s.text(x + 36, y + 95, use['lies'], 16, em=(em - 18) / 16)
+            s.text(x + 36, y + 119, n['number'], 14, MUTED, em=(em - 18) / 14)
+        if warned['more']:
+            s.text(x + w - 18, TOP + 32, f"ほか{warned['more']}件", 16, MUTED, 'end')
+        s.text(x + 18, BOTTOM - 14, '海しるAPIを利用。海上保安庁が保証したものではありません', 12, MUTED, em=em / 12)
 
 
 def moment(label, start):

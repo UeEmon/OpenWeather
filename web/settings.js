@@ -31,6 +31,13 @@ function source(kind, s) {
       try { sources(await api('sources/' + kind, {enabled: on.checked, interval_seconds: Math.round(+minutes.value) * 60})); } catch (error) { said.replaceChildren(failure(error)); }
     }}, '保存')), said);
   }
+  if (s.own_key && admin) {
+    const key = el('input', {type: 'password', autocomplete: 'off', placeholder: s.own_key.set ? '変更するときだけ入れる' : '未設定'}), told = el('div', {});
+    const send = async value => { try { sources(await api('sources/' + kind, {key: value})); } catch (error) { told.replaceChildren(failure(error)); } };
+    parts.push(el('label', {}, `${s.own_key.label}　${s.own_key.set ? `設定済み ${s.own_key.hint}` : '未設定'}`, key), el('p', {class: 'muted'}, s.own_key.note, ' ', link(s.own_key.url, 'キーの申し込み方')),
+      el('div', {class: 'row'}, el('button', {type: 'button', class: 'button', onclick: () => key.value.trim() && send(key.value.trim())}, '保存'),
+        s.own_key.set && el('button', {type: 'button', class: 'button plain', onclick: () => confirm(`${s.own_key.label}を消しますか。`) && send('')}, '消す')), told);
+  }
   parts.push(el('p', {class: 'credit'}, s.attribution, ...(s.terms_urls || []).map((u, i) => [' ', link(u, `利用条件${i + 1}`)])));
   return el('div', {class: 'stack', style: 'border-top:1px solid var(--line);padding-top:14px'}, parts);
 }

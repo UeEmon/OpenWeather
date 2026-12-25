@@ -135,7 +135,25 @@ def offered(view, lines, size=17):
     return ''.join(out + tags)
 
 
-def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None, offers=()):
+def warned(view, items, size=15):
+    """Areas of navigational warnings, each with its kind."""
+    out, tags, taken = [], [], []
+    for w in items:
+        for area in w['areas']:
+            xy = [view.xy(*p) for p in area['points']]
+            if len(xy) == 1:
+                out.append(f'<circle cx="{xy[0][0]:.1f}" cy="{xy[0][1]:.1f}" r="9" fill="#7a3fb0" fill-opacity=".5" stroke="#7a3fb0" stroke-width="2"/>')
+            else:
+                shape, fill = ('polygon', '#7a3fb0') if area['shape'] == 'area' else ('polyline', 'none')
+                out.append(f'<{shape} points="{" ".join("%.1f,%.1f" % p for p in xy)}" fill="{fill}" fill-opacity=".16" stroke="#7a3fb0" stroke-width="2.5" stroke-dasharray="9 5"/>')
+            x, y = (sum(v) / len(xy) for v in zip(*xy))
+            if 40 < x < view.w - 40 and 30 < y < view.h - 30 and all(abs(x - a) > 90 or abs(y - b) > size + 10 for a, b in taken):
+                taken.append((x, y))
+                tags.append(tag(x, y + size / 2, w['what'], size))
+    return ''.join(out + tags)
+
+
+def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, focus=None, offers=(), warnings=()):
     """(svg, templates of the layers that had at least one tile)."""
     ends = [(a['lat'], a['lon']) for a in bundle['airports'].values()]
     view = View(box or bounds(bundle['route'] + (bundle.get('back') or {'route': []})['route'] + ends + [p for _, points, _ in offers for p in points], 0.5, 4), width, height, zooms)
@@ -147,7 +165,7 @@ def route_map(bundle, width, height, layers, get, zooms, dark=False, box=None, f
             drawn.append(part)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" font-family="{FONT}" xml:lang="ja">'
             f'<rect width="{width}" height="{height}" fill="{"#17252e" if dark else "#d6e4ea"}"/>' + ''.join(drawn) + graticule(view, dark)
-            + offered(view, offers) + overlay(view, bundle, focus) + '</svg>'), used
+            + warned(view, warnings) + offered(view, offers) + overlay(view, bundle, focus) + '</svg>'), used
 
 
 def to_png(svg, path):

@@ -17,6 +17,7 @@ LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（約3分）'}
 CHARS_PER_SECOND = 6.5
 PLACES_SHOWN = 3  # on one slide
 NOTAMS_TOLD = {'short': 2, 'standard': 3}  # at one aerodrome
+WARNINGS_TOLD = {'short': 1, 'standard': 2}  # navigational warnings of the whole flight
 NUMBER = r'(?:FL)?[0-9０-９](?:[0-9０-９,.:/〜～+-]*[0-9０-９])?'
 UNIT = r'(?:hPa|mm/h|mm|kt/1,000ft|kt|ft|km|NM|海里|m(?![a-z])|℃|°|度|%|％|時間|時|分|秒|年|月|日|件|地点|枚)'
 FIGURE = re.compile(rf'\d+/\d+ \d+:\d+(?: JST)?|(?:{NUMBER}{UNIT}?)+')
@@ -37,6 +38,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
+- 航行警報は船のための情報である。材料の場所・種類・期間・経路との位置を言い、空域が制限されている、飛行に影響する、とは言わない。
 - 運航の可否を判断しない。起こり得ることとして述べる。気象状態はVMC・IMCで言い、VFR・IFR（飛行方式の名前）と言わない。VMCを「飛べる」と言い換えない。
 - 最も低くなる状態は「最低」と言い、「最悪」と言わない。
 - 聞いて分かる短い文にする。1文は50字まで。大事なことから言う。箇条書き・記号・かっこ・空港の4文字コード・電文の略号を書かない（VMC・IMC・TAF・SIGMET・NOTAM・ILS・VOR・DME・PAPIは書いてよい）。
@@ -187,6 +189,30 @@ def notam_words(places):
     return out
 
 
+def warnings(document, most):
+    """{'told', 'more'} of the navigational warnings on the way, or None when there is none to tell."""
+    listed = document.get('navwarns') or []
+    return {'told': listed[:most], 'more': len(listed) - most if len(listed) > most else 0} if listed else None
+
+
+def warning_period(use):
+    if use['from'] is None or use['to'] is None:
+        return ''
+    return ('予備の日時の' if use['reserve'] else '') + (taf.span(use['from'], use['to']) if use['to'] - use['from'] < 7 * 86400 else f"{taf.label(use['from'])}から{taf.label(use['to'])}まで".replace(' JST', ''))
+
+
+def warning_words(held):
+    out = ['経路の近くの航行警報です。']
+    for w in held['told']:
+        use, place = w['uses'][0], re.sub('[−-]', 'と', w['place'])
+        way = '往路' if use['words'] == '往路' else '復路' if use['words'] == '復路' else '計画の経路'
+        out.append(f"{place + 'の' if place else ''}{w['what']}で、" + (f"{warning_period(use)}です。" if warning_period(use) else '期間は原文で確かめてください。' if use['from'] is None else '終わりの時刻の指定はありません。')
+                   + (f'{way}が、その区域を通ります。' if use['distance_nm'] == 0 else f"{way}から約{max(1, round(use['distance_nm']))}NMです。"))
+    if held['more']:
+        out.append(f"ほかに{held['more']}件あります。")
+    return out
+
+
 def chapters(document, length):
     """[{id, title, kind, seconds, plain: sentences from data, notes: the document's own explanation, chart(s), point(s)}]"""
     result, req = document['result'], document['request']
@@ -204,13 +230,15 @@ def chapters(document, length):
     if back := req.get('return'):
         stays.append(f"復路は、{int(back['etd'][5:7])}月{int(back['etd'][8:10])}日の{clock(back['etd'])}に出発し、{clock(back['eta'])}に到着します。")
     notices = notams(document, NOTAMS_TOLD[length])
+    warned = warnings(document, WARNINGS_TOLD[length])
+    fuller = notices or warned  # one more chapter, so that the others are shorter
     systems = pressure.told(document, *((2, 1) if short else ()))
-    add('overview', 'overview', '全体の見通し', (14 if notices else 16) if short else 24,
+    add('overview', 'overview', '全体の見通し', (14 if fuller else 16) if short else 24,
         [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", *stays, result['headline']],
         result['summary'])
     if short:
         if systems and 'chart:surface-now' in pictures:
-            add('weather', 'weather', '高気圧と低気圧', 14 if notices else 18, systems, charts=[pictures['chart:surface-now']])
+            add('weather', 'weather', '高気圧と低気圧', 14 if fuller else 18, systems, charts=[pictures['chart:surface-now']])
     else:
         shown = [pictures[i] for i in ('chart:surface-now', 'chart:satellite', 'chart:radar') if i in pictures][:2]
         if shown:
@@ -219,7 +247,7 @@ def chapters(document, length):
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
-        add('points', 'points', '注意すること', (20 if back or notices else 30) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
+        add('points', 'points', '注意すること', (20 if back or fuller else 30) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
             [f"{p['when']} {p['impact']} {p['check']}" for p in points], points=points)
     else:
         for n, p in enumerate(points, 1):
@@ -231,13 +259,15 @@ def chapters(document, length):
     for n in range(0, len(roles), PLACES_SHOWN):
         part = roles[n:n + PLACES_SHOWN]
         title = '出発地・到着地の予報' if len(roles) <= PLACES_SHOWN else '各地の予報 ' + '・'.join(ROLES[r] for r in part)
-        add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, (22 if notices else 26) if short else 42, [w for r in part for w in airport_words(document, r)],
+        add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, (22 if fuller else 26) if short else 42, [w for r in part for w in airport_words(document, r)],
             [] if short else [f'{ROLES[r]}の{names[r]}: {said[r]}' for r in part if r in said], roles=part)
-    if notices:
-        add('notams', 'notams', '出発地・到着地のNOTAM', 20 if short else 32, notam_words(notices),
-            [f"{ROLES[p['role']]}の{p['name']}、{n['what']}のoriginal: {' '.join(n['text'].split())[:240]}" for p in notices for held in p['told'] for n in held[:2]], places=notices)
+    if fuller:
+        title = 'NOTAMと航行警報' if notices and warned else '出発地・到着地のNOTAM' if notices else '航行警報'
+        add('notams', 'notams', title, ((20 if notices else 0) + (10 if warned else 0)) if short else (32 if notices else 0) + (20 if warned else 0),
+            [*(notam_words(notices) if notices else []), *(warning_words(warned) if warned else [])],
+            [f"{ROLES[p['role']]}の{p['name']}、{n['what']}のoriginal: {' '.join(n['text'].split())[:240]}" for p in notices or [] for held in p['told'] for n in held[:2]], places=notices or [], warnings=warned)
     for ending, words, _ in ways(req):
-        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and notices else 14 if back or notices else 18) if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
+        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14 if back or fuller else 18) if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
     out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [CLOSING if notices else 'NOTAMの内容は、この動画に入っていません。' + CLOSING], 'notes': [], 'fixed': True})
     return out
 
