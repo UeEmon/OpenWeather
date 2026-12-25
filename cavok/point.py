@@ -355,7 +355,7 @@ def facts(bundle, charts):
                 now = f"地点の降水は{read['close']}" if read['close'] else '地点に降水は描かれていません（遠い海上の弱い雨は写らないことがあります）'
                 tell('precipitation', label, now + (f"。約{AROUND_KM}km以内の最大は{read['around']}" if read['around'] and read['around'] != read['close'] else ''), c['id'])
             elif kind == 'satellite':
-                tell('cloud_high', label, '印の濃淡で雲の層を見ます。最も明るければ高層の雲か厚い雲、中くらいなら中層の雲、海面や地面に近い暗さなら低層の雲か雲のない所です', c['id'])
+                tell('cloud_high', label, '印の濃淡で雲の層を見ます。最も明るければ高層の雲か積乱雲、次に明るければ中層の雲、暗ければ低層の雲か雲のない所です', c['id'])
         model = models.get(role)
         for item, text in (model_lines(model['hours']) if model and model['available'] else {}).items():
             tell(item, '数値予報（Open-Meteo）', text)

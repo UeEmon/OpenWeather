@@ -70,7 +70,7 @@ def catalogue():
     page = BOSAI + 'weather_map/'
     add('surface', 'now', '地上天気図', '高・低気圧と前線の位置。実況と、24・48時間後の予想です。', page, 30,
         [{'key': k, 'label': label, 'kind': 'surface', 'index': i} for i, (k, label) in enumerate((('now', '実況'), ('ft24', '24時間予想'), ('ft48', '48時間予想')))])
-    add('satellite', 'now', '気象衛星ひまわり', '赤外は濃淡が雲頂の温度を表し、最も明るい所が高層の雲か厚い雲、中くらいが中層、海面や地面に近い暗さが低層の雲です。可視は厚い雲ほど白く写ります（夜は写りません）。水蒸気は上空の湿りと乾きを見ます。', BOSAI + 'map.html#contents=himawari', 30,
+    add('satellite', 'now', '気象衛星ひまわり', '赤外は濃淡が雲頂の温度を表し、最も明るい所が高層の雲か積乱雲、次に明るい所が中層の雲、暗い所が低層の雲です。可視は厚い雲ほど白く写ります（夜は写りません）。水蒸気は上空の湿りと乾きを見ます。', BOSAI + 'map.html#contents=himawari', 30,
         [tiles(k, label, f'sat/{band}') for k, label, band in (('b13', '赤外', 'B13/TBB'), ('b03', '可視', 'B03/ALBD'), ('b08', '水蒸気', 'B08/TBB'), ('rep', 'カラー', 'REP/ETC'), ('snd', '雲頂強調', 'SND/ETC'))])
     nowcast = 'の1時間後までの予想。色がなければ、対象の区域はありません。色の意味は元のページの凡例で確かめてください。'
     add('radar', 'now', 'レーダー 降水の強さ', '今の降水と、1時間後の予想です。色の意味は元のページの凡例で確かめてください。', BOSAI + 'nowc/', 30, [tiles('now', '実況', 'hrpns'), tiles('ft60', '60分後', 'hrpns', 60)])
