@@ -155,7 +155,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
           '低気圧・前線・上空の寒気の動きと、注意する時間帯を文章でつかみます。一般の天気予報向けの資料です。',
           [('https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', None, None)], '図の読み方を、予報官の説明と合わせるため', now, 'text')
     out.append({'id': 'chart:satellite', 'name': '気象衛星ひまわり 赤外画像', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'map.html#contents=himawari',
-                'what': '雲の広がり。白いほど雲頂が高く冷たい', 'how': '経路にかかる雲域を探し、天気図の前線や低気圧と重ねます。低い雲や霧は写りにくい画像です。',
+                'what': '雲の広がりと雲頂の高さ。濃淡は雲頂の温度を表す', 'how': '最も明るい所は高層の雲か雲頂の高い厚い雲、中くらいの濃さは中層の雲、海面や地面に近い暗さは低層の雲です。薄い高層の雲は中層の雲と同じ濃さに見え、低層の雲と霧は見分けにくいため、電文の雲の高さと比べます。',
                 'why': '経路にかかる雲域を見るため', 'target': now, 'tiles': 'satellite'})
     out.append({'id': 'chart:radar', 'name': 'レーダー 降水の強さ', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'nowc/',
                 'what': '今の降水の強さと場所', 'how': '経路と空港の周りの強い降水を、避ける範囲として確かめます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
@@ -262,7 +262,7 @@ def spots(bundle, now):
         point.shows(point.SURFACE, point.SURFACE_FRAME, *where) and add('surface', '地上気圧・降水量・風の予想図', BOSAI + 'numericmap/#type=nwp', '印が地点。実線は気圧、破線は前12時間の降水量（mm）、矢羽は地上（海上）の風の予想',
             '印に近い矢羽の軸の向きが風の吹いてくる方向で、短い羽根が5kt、長い羽根が10kt、三角の旗が50ktです。矢羽の間は、周りの矢羽と等圧線の間隔から読みます。',
             sorted(found, key=lambda c: (abs(c[2] - middle), -c[1])), width=point.SURFACE_WIDTH)
-        for kind, title, page, what, how in (('satellite', '気象衛星ひまわり 赤外画像', 'map.html#contents=himawari', '地点の周りの、今の雲。白いほど雲頂が高く冷たい', '地点の雲が白く厚いか、灰色の低い雲か、雲がないかを見ます。低い雲や霧は写りにくい画像です。'),
+        for kind, title, page, what, how in (('satellite', '気象衛星ひまわり 赤外画像', 'map.html#contents=himawari', '地点の周りの、今の雲。濃淡は雲頂の温度を表す', '最も明るい所は高層の雲か雲頂の高い厚い雲、中くらいの濃さは中層の雲、海面や地面に近い暗さは低層の雲です。低層の雲と霧は、雲のない所と見分けにくい画像です。'),
                                                     ('radar', 'レーダー 降水の強さ', 'nowc/', '地点の周りの、今の降水の強さ', '地点へ近づく降水がないかを見ます。陸から遠い海上の弱い雨は、写らないことがあります。')) if near else ():
             add(kind, title, BOSAI + page, what, how, target=now, tiles=kind)
     return out
