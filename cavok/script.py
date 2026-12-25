@@ -11,6 +11,7 @@ import re
 from . import point, providers, units
 from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
+from .guides import GREETINGS, tone
 
 LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（約3分）'}
 CHARS_PER_SECOND = 6.5
@@ -231,8 +232,14 @@ def plain(chapter):
     return out
 
 
-def write(document, length, writer='none', checker='none', generate=providers.generate_json):
-    """(chapters with 'text', {'by', 'checked', 'note'})."""
+def write(document, length, writer='none', checker='none', generate=providers.generate_json, guide='hiyori'):
+    """(chapters with 'text', {'by', 'checked', 'note'}). The guide says a greeting first and, when an AI words the script, speaks in their own way."""
+    listed, about = _write(document, length, writer, checker, generate, guide)
+    listed[0]['text'] = GREETINGS[guide] + listed[0]['text']
+    return listed, about
+
+
+def _write(document, length, writer, checker, generate, guide):
     listed = chapters(document, length)
     for c in listed:
         c['text'] = plain(c)
@@ -251,7 +258,7 @@ def write(document, length, writer='none', checker='none', generate=providers.ge
             # A cheaper model may write the first draft when another AI checks it; the usual one puts right what they find.
             draft = providers.SCRIPT_MODELS.get(writer) if attempt == 0 and checker != 'none' else None
             parts = ['材料:\n' + task] + (['前回の原稿と指摘です。指摘に当たる所を直し、全ての章を書き直してください。\n' + json.dumps(feedback, ensure_ascii=False)] if feedback else []) + ['章ごとの読み原稿を書いてください。']
-            texts, model = generate(writer, SYSTEM, parts, form, 'video_script', **({'model': draft} if draft else {}))
+            texts, model = generate(writer, SYSTEM + '\n\n' + tone(guide), parts, form, 'video_script', **({'model': draft} if draft else {}))
             found, checked = problems(texts, material), None
             if not found and checker != 'none':
                 compare = [{'chapter': k, 'material': c['plain'] + c['notes'], 'script': fill(texts[k], values)} for k, (c, values) in material.items()]

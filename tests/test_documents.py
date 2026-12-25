@@ -406,7 +406,8 @@ class EndToEnd(Running):
             entries = [ask(anyone), ask(same)]
         self.assertEqual([e['who'] for e in entries], ['aoto', 'nagisa'])
         self.assertIn('「なぎさ」', sent[1])
-        self.assertEqual(sent[0].replace('あおと', 'なぎさ'), sent[1])  # nothing but the name differs
+        self.assertEqual(sent[0].replace('あおと', 'なぎさ').replace(guides.STYLES['aoto'], guides.STYLES['nagisa']), sent[1])  # nothing but the name and the way of speaking differs
+        self.assertIn(guides.STYLES['nagisa'], sent[1])
         self.assertEqual(feedback.part(self.app.documents.read(same), 'answer-' + entries[1]['at'])[0], 'なぎさの回答「霧は?」')
 
     def test_a_document_from_before_the_guides_gets_one_for_good(self):
@@ -530,10 +531,10 @@ class EndToEnd(Running):
                 self.app.documents.film(*self.app.documents.jobs.get_nowait()[1:])
         self.assertEqual((make.call_args[0][2], make.call_args[0][-1]), ('gemini', 'asahi'))
         spoken = []
-        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, voice: spoken.append(voice) or bytes(48000)), mock.patch.object(speech.providers, 'available', return_value=['gemini']):
+        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, guide: spoken.append(guide) or bytes(48000)), mock.patch.object(speech.providers, 'available', return_value=['gemini']):
             document, folder = documents.read_json(self.app.documents.folder(did) / 'document.json'), self.app.documents.folder(did)
             video.make(document, folder, 'gemini', 'short', guide='asahi')
-        self.assertEqual(set(spoken), {guides.VOICES['asahi']['gemini']})
+        self.assertEqual(set(spoken), {'asahi'})
 
     def test_a_video_is_made_checked_and_described(self):
         did = self.made()

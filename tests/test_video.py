@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import places, providers, script, speech, video
+from cavok import guides, places, providers, script, speech, video
 
 CHAPTERS = [{'id': 'overview', 'kind': 'overview', 'title': '全体の見通し', 'seconds': 20, 'plain': ['羽田を13:50に出発し、秋田に15:00に到着します。'], 'notes': ['視程2000mの予報です。']},
             {'id': 'summary', 'kind': 'summary', 'title': '確認', 'seconds': 12, 'plain': [script.CLOSING], 'notes': [], 'fixed': True}]
@@ -14,17 +14,24 @@ CHAPTERS = [{'id': 'overview', 'kind': 'overview', 'title': '全体の見通し'
 
 class Script(unittest.TestCase):
     def write(self, texts, issues=()):
-        self.calls, texts, issues = [], iter(texts), iter(issues)
+        self.calls, self.systems, texts, issues = [], {}, iter(texts), iter(issues)
 
         def generate(provider, system, parts, schema, name, model=None):
             self.calls.append((provider, parts, model))
+            self.systems[name] = system
             answer = next(texts if name == 'video_script' else issues)
             if isinstance(answer, Exception):
                 raise answer
             return ({'overview': answer} if name == 'video_script' else {'issues': [{'chapter': 'overview', 'problem': p} for p in answer]}), 'model'
         with mock.patch.object(script, 'chapters', lambda *_: [dict(c) for c in CHAPTERS]):
-            listed, about = script.write({}, 'short', 'claude', 'gemini', generate)
-        return listed[0]['text'], about, listed
+            listed, about = script.write({}, 'short', 'claude', 'gemini', generate, 'akane')
+        self.assertTrue(listed[0]['text'].startswith(guides.GREETINGS['akane']))
+        return listed[0]['text'].removeprefix(guides.GREETINGS['akane']), about, listed
+
+    def test_the_guide_words_the_script_and_only_that(self):
+        self.write(['{{overview_1}}に出るよ！'], [[]])
+        self.assertIn(guides.STYLES['akane'], self.systems['video_script'])
+        self.assertEqual(self.systems['video_check'], script.CHECK)
 
     def test_the_code_puts_the_figures_in(self):
         text, about, listed = self.write(['羽田を{{overview_1}}に出て、秋田は{{overview_3}}の予報です。'], [[]])
@@ -58,6 +65,13 @@ class Script(unittest.TestCase):
 
 
 class Voice(unittest.TestCase):
+    def test_every_guide_has_a_way_of_speaking(self):
+        for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS):
+            self.assertEqual((set(told), len(set(told.values()))), (set(guides.GUIDES), len(guides.GUIDES)))
+        for who, name in guides.GUIDES.items():
+            self.assertIn(f'AIの{name}', guides.GREETINGS[who])
+            self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
+
     def test_abbreviations_are_read_as_words(self):
         for written, read in (('12/23 15:00 JSTのもの', 'ジュウニガツニジュウサンニチ、ヒトゴウマルマルのもの'), ('5,000ftの風は10kt', 'ゴセンフィートの風はジュウノット'), ('-3℃', 'マイナスサン度'),
                               ('3/9地点', 'キュウ地点のうちサン地点'), ('24日03:00〜07:30', 'ニジュウヨッカ、マルサンマルマルからマルナナサンマル'), ('0.2mm/h', 'ゼロテンフタミリ毎時'), ('雲量は80%', '雲量はハチジュウパーセント'),

@@ -50,7 +50,7 @@ KEYS = {
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
-TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、落ち着いた明瞭な口調で、やや速めに読み上げてください。'
+TTS_INSTRUCTIONS = '日本語の航空気象ブリーフィングを、{manner}読み上げてください。数字と地名は、はっきり発音してください。'
 
 
 def writing(provider, quality):
@@ -493,15 +493,15 @@ def wav_bytes(pcm, rate, channels=1, width=2):
     return out.getvalue()
 
 
-def speak(provider, text, voice=None):
-    """Return WAV bytes of synthetic speech for text. voice: a name the provider knows, else that of the first guide."""
+def speak(provider, text, guide='hiyori'):
+    """Return WAV bytes of synthetic speech for text, in the voice and manner of this guide."""
     need(provider)
-    voice = voice or next(iter(guides.VOICES.values()))[provider]
+    voice, instructions = guides.VOICES[guide][provider], TTS_INSTRUCTIONS.format(manner=guides.MANNERS[guide])
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(
             model=TTS_MODELS['openai'], voice=voice, input=text,
-            instructions=TTS_INSTRUCTIONS, response_format='wav')
+            instructions=instructions, response_format='wav')
         raw, tell = response.read(), _meter.get()
         if tell:  # no tokens are reported; it is paid by the length, 24,000 samples of two bytes a second
             tell({'step': 'speech', 'provider': provider, 'model': TTS_MODELS['openai'], 'input': 0, 'cached': 0, 'written': 0, 'output': 0, 'seconds': max(0, len(raw) - 44) / 48000})
@@ -514,7 +514,7 @@ def speak(provider, text, voice=None):
         client = genai.Client(api_key=api_key('gemini'), http_options=types.HttpOptions(
             api_version='v1beta', retry_options=types.HttpRetryOptions(attempts=5, initial_delay=RETRY_SECONDS, max_delay=60)))
         response = client.models.generate_content(
-            model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=TTS_INSTRUCTIONS))])],
+            model=TTS_MODELS['gemini'], contents=[types.Content(role='user', parts=[types.Part(text=text, speech_metadata=types.SpeechMetadata(style=instructions))])],
             config=types.GenerateContentConfig(
                 response_modalities=['AUDIO'],
                 speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(

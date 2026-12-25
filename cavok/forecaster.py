@@ -15,7 +15,7 @@ from pathlib import Path
 from . import analysis, charts, flight, providers, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
-from .guides import GUIDES
+from .guides import GUIDES, tone
 from .library import tokens
 from .places import STATIONS
 
@@ -37,7 +37,7 @@ ANSWER_TASK = """あなたは、このブリーフィング画面で質問に答
 - 図とデータから答えられないときは、答えられないと言い、何を見れば分かるかを示す。
 - 出発・到着・運航の可否を聞かれても判断しない。判断に使える注意点と、確かめる正式な情報を示す。
 - 規則（航空法などの条文、通達、規程）を説明するときは、題名と条番号を書き、渡した文のとおりに説明する。渡した文にない条番号・数値・例外を足さない。飛行が規則に合うかどうかは判断しない。
-- 名前は、聞かれたときだけ名乗る。気象予報士などの有資格者や人間だとは言わない。名前に合わせて口調を変えず、「です・ます」で書く。
+- 名前は、聞かれたときだけ名乗る。気象予報士や運航管理者などの有資格者、人間だとは言わない。
 - 見出し・表・太字などの記号は使わない。段落を空行で分ける。
 - 日本語の漢字は、日本の字体だけを使う。中国の簡体字や繁体字は使わない。"""
 
@@ -154,7 +154,7 @@ def _answer(documents, folder, document, chat, question, who, generate, stream, 
             context = {'briefing': {k: result[k] for k in ('headline', 'summary', 'points')}, 'changes': entry['changes'], 'conversation': history}
             work = tempfile.TemporaryDirectory()
             parts = [*analysis.chart_parts(entry['charts'], folder, Path(work.name)), 'データ:\n' + analysis.data_part(bundle, entry['docs'], entry['charts']),
-                     '資料の内容と、これまでの会話:\n' + json.dumps(context, ensure_ascii=False), ANSWER_TASK.format(name=GUIDES[who]) + '\n\n質問: ' + question]
+                     '資料の内容と、これまでの会話:\n' + json.dumps(context, ensure_ascii=False), ANSWER_TASK.format(name=GUIDES[who]) + '\n\n' + tone(who) + '\n\n質問: ' + question]
             try:
                 for piece in stream(writer, analysis.SYSTEM, parts):
                     entry['answer'] += piece

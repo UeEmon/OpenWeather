@@ -1,6 +1,6 @@
 import {el} from './common.js';
 
-// The six who brief. Each document has one, who answers its questions and speaks its video; the server prepares every answer the same way.
+// The six who brief. Each document has one, who answers its questions and speaks its video, each in their own way of speaking (cavok/guides.py); what is looked up is the same.
 // The keys and names are those of GUIDES in cavok/guides.py; each has a square picture web/<key>.jpg, shown in a circle around the face.
 export const GUIDES = {
   hiyori: {name: 'ひより', manner: '明るく親しみやすい'},

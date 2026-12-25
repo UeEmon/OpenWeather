@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 
 from . import script, speech
 from .flight import ROLES, feet, jst, ways, when_of
-from .guides import GUIDES, VOICES
+from .guides import GUIDES
 from .mapsvg import FONT
 from .taf import JST
 
@@ -330,7 +330,7 @@ def captions(text):
     """Caption lines: one sentence at a time, long ones cut at a comma, never inside a word or a figure."""
     columns = lambda t: measure(t) * 2
     out = []
-    for sentence in (s for s in re.split(r'(?<=。)', text) if s.strip()):
+    for sentence in (s for s in re.split(r'(?<=[。！？])', text) if s.strip()):
         pieces = re.findall(r'[^、]+、?', sentence) if columns(sentence) > CAPTION_COLUMNS else [sentence]
         line = ''
         for piece in pieces:
@@ -392,12 +392,12 @@ def check(path, seconds):
 
 
 def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None, guide='hiyori'):
-    """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, guide: whose voice it is."""
+    """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, guide: who speaks it."""
     kept = folder / 'speech'  # the script and the finished speech stay until the video is done, so another try goes on from there
     kept.mkdir(exist_ok=True)
     progress('writing')
     draft = kept / f'script-{length}.json'
-    listed, about = json.loads(draft.read_text(encoding='utf-8')) if draft.exists() else script.write(document, length, writer, checker)
+    listed, about = json.loads(draft.read_text(encoding='utf-8')) if draft.exists() else script.write(document, length, writer, checker, guide=guide)
     if not about['note']:
         draft.write_text(json.dumps([listed, about], ensure_ascii=False), encoding='utf-8')
     credit = f"{about['by']['label']}（{about['by']['model']}）" + (f"、確認 {about['checked']}" if about['checked'] else '') if about['by'] else 'データから規則で作成'
@@ -405,7 +405,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     wav, made = folder / 'narration.wav', []
     try:
         progress('speaking', 0, len(listed))
-        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), voice=VOICES[guide].get(voice)), lambda n: progress('speaking', n, len(listed)))
+        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), guide=guide), lambda n: progress('speaking', n, len(listed)))
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'

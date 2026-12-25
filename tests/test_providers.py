@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import batches, providers, speech
+from cavok import batches, guides, providers, speech
 from tests.fake_ai import WAV, FakeAI
 
 SCHEMA = {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'note': {'type': 'string'}}, 'required': ['ok', 'note'], 'additionalProperties': False}
@@ -179,20 +179,22 @@ class Requests(unittest.TestCase):
                 self.assertTrue(providers.generate_json(name, 'system', ['x'], SCHEMA)[0]['ok'])
 
     def test_gemini_speech(self):
-        self.assertEqual(providers.speak('gemini', '羽田は晴れです。'), WAV)
+        self.assertEqual(providers.speak('gemini', '羽田は晴れです。', 'nagisa'), WAV)
         path, body = self.fake.requests[-1]
         part = body['contents'][0]['parts'][0]
         self.assertIn('/v1beta/', path)
         self.assertEqual(part['text'], '羽田は晴れです。')  # the text is read aloud as it is
-        self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS)
+        self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS.format(manner=guides.MANNERS['nagisa']))
 
     def test_the_chosen_voice_speaks(self):
-        for name, voice in (('gemini', 'Kore'), ('openai', 'marin')):
-            providers.speak(name, 'あ', voice)
-            self.assertIn(f"'{voice}'", str(self.fake.requests[-1][1]))
-        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, voice: voice.encode()):
+        for name, voice in (('gemini', 'Kore'), ('openai', 'nova')):
+            providers.speak(name, 'あ', 'akane')
+            sent = str(self.fake.requests[-1][1])
+            self.assertIn(f"'{voice}'", sent)
+            self.assertIn(guides.MANNERS['akane'], sent)
+        with mock.patch.object(speech, 'synthesize', side_effect=lambda engine, text, guide: guide.encode()):
             folder = self.picture.parent / 'voices'
-            self.assertEqual([speech.keeping(folder, voice=v)('gemini', '一') for v in ('Kore', 'Orus', 'Kore')], [b'Kore', b'Orus', b'Kore'])
+            self.assertEqual([speech.keeping(folder, guide=g)('gemini', '一') for g in ('akane', 'aoto', 'akane')], [b'akane', b'aoto', b'akane'])
 
     def test_a_voice_that_is_no_longer_served_is_not_offered(self):
         with mock.patch.object(providers, 'api_key', return_value='k'), mock.patch.dict(providers.TTS_MODELS, openai='gpt-4o-mini-tts'):
