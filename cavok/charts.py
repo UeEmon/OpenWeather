@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -322,10 +323,46 @@ def tile_chart(chart, bundle, path, get):
     return valid, valid, mapsvg.GSI in used, reading
 
 
+ISSUED = re.compile(r'(\d{4})年(\d{1,2})月(\d{1,2})日(\d{1,2})時(?:(\d{1,2})分)?発表')
+
+
+def told_issue(text):
+    """The time of issue that a document of JMA gives in its heading (Japan time), or None. The file itself is put on the server later."""
+    m = ISSUED.search(re.sub(r'\s', '', unicodedata.normalize('NFKC', text[:200])))
+    try:
+        return dt.datetime(*(int(v or 0) for v in m.groups()), tzinfo=taf.JST).timestamp() if m else None
+    except ValueError:
+        return None
+
+
+def when(entry):
+    """The time of a chart in words. Where only the time of the file is known, it is not called the time of issue."""
+    if entry['valid_jst']:
+        return f"対象 {entry['valid_jst']}"
+    return f"{'気象庁の更新' if entry.get('by_file') else '発表'} {entry['issued_jst']}"
+
+
+def printed(entry):
+    """What the dates printed on a chart mean, for the AI: most charts are in UTC, the surface maps in Japan time, and some sheets hold two times."""
+    base, valid = entry.get('issued'), entry.get('valid')
+    if not base or not valid or 'tiles' in entry or entry.get('spot') or entry['id'] in ('chart:satellite', 'chart:radar'):
+        return ''
+    if entry['id'].startswith('chart:surface-'):
+        at = dt.datetime.fromtimestamp(valid, taf.JST)
+        return f'図の左上に印刷された日時（{at.day}日{at.hour:02d}時）は日本時間で、9時間を足さない。'
+    both = lambda t: f"{dt.datetime.fromtimestamp(t, dt.timezone.utc):%d%H%M}UTC＝日本時間 {taf.label(t).removesuffix(' JST')}"
+    if entry['id'].startswith(('chart:forecast-vorticity', 'chart:forecast-500')):
+        ahead = round((valid - base) / H)
+        first = 12 if ahead <= 24 else 36
+        sides = '、'.join(f'{side}の列は{h}時間後（{both(base + h * H)}）' for side, h in (('左', first), ('右', first + 12)))
+        return f"図に印刷された日時は世界時（UTC）。1枚に2つの時刻があり、{sides}。対象時刻の図は{'左' if ahead == first else '右'}の列。"
+    return f'図に印刷された日時は世界時（UTC）で、対象時刻は {both(valid)}。'
+
+
 def fetch_one(chart, bundle, folder, name, get):
     entry = {k: chart[k] for k in ('id', 'name', 'group', 'level', 'page', 'what', 'how', 'why')}
     entry.update(available=False, credit=f"出典：気象庁ホームページ（{chart['page']}）")
-    base = valid = None
+    base = valid = told = None
     if where := chart.get('spot'):
         entry['spot'] = where
     try:
@@ -354,13 +391,15 @@ def fetch_one(chart, bundle, folder, name, get):
                     entry['available'] = True
                     if chart['id'] == 'chart:discussion':
                         entry['text'] = pdf_text(raw)
+                        told = told_issue(entry['text'])
                         entry['drawing'] = drawing(raw, entry['text'], folder / name)
                     break
     except (OSError, ValueError, KeyError, struct.error, subprocess.SubprocessError) as exc:
         logging.warning('chart %s failed: %s', chart['id'], type(exc).__name__)
         entry['available'] = False
     if entry['available']:
-        entry.update(file=name, issued_jst=taf.label(base) if base else None, valid_jst=taf.label(valid) if valid else None,
+        # 'issued' stays the time of the file, which latest.py compares; the words give the time the document itself tells.
+        entry.update(file=name, issued_jst=taf.label(told or base) if base else None, by_file=chart.get('verify') == 'text' and not told, valid_jst=taf.label(valid) if valid else None,
                      issued=base, valid=valid, target_jst=taf.label(chart['target']), gap_hours=round((valid - chart['target']) / H, 1) if valid else None)
     else:
         entry['note'] = '取得できませんでした。提供元のページで確認してください。'

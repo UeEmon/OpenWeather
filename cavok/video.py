@@ -11,7 +11,7 @@ import re
 import subprocess
 from xml.sax.saxutils import escape
 
-from . import script, speech
+from . import charts, script, speech
 from .flight import ROLES, feet, jst, ways, when_of
 from .guides import GUIDES
 from .mapsvg import FONT
@@ -146,7 +146,7 @@ class Slide:
 
 
 def shown(chart):
-    return chart['name'] + (f"　対象 {chart['valid_jst']}" if chart['valid_jst'] else f"　発表 {chart['issued_jst']}")
+    return f"{chart['name']}　{charts.when(chart)}"
 
 
 def overview(s, document, chapter):
@@ -183,9 +183,9 @@ def overview(s, document, chapter):
 
 
 def weather(s, document, chapter):
-    charts = chapter['charts']
-    w = (RIGHT - LEFT - 16 * (len(charts) - 1)) / len(charts)
-    for i, c in enumerate(charts):
+    pictures = chapter['charts']
+    w = (RIGHT - LEFT - 16 * (len(pictures) - 1)) / len(pictures)
+    for i, c in enumerate(pictures):
         s.picture(c['file'], LEFT + i * (w + 16), TOP, w, BOTTOM - TOP, shown(c), c['credit'])
 
 
