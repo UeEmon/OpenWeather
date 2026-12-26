@@ -83,6 +83,22 @@ class Overhead(unittest.TestCase):
         self.assertIn('乱気流: 乱れます。', listed['route']['notes'])
         self.assertTrue(any('鉛直シアー' in t for t in listed['route']['plain']))
 
+    def test_the_notices_come_after_the_whole_weather(self):
+        document = self.document(study())
+        point = lambda title, *refs: {'level': 'warning', 'title': title, 'when': '', 'analysis': '', 'impact': '', 'check': '', 'attention_ids': [], 'facts': list(refs), 'charts': [], 'docs': []}
+        document['result']['points'] = [point('滑走路の閉鎖', 'notam:H0001-26'), point('霧', 'judge:arrival', 'notam'), point('射撃', 'navwarn:26-1')]
+        with mock.patch.object(script, 'warnings', lambda *_: {'told': [], 'more': 1}):
+            standard, short = script.chapters(document, 'standard'), script.chapters(document, 'short')
+            document['result']['points'] = document['result']['points'][:1]
+            alone = script.chapters(document, 'short')
+        ids = [c['id'] for c in standard]
+        self.assertEqual(ids[:3] + ids[-6:], ['overview', 'aloft', 'air', 'airports', 'route', 'notams', 'point2', 'point3', 'summary'])
+        self.assertEqual([(c['title'], c['number']) for c in standard if c['kind'] == 'point'], [('霧', (1, 3)), ('滑走路の閉鎖', (2, 3)), ('射撃', (3, 3))])
+        self.assertEqual([c['id'] for c in short][-6:], ['points', 'airports', 'route', 'notams', 'points_notices', 'summary'])
+        self.assertLessEqual(sum(c['seconds'] for c in short), 120)
+        self.assertEqual([c['title'] for c in alone][-3:-1], ['航行警報', 'NOTAMと航行警報の注意点'])
+        self.assertNotIn('注意すること', [c['title'] for c in alone])  # not told as if there were none
+
     def test_a_short_video_leaves_the_pattern_aloft_to_the_document(self):
         made = self.document({**study('乱れます。'), 'overview': '谷が通ります。', 'trough': {'text': '深い谷です。', 'charts': []}})
         listed = script.chapters(made, 'short')
