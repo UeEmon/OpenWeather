@@ -65,7 +65,7 @@ def handler(app):
             if path == '/api/airways':
                 routes.refresh(app.airways)
                 return self.json(200, routes.AIRWAYS)
-            if m := re.fullmatch(r'/api/tile/([4-8])/(\d{1,3})/(\d{1,3})', path):
+            if m := re.fullmatch(r'/api/tile/([4-9]|1[0-4])/(\d{1,5})/(\d{1,5})', path):
                 return self.tile(*map(int, m.groups()))
             if path == '/api/sources':
                 return self.json(200, app.store.status())
@@ -425,7 +425,8 @@ def handler(app):
             if not (mapsvg.x_of(west, z) // 256 <= x <= mapsvg.x_of(east, z) // 256 and mapsvg.y_of(north, z) // 256 <= y <= mapsvg.y_of(south, z) // 256):
                 return self.missing()
             try:
-                raw = app.atlas.tile(mapsvg.GSI.format(z=z, x=x, y=y))
+                url = mapsvg.GSI.format(z=z, x=x, y=y)
+                raw = app.atlas.tile(url) if z <= 8 else app.atlas.get(url)[0]  # the closer ones are too many to keep in memory; the browser keeps them
             except (OSError, ValueError):
                 return self.missing()
             self.start(200, 'image/png', 'private, max-age=604800', len(raw))

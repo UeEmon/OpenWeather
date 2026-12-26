@@ -238,7 +238,11 @@ class EndToEnd(Running):
         self.assertIn('RJTT', json.loads(self.call('/api/stations')[1])['places'])
         self.assertIn('segments', json.loads(self.call('/api/airways')[1]))
         with mock.patch.object(self.app.atlas, 'tile', return_value=png()) as tile:
-            self.assertEqual([self.call('/api/tile/' + t)[0] for t in ('6/56/25', '6/0/0', '9/440/200')], [200, 404, 404])
+            self.assertEqual([self.call('/api/tile/' + t)[0] for t in ('6/56/25', '6/0/0', '15/29107/12919')], [200, 404, 404])
+            tile.assert_called_once()
+            with mock.patch.object(self.app.atlas, 'get', return_value=(png(), '')) as get:  # close to the ground: passed on, not kept in memory
+                self.assertEqual([self.call('/api/tile/' + t)[0] for t in ('9/454/201', '14/14553/6459', '14/0/0')], [200, 200, 404])
+                self.assertEqual(get.call_count, 2)
             tile.assert_called_once()
 
     def test_files_from_swim_reach_the_document(self):
