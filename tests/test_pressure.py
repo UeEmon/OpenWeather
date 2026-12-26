@@ -43,31 +43,58 @@ MORNING, EVENING = 1797886800, 1797940800  # 06:00 and 21:00 on the 22nd in Japa
 
 class Pressure(unittest.TestCase):
     def test_the_systems_are_read_nearest_first(self):
-        fact = pressure.fact(ROUTE, [MORNING], web)
+        fact = pressure.fact([(ROUTE, MORNING)], web)
         self.assertEqual([(c['time_jst'], c['forecast']) for c in fact['charts']], [('12/22 06:00 JST', False)])
         self.assertEqual([(s['kind'], s['area'], s['pressure_hpa'], s['toward'], s['speed_kt'], s['moving']) for s in fact['charts'][0]['systems']],
-                         [('低気圧', '日本海中部', 1004, '東', None, '東へゆっくり'), ('低気圧', '千島近海', 972, '北東', 30, '北東へ30kt'), ('高気圧', 'モンゴル付近', 1072, None, None, 'ほとんど停滞')])
-        self.assertEqual(fact['charts'][0]['systems'][1]['where'], '経路の北東約700km')
+                         [('低気圧', '日本海中部', 1004, '東', None, '東へゆっくり')])
+        self.assertEqual((fact['charts'][0]['systems'][0]['where'], fact['charts'][0]['systems'][0]['why'], fact['charts'][0]['left_out']), ('経路の西約500km', '経路から約500km', 2))
+
+    def kept(self, *parts, at=MORNING, route=ROUTE, kind='実況'):
+        return [(s['kind'], s['why']) for s in pressure.read(report(kind, '2026-12-22T06:00:00+09:00', *parts), [(route, at)])['systems']]
+
+    def test_a_centre_counts_where_it_will_be_at_the_time_of_the_flight(self):
+        coming = system('低気圧', '+38.00+129.00', 90, 30, '５５ｋｍ／ｈ', 1000)  # 900 km west, 830 km on after 15 hours
+        self.assertEqual(self.kept(coming), [])
+        self.assertEqual(self.kept(coming, at=EVENING), [('低気圧', '経路から約200km')])
+        going = system('低気圧', '+38.00+142.00', 90, 30, '５５ｋｍ／ｈ', 1000)
+        self.assertEqual((len(self.kept(going)), self.kept(going, at=EVENING)), (1, []))
+        self.assertEqual([len(self.kept(system(k, '+38.00+148.00', '', '', '', 990))) for k in ('低気圧', '高気圧', '台風')], [0, 0, 1])
+
+    def test_isobars_and_fronts_reach_farther_than_the_centre(self):
+        def drawn(kind, points):
+            where = '/'.join(f'{a:+.2f}{b:+.2f}' for a, b in points)
+            return f'<Item><Kind><Property><Type>{kind}</Type><CoordinatePart><e:Line>{where}/</e:Line></CoordinatePart></Property></Kind></Item>'
+        ring = lambda west, east: drawn('等圧線', [(33, west), (33, (west + east) / 2), (33, east), (38, east), (43, east), (43, (west + east) / 2), (43, west), (38, west), (35, west), (33, west)])
+        high, low = system('高気圧', '+38.00+148.00', '', '', '', 1030), system('低気圧', '+43.00+147.46', '', '', '', 980)
+        self.assertEqual(self.kept(high, ring(139, 155)), [('高気圧', '経路が、この中心を囲む等圧線の中に入る')])
+        self.assertEqual(self.kept(high, ring(143, 155)), [])
+        self.assertEqual(self.kept(low, drawn('寒冷前線', [(43, 147.4), (40, 145), (37, 141)])), [('低気圧', 'この低気圧の前線が、経路の近くにかかる')])
+        self.assertEqual(self.kept(low, drawn('寒冷前線', [(37, 141), (34, 138), (30, 132)])), [])  # another front
+        self.assertEqual(self.kept(system('高気圧', '+38.00+165.00', '', '', '', 1030), ring(139, 170)), [])  # too far away in any case
 
     def test_a_forecast_chart_nearer_to_the_flight_is_added(self):
-        now, ahead = pressure.fact(ROUTE, [EVENING], web)['charts']
+        now, ahead = pressure.fact([(ROUTE, EVENING)], web)['charts']
         self.assertEqual((ahead['time_jst'], ahead['forecast'], ahead['systems'][0]['moving']), ('12/22 21:00 JST', True, None))
         self.assertFalse(now['forecast'])
 
     def test_what_cannot_be_read_is_said(self):
         for get in (lambda url: b'{}', lambda url: web(url) if 'VZSA50' not in url else report('実況', '2026-12-22T06:00:00+09:00', status='訓練')):
             with self.assertLogs(level='WARNING'):
-                fact = pressure.fact(ROUTE, [MORNING], get)
+                fact = pressure.fact([(ROUTE, MORNING)], get)
             self.assertFalse(fact['available'])
             self.assertEqual(pressure.told({'facts': [fact]}), [])
 
     def test_the_video_tells_place_pressure_and_movement(self):
-        said = pressure.told({'facts': [pressure.fact(ROUTE, [EVENING], web)]})
+        said = pressure.told({'facts': [pressure.fact([(ROUTE, EVENING)], web)]})
         self.assertEqual(said, ['12/22 06:00 JSTの地上天気図では、日本海中部に、中心の気圧が1004hPaの低気圧があり、東へゆっくり進んでいます。',
-                                '千島近海に、中心の気圧が972hPaの低気圧があり、北東へ30ktで進んでいます。', 'モンゴル付近に、中心の気圧が1072hPaの高気圧があり、ほとんど停滞しています。',
                                 '12/22 21:00 JSTの予想図では、三陸沖に、中心の気圧が996hPaの低気圧があります。'])
-        self.assertEqual(speech.spoken(said[1]), 'チシマ近海に、中心の気圧がキュウヒャクナナジュウフタヘクトパスカルの低気圧があり、北東へサンジュウノットで進んでいます。')
-        self.assertEqual(script.tokenised({'id': 'w', 'plain': [said[1]], 'notes': []})[0], ['千島近海に、中心の気圧が{{w_1}}の低気圧があり、北東へ{{w_2}}で進んでいます。'])
+        moving = '千島近海に、中心の気圧が972hPaの低気圧があり、北東へ30ktで進んでいます。'
+        self.assertEqual(speech.spoken(moving), 'チシマ近海に、中心の気圧がキュウヒャクナナジュウフタヘクトパスカルの低気圧があり、北東へサンジュウノットで進んでいます。')
+        self.assertEqual(script.tokenised({'id': 'w', 'plain': [moving], 'notes': []})[0], ['千島近海に、中心の気圧が{{w_1}}の低気圧があり、北東へ{{w_2}}で進んでいます。'])
+
+    def test_no_centre_that_matters_is_told_in_one_sentence(self):
+        fact = pressure.fact([([(26.2, 127.6), (24.8, 125.3)], MORNING)], web)
+        self.assertEqual(pressure.told({'facts': [fact]}), ['12/22 06:00 JSTの地上天気図では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。'])
 
     def test_positions_are_named_as_jma_does(self):
         for lat, lon, name in ((44, 138, '日本海北部'), (40, 135, '日本海中部'), (37, 131.5, '日本海西部'), (31, 133.5, '四国の南'), (36, 144, '関東の東'), (36, 150, '日本の東'), (36, 160, '日本のはるか東'),

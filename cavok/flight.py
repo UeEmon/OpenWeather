@@ -528,7 +528,7 @@ def gather(read, req, get_upper=None):
     wanted = [lambda w=w: upper_fact(w['corners'], w['etd'], w['eta'], w['altitude'], get_upper, w['plan']['waypoints'], 'upper' + w['ending']) for w in flown]
     wanted += [lambda w=w: synoptic.pattern_fact(w['corners'], w['etd'], w['eta'], get_upper, 'pattern' + w['ending']) for w in flown]
     wanted.append(lambda: synoptic.ground_fact(airports, get_upper))
-    wanted.append(lambda: pressure.fact([p for w in flown for p in w['route']], [(w['etd'] + w['eta']) / 2 for w in flown], get_upper))
+    wanted.append(lambda: pressure.fact([(w['route'], (w['etd'] + w['eta']) / 2) for w in flown], get_upper))
     with ThreadPoolExecutor(len(wanted)) as pool:
         facts += [f.result() for f in [pool.submit(w) for w in wanted]]
     notams, listed, told = notam.brief(read('notam'), req, [p for w in flown for p in w['route']], stops={r: (a['icao'], ROLES[r]) for r, a in airports.items() if 'until' in a and a['kind'] != 'point'})
