@@ -154,12 +154,17 @@ class Spending:
 
     def add(self, status, call, now=None):
         """One call for the document with this status. Returns its cost in US dollars."""
-        now, req = now or time.time(), status['request']
+        req = status['request']
+        return self.enter(status['id'], flight_name(req, {k: {'name': v} for k, v in (req.get('names') or {}).items()}), kind_of(status), call, now)
+
+    def enter(self, did, title, sort, call, now=None):
+        """One call under this id and title, also one that belongs to no document (voices.py)."""
+        now = now or time.time()
         day = dt.datetime.fromtimestamp(now, JST).date().isoformat()
         usd = dollars(call, day)
         with self.connect() as db:
             db.execute('INSERT INTO call(at,month,person,did,flight,kind,step,provider,model,batch,input,cached,written,output,seconds,usd,fund) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (now, day[:7], providers.payer(), status['id'], flight_name(req, {k: {'name': v} for k, v in (req.get('names') or {}).items()}), kind_of(status),
+                       (now, day[:7], providers.payer(), did, title, sort,
                         call['step'], call['provider'], call['model'], bool(call.get('batch')), call['input'], call['cached'], call['written'], call['output'], call.get('seconds'), usd, bool(call.get('fund'))))
         return usd
 

@@ -1,5 +1,5 @@
 import {$, el, api, forecast, clock, level, failure, header, icao, sound} from './common.js';
-import {chooser} from './guides.js';
+import {chooser, introductions} from './guides.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
@@ -251,6 +251,7 @@ try {
   }
   const pick = (name, label, options, chosen) => el('label', {}, label, el('select', {name}, options.map(([value, text]) => el('option', {value, selected: value === chosen}, text))));
   $('#guides').append(...chooser(last.guide));
+  introductions($('#guides'), $('#voice-note'));
   $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
   $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), el('p', {class: 'muted wide'}, sound(ai)));
   form.elements.film.value = last.film || 'no';

@@ -43,6 +43,18 @@ GREETINGS = {
     'aoto': 'ブリーフィング担当、AIのあおとです。観測と予報のデータをもとに、気象の状況を報告します。',
 }
 
+# What each says about themselves on the plan screen (voices.py), where the voice can be heard before one is chosen.
+INTRODUCTIONS = {
+    'hiyori': 'はじめまして。ブリーフィング担当、AIのひよりです。名前は、穏やかに晴れた日を表す「日和」からもらいました。空の様子を、やさしい言葉でお伝えします。',
+    'nagisa': 'はじめまして。ブリーフィング担当、AIのなぎさです。名前は、波が寄せる「渚」に由来します。大気の状況を、理由から結論へ、順に説明します。',
+    'akane': 'はじめまして。ブリーフィング担当、AIのあかねです。名前は、夕空の茜色から来ています。注意が必要な雲と風を、短くはっきりお伝えします。',
+    'hayate': 'はじめまして。ブリーフィング担当、AIのはやてです。名前は、速く吹く風、「疾風」から来ています。要点を先に、テンポよく報告します。',
+    'asahi': 'はじめまして。ブリーフィング担当、AIのあさひです。名前は、一日の始まりの「朝日」から来ています。気象の状況を、一つずつ一緒に確認します。',
+    'aoto': 'はじめまして。ブリーフィング担当、AIのあおとです。名前は、「青空」の青に由来します。観測と予報の値を、根拠とともに簡潔に報告します。',
+}
+# The same for all six, so that they can be compared. It says that it is an example: nobody should take it for a report.
+EXAMPLE = '読み方の例です。風向340度、風速12ノット、視程10km以上。'
+
 
 def tone(who):
     """The part of a prompt that tells how to word the text, and what the wording must not change."""

@@ -141,11 +141,13 @@ class Voice(unittest.TestCase):
             self.assertEqual(speech.spoken(written), said)
 
     def test_every_guide_has_a_way_of_speaking(self):
-        for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS):
+        for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS, guides.INTRODUCTIONS):
             self.assertEqual((set(told), len(set(told.values()))), (set(guides.GUIDES), len(guides.GUIDES)))
         for who, name in guides.GUIDES.items():
             self.assertIn(f'AIの{name}です。', guides.GREETINGS[who])
-            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
+            self.assertIn(f'AIの{name}です。', guides.INTRODUCTIONS[who])
+            for told in (guides.GREETINGS[who], guides.INTRODUCTIONS[who] + guides.EXAMPLE):
+                self.assertIsNone(script.LOOSE.search(told))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
 
     def test_a_runway_is_read_in_english_with_two_digits(self):
