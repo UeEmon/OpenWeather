@@ -6,6 +6,7 @@ const time = t => clock(new Date(t + 9 * 3600000).toISOString()), minutes = s =>
 
 // What the estimate rests on, and who pays. none: without AI, twice: planned at the ordinary price, cheap: at half the price.
 export function basis(e, {none, twice, cheap}) {
+  none ||= e.inhouse;
   return [!none && e.normal && el('p', {class: 'muted'}, `${e.from ? `自分の同じ条件の資料、直近${e.from}件の実績から出しました。` : '標準的な分量から計算した目安です。幅は、指摘を受けた書き直しの有無によります。'}1ドル${e.yen}円。`,
     twice && e.spare?.[1] < e.normal[1] && `ChatGPTとGeminiには、間に合えば半額の処理で頼みます。全て間に合うと、${about(e.spare)}です（資料）。`,
     twice && '予定時刻までに新しい発表があれば、変わった所だけを書き直す費用が加わります。変わった所が多いときは、もう1回分かかります。', cheap && e.video && `間に合わず通常で作ると、${about(add(e.normal, e.video))}です。`),
@@ -15,7 +16,7 @@ export function basis(e, {none, twice, cheap}) {
 function price(e, film, cheap) {
   const text = cheap ? e.cheap : e.normal, all = add(text, e.video);
   if (!all) return ['出せません', el('small', {}, '単価の分からないモデルを使うためです。')];
-  if (!all[1]) return ['0円', el('small', {}, 'AIを使わないので、費用はかかりません。')];
+  if (!all[1]) return ['0円', el('small', {}, e.inhouse ? '部内の生成AIを使うので、AIの利用料はかかりません。' : 'AIを使わないので、費用はかかりません。')];
   return [about(all), film && el('small', {}, `資料 ${about(text)}、動画 ${about(e.video)}`)];
 }
 

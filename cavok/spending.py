@@ -11,7 +11,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from . import providers
+from . import inhouse, providers
 from .feedback import flight_name
 from .taf import JST
 
@@ -77,18 +77,22 @@ def kind_of(status):
 def guess(ai, body, batch, flex=False):
     """flex: with the slower service where there is one. (US dollars without a revision, with as many as the quality allows), or None for a model without a known price."""
     writer, checker, quality = ai['writer'], ai['checker'], ai.get('quality') or 'standard'
+    if writer == inhouse.NAME:  # and so is the checker
+        return 0, 0
     parts = ['', *shape(body)]
     rows = [SENT[k] for k in parts]
     text, pixels, pictures = (sum(r[i] for r in rows) for i in range(3))
     kept = checker != 'none' and not batch  # the beginning is marked to be read again
 
     def call(provider, model, more, out, thinking, cached=False, written=False):
+        if provider == inhouse.NAME:
+            return 0
         size = CLAUDE_TEXT if provider == 'claude' else 1
         common = text * size + (pixels if provider == 'claude' else pictures * PICTURE[provider])
         return dollars({'model': model, 'input': common + more * size, 'cached': common if cached else 0, 'written': common if written else 0,
                         'output': out * size + thinking, 'batch': batch or flex and provider in providers.FLEX})
-    how, checks = providers.writing(writer, quality), checker != 'none' and (providers.checking(checker).get('model') or providers.MODELS[checker])
-    model, thinking = how.get('model') or providers.MODELS[writer], THINKING['standard' if 'model' in how else quality]
+    how, checks = providers.writing(writer, quality), checker != 'none' and (providers.checking(checker).get('model') or providers.usual(checker))
+    model, thinking = how.get('model') or providers.usual(writer), THINKING['standard' if 'model' in how else quality]
     check = lambda again: call(checker, checks, CHECKED_TEXT, REPORT, CHECK_THINKING, cached=again and kept, written=not again and kept and checker != 'gemini') if checker != 'none' else 0
     first = [call(writer, model, 0, WRITTEN, thinking, written=kept and writer != 'gemini'), check(False)]
     again = [call(writer, model, WRITTEN, PART, thinking / 2, cached=kept), check(True)] if checker != 'none' else [0]
@@ -114,6 +118,8 @@ def guess_film(ai, film):
     writer, checker = ai['writer'], ai['checker']
 
     def call(provider, model, more, written):
+        if provider == inhouse.NAME:
+            return 0
         size = CLAUDE_TEXT if provider == 'claude' else 1
         return dollars({'model': model, 'input': (text + more) * size, 'cached': 0, 'written': 0, 'output': written * size + FILM_THINKING})
     speech = 0
@@ -122,9 +128,9 @@ def guess_film(ai, film):
         speech = dollars({'model': model, 'seconds': seconds} if film['voice'] == 'openai' else {'model': model, 'input': 1000, 'cached': 0, 'written': 0, 'output': seconds * SPEECH_TOKENS})
     if writer == 'none':
         return None if speech is None else (speech, speech)
-    usual = providers.MODELS[writer]
+    usual = providers.usual(writer)
     first = [call(writer, providers.SCRIPT_MODELS.get(writer, usual) if checker != 'none' else usual, 0, out)]
-    check = call(checker, providers.checking(checker).get('model') or providers.MODELS[checker], 0, REPORT) if checker != 'none' else 0
+    check = call(checker, providers.checking(checker).get('model') or providers.usual(checker), 0, REPORT) if checker != 'none' else 0
     again = [call(writer, usual, out, out), check]
     if speech is None or None in [*first, *again]:
         return None
@@ -178,8 +184,8 @@ class Spending:
     def estimate(self, ai, body, person, film=None):
         """For the screen, in yen: {'normal': [least, most], 'cheap': [...], 'spare': [...] (planned, with the slower service), 'video': [...], 'from': how many past documents it rests on}. None where no price is known."""
         told = lambda pair: pair and [round(v * YEN) for v in pair]
-        out = {'yen': YEN, 'checked': CHECKED, 'from': 0, 'normal': [0, 0], 'cheap': [0, 0], 'spare': [0, 0], 'video': told(guess_film(ai, film)) if film else [0, 0]}
-        if ai['writer'] == 'none':
+        out = {'yen': YEN, 'checked': CHECKED, 'from': 0, 'inhouse': ai['writer'] == inhouse.NAME, 'normal': [0, 0], 'cheap': [0, 0], 'spare': [0, 0], 'video': told(guess_film(ai, film)) if film else [0, 0]}
+        if ai['writer'] in ('none', inhouse.NAME):
             return out
         past = self.past(person, kind(ai, body))
         if len(past) >= 3:

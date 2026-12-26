@@ -7,6 +7,12 @@ import {tafPanel} from './taf.js';
 import {basis, confirmed} from './confirm.js';
 
 header('/');
+// Which edition this is, and where its AI works. Only this screen says so.
+const PLACES = {inhouse: '部内の生成AIを使います', both: '外部と部内の生成AIを選べます', external: '外部の生成AIを使います'};
+Promise.all([api('me'), api('ai')]).then(([{edition}, {mode}]) => {
+  $('#edition').replaceChildren(el('b', {}, edition.label), PLACES[mode]);
+  $('#edition').hidden = false;
+}, () => {});
 const form = $('#plan'), list = $('#list');
 const ROLES = {departure: '出発地', arrival: '到着地', alternate: '代替地'}, SITE = 'site', sites = {};
 let known = {kinds: {}, places: {}}, spots = [], timer;
@@ -161,11 +167,25 @@ form.addEventListener('change', event => {
 
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
+  inhouse: '部内の生成AIでは、「節約」は「標準」と同じ作り方です。「高め」は、指摘があれば2回まで直します。',
   light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、ChatGPTのキーがなくGeminiが使えれば、事実確認をGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
 let cheaper = [], checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
+let sides = {}, labels = {};  // which AIs belong together: the companies', or the organisation's own
+const inside = () => form.elements.side.value === 'inhouse';
+function switched() {
+  const usual = sides[form.elements.side.value], own = k => k === 'none' || inside() === (k === 'inhouse');
+  for (const role of ['writer', 'checker']) {
+    form.elements[role].replaceChildren(...choicesOf[role].filter(own).map(c => el('option', {value: c, selected: c === usual[role]}, labels[c])));
+  }
+  picked = false;
+  $('#side-note').textContent = inside() ? '飛行計画と気象の資料を、外部の生成AIに送りません。確認も動画の音声も部内で行います。' : '飛行計画と気象の資料を、選んだAIの会社に送ります。';
+  $('#film .muted')?.replaceChildren(sound(options, undefined, inside()));
+}
+let choicesOf = {}, options;
 function checking() {
+  if (inside()) return;
   const f = form.elements, saving = checkers?.of_quality[f.quality.value];
-  if (checkers && !picked) f.checker.value = saving && saving !== f.writer.value ? saving : checkers.default;
+  if (checkers && !picked) f.checker.value = saving && saving !== f.writer.value ? saving : sides.external.checker;
 }
 const wishes = () => {
   const f = form.elements;
@@ -179,7 +199,7 @@ function estimate() {
   const cheap = halved();
   $('#film').hidden = f.film.value !== 'yes';
   $('#cheap-note').hidden = f.cheap.value !== 'yes';
-  $('#quality-note').textContent = f.writer.value === 'none' ? 'AIを使わないため、質の選択は使いません。' : NOTES[f.quality.value];
+  $('#quality-note').textContent = f.writer.value === 'none' ? 'AIを使わないため、質の選択は使いません。' : NOTES[inside() ? 'inhouse' : f.quality.value];
   clearTimeout(asking);
   asking = setTimeout(async () => {
     const turn = ++asked, body = {...wishes(), aircraft: f.aircraft.value, detail: f.detail.checked, ...(f.round.checked && {return: {}})};
@@ -194,6 +214,7 @@ function estimate() {
   }, 250);
 }
 form.addEventListener('change', event => {
+  if (event.target.name === 'side') switched();
   if (event.target.name === 'checker') picked = true;
   if (['quality', 'writer'].includes(event.target.name)) checking();
   estimate();
@@ -214,7 +235,7 @@ form.addEventListener('submit', async event => {
     const later = f.start.value === 'later', order = later ? {...body, brief_at: f.brief_at.value, cheap: f.cheap.value === 'yes'} : body;
     if (!await confirmed(order)) { button.disabled = false; return; }
     const made = await api(later ? 'plans' : 'documents', order);
-    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, guide: f.guide.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
+    store('cavok-plan', {aircraft: body.aircraft, departure: body.departure, arrival: body.arrival, alternate: body.alternate || '', altitude: f.altitude.value, stops: stops.read(), round: f.round.checked, quality: f.quality.value, film: f.film.value, side: f.side.value, guide: f.guide.value, back_altitude: f.back_altitude.value, back_stops: f.round.checked ? backStops.read() : []});
     const used = Object.values(made.request.sites || {}), older = (recall('cavok-sites') || []).filter(s => !used.some(u => u.name === s.name));
     if (used.length) store('cavok-sites', [...used, ...older].slice(0, 20));
     if (!later) { location.href = 'document.html?id=' + made.id; return; }
@@ -251,14 +272,19 @@ try {
   round();
   starting();
   tafs.want(wanted());
-  for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) {
-    $('#ai').append(el('label', {}, name, el('select', {name: role}, ai[role].choices.map(c => el('option', {value: c, selected: c === ai[role].default}, ai.labels[c])))));
-  }
+  for (const [role, name] of [['writer', '解析・解説のAI'], ['checker', '事実確認のAI']]) $('#ai').append(el('label', {}, name, el('select', {name: role})));
+  options = ai;
+  ({sides, labels} = ai);
+  choicesOf = {writer: ai.writer.choices, checker: ai.checker.choices};
+  const both = Boolean(sides.inhouse) && sides.external.writer !== 'none', usual = sides.inhouse && ai.writer.default === 'inhouse' ? 'inhouse' : 'external';
+  form.elements.side.value = both && last.side in sides ? last.side : usual;
+  $('#side').hidden = $('#side-note').hidden = !both;
   const pick = (name, label, options, chosen) => el('label', {}, label, el('select', {name}, options.map(([value, text]) => el('option', {value, selected: value === chosen}, text))));
   $('#guides').append(...chooser(last.guide));
   introductions($('#guides'), $('#voice-note'));
   $('#quality').append(...ai.quality.choices.toReversed().map(k => el('label', {}, el('input', {type: 'radio', name: 'quality', value: k, checked: k === (last.quality || ai.quality.default)}), ai.qualities[k])));
-  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), el('p', {class: 'muted wide'}, sound(ai)));
+  $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), el('p', {class: 'muted wide'}));
+  switched();
   form.elements.film.value = last.film || 'no';
   checkers = ai.checker;
   cheaper = ai.cheap;
@@ -266,6 +292,7 @@ try {
   if (ai.writer.choices.length === 1) $('#quality').hidden = true;
   estimate();
   routes.changed();
-  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/welcome'}, 'AIを使えるようにする')));
+  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, ...(ai.mode === 'inhouse' ? ['部内の生成AIのサーバーが設定されていないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/settings'}, '管理者が設定画面で入れます')]
+    : ['AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/welcome'}, 'AIを使えるようにする')])));
 } catch (error) { $('#message').replaceChildren(failure(error)); }
 refresh();

@@ -36,7 +36,7 @@ class FakeAI:
                     return self.told({'id': 'file-in', 'object': 'file', 'bytes': 1, 'created_at': 0, 'filename': 'x', 'purpose': 'batch', 'status': 'processed'})
                 body = json.loads(raw or b'{}')
                 outer.requests.append((self.path, body))
-                if self.path.startswith('/api/v1/'):
+                if self.path.startswith('/api/v1/') or self.path == '/own/v1/chat/completions':  # the organisation's own server speaks the same way
                     return self.router(body)
                 if 'atch' in self.path:
                     return self.batch(body)
@@ -76,6 +76,8 @@ class FakeAI:
                     self.send_response(302)
                     self.send_header('Location', asked['callback_url'] + '?code=once')
                     return self.end_headers()
+                if self.path == '/own/v1/models':
+                    return self.told({'object': 'list', 'data': [{'id': m, 'object': 'model', 'created': 0, 'owned_by': 'x'} for m in ('eyes', 'judge')]})
                 if self.path == '/api/v1/key':
                     return self.told({'data': {'is_free_tier': outer.unpaid}})
                 if '/models/' in self.path:

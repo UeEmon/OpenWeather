@@ -1,9 +1,20 @@
 # On your own computer: docker compose up -d --build, then http://localhost:3000
-# The first person to open it becomes the administrator, so the port stays on this computer.
+# The first person to open it becomes the administrator, so the port stays on this computer until CAVOK_BIND says otherwise.
+# The cloud edition and the one on the premises are the same image: CAVOK_EDITION chooses (README, Cloud版とオンプレ版).
 services:
   cavok:
     build: .
     environment:
+      # cloud (when empty) or onprem. Only the latter has the AI of the organisation's own server.
+      CAVOK_EDITION: "${CAVOK_EDITION:-}"
+      # On the premises: inhouse (when empty), both or external, and the server with OpenAI's chat completions. The settings screen wins over these.
+      CAVOK_AI_MODE: "${CAVOK_AI_MODE:-}"
+      CAVOK_INHOUSE_URL: "${CAVOK_INHOUSE_URL:-}"
+      CAVOK_INHOUSE_MODEL: "${CAVOK_INHOUSE_MODEL:-}"
+      CAVOK_INHOUSE_CHECK_MODEL: "${CAVOK_INHOUSE_CHECK_MODEL:-}"
+      CAVOK_INHOUSE_KEY: "${CAVOK_INHOUSE_KEY:-}"
+      CAVOK_INHOUSE_EFFORT: "${CAVOK_INHOUSE_EFFORT:-}"
+      CAVOK_INHOUSE_LIMIT: "${CAVOK_INHOUSE_LIMIT:-}"
       # Keys can also be set on the settings screen, which wins over these. Never commit them.
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
@@ -29,7 +40,7 @@ services:
       CAVOK_SENROLAB_SECRET: "${CAVOK_SENROLAB_SECRET:-}"
       CAVOK_SENROLAB_URL: "${CAVOK_SENROLAB_URL:-}"
     ports:
-      - "127.0.0.1:3000:8080"
+      - "${CAVOK_BIND:-127.0.0.1}:3000:8080"
     volumes:
       - cavok-data:/data
     restart: unless-stopped

@@ -5,9 +5,9 @@ One job is made at a time (documents.py), so the work ahead of a new document co
 import datetime as dt
 import time
 
-from . import spending
+from . import inhouse, spending
 
-TEXT, TEXT_WITHOUT_AI = (300, 600), (60, 180)  # seconds, least and most, while nothing was measured
+TEXT = {'external': (300, 600), 'none': (60, 180), 'inhouse': (600, 3600)}  # seconds, least and most, while nothing was measured; a server of one's own can be of any speed
 FILM = {'short': (180, 360), 'standard': (240, 480)}
 LAST, LEAST = 5, 2  # how many of the newest count, and how many of the very same kind it takes
 OVER = ('done', 'failed')
@@ -19,17 +19,17 @@ def spread(took):
 
 def text(made, ai, plan):
     """((least, most) seconds for a document, how many past ones that rests on). made: the states of the documents, newest first."""
-    with_ai, wanted, like, same = ai['writer'] != 'none', spending.kind(ai, plan), [], []
+    side, wanted, like, same = inhouse.side(ai['writer']), spending.kind(ai, plan), [], []
     for s in made:
-        if s.get('took') is None or s.get('cheap') or s.get('since') or (s['ai']['writer'] != 'none') != with_ai:
+        if s.get('took') is None or s.get('cheap') or s.get('since') or inhouse.side(s['ai']['writer']) != side:
             continue
-        if with_ai and not any(k.startswith('briefing_document/') for k in s.get('usage') or {}):
+        if side != 'none' and not any(k.startswith('briefing_document/') for k in s.get('usage') or {}):
             continue  # the AI did not answer, so it was ready too soon
         like.append(s['took'])
         if spending.kind_of(s) == wanted:
             same.append(s['took'])
     found = same if len(same) >= LEAST else like
-    return (spread(found[:LAST]), len(found[:LAST])) if len(found) >= LEAST else (TEXT if with_ai else TEXT_WITHOUT_AI, 0)
+    return (spread(found[:LAST]), len(found[:LAST])) if len(found) >= LEAST else (TEXT[side], 0)
 
 
 def film(made, length):

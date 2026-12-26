@@ -5,6 +5,9 @@ links only as hashes, so the file (and its backup) lets nobody in. Sign-up: addr
 then the password, then (unless switched off) an administrator's approval, because the terms of the weather data do not
 allow everybody in. AI keys belong to each person (providers.py).
 
+On the premises (edition.py) there may be no mail: an administrator makes the link on the screen and hands it over. Who gets one needs no
+approval, and may be known by a number or a name instead of an address.
+
 python -m cavok.users link ADDRESS    a link to set a new password, for when mail does not work
 """
 import contextlib
@@ -20,14 +23,15 @@ import time
 import unicodedata
 from pathlib import Path
 
-from . import mail
+from . import edition, mail
 from .guard import Limits, Puzzle
 
 ROLES = {'admin': '管理者', 'user': '利用者'}
 ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
+NUMBER = re.compile(r'[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]')  # what a person is known by on the premises
 PASSWORD_MIN, PASSWORD_MAX = 10, 200
 SESSION_SECONDS, SEEN_SECONDS = 30 * 86400, 3600
-LINK_SECONDS = {'register': 86400, 'reset': 3600}
+LINK_SECONDS = {'register': 86400, 'reset': 3600, 'invite': 3 * 86400, 'renew': 86400}  # the last two are handed over by an administrator
 _one_hash = threading.Lock()  # each hash takes 16 MB, so a burst of logins must not run side by side
 
 
@@ -60,10 +64,11 @@ def text(data, key, most, message):
     return value
 
 
-def address_of(data):
-    wrong = 'メールアドレスを正しく入れてください。'
+def address_of(data, plain=False):
+    """plain: a number or a name will do too."""
+    wrong = '職員番号などのID（英数字3文字以上）か、メールアドレスを入れてください。' if plain else 'メールアドレスを正しく入れてください。'
     value = unicodedata.normalize('NFKC', text(data, 'email', 254, wrong)).strip().lower()
-    if len(value) > 254 or not ADDRESS.fullmatch(value) or '..' in value:
+    if len(value) > 254 or not (ADDRESS.fullmatch(value) or plain and NUMBER.fullmatch(value)) or '..' in value:
         raise ValueError(wrong)
     return value
 
@@ -77,7 +82,7 @@ def new_password(data, email):
     if len(password) < PASSWORD_MIN:
         raise ValueError(f'パスワードは{PASSWORD_MIN}文字以上にしてください。')
     if password.lower() in (email, email.split('@')[0]):
-        raise ValueError('メールアドレスと同じパスワードは使えません。')
+        raise ValueError('メールアドレスやIDと同じパスワードは使えません。')
     return password
 
 
@@ -127,7 +132,7 @@ class Users:
 
     def setup(self, data):
         """The first administrator, only while there is nobody. The proxy's password guards this, so no mail is needed."""
-        email = address_of(data)
+        email = address_of(data, edition.onprem())
         password = hashed(new_password(data, email))
         with self.connect(write=True) as db:
             if db.execute('SELECT 1 FROM user LIMIT 1').fetchone():
@@ -136,12 +141,45 @@ class Users:
 
     # ---- sign-up and reset by mail ----
     def make_link(self, kind, email):
+        return mail.link(f'{kind}={self.make_token(kind, email)}')
+
+    def make_token(self, kind, email, alone=False):
+        """alone: earlier links for this person stop working."""
         token = secrets.token_urlsafe(32)
         with self.connect() as db:
+            if alone:
+                db.execute('DELETE FROM link WHERE email=?', (email,))
             for each, seconds in LINK_SECONDS.items():
                 db.execute('DELETE FROM link WHERE kind=? AND created<?', (each, time.time() - seconds))
             db.execute('INSERT INTO link VALUES (?,?,?,?)', (digest(token), kind, email, time.time()))
-        return mail.link(f'{kind}={token}')
+        return token
+
+    # ---- links that an administrator hands over ----
+    def invite(self, data):
+        """{'link', 'email', 'hours'} for a new person. The screen puts its own address before the link: it is the one that works in this network."""
+        self._by_hand()
+        email = address_of(data, plain=True)
+        with self.connect() as db:
+            if db.execute('SELECT 1 FROM user WHERE email=?', (email,)).fetchone():
+                raise ValueError('この人は登録済みです。パスワードを忘れたときは、一覧の「決め直しのリンク」で作ってください。')
+        return self._handed('invite', email)
+
+    def renew(self, uid):
+        """The same for somebody who has forgotten the password."""
+        self._by_hand()
+        with self.connect() as db:
+            row = db.execute("SELECT email FROM user WHERE id=? AND state='active'", (uid,)).fetchone()
+        if not row:
+            raise ValueError('利用中の人だけ、パスワードを決め直せます。')
+        return self._handed('renew', row['email'])
+
+    @staticmethod
+    def _by_hand():
+        if not edition.onprem():
+            raise ValueError('リンクの手渡しは、オンプレ版で使えます。')
+
+    def _handed(self, kind, email):
+        return {'link': f'/login#{kind}={self.make_token(kind, email, alone=True)}', 'email': email, 'hours': LINK_SECONDS[kind] // 3600}
 
     def ask(self, kind, data, address):
         """Sends a mail. The answer never tells whether the address is known."""
@@ -178,12 +216,12 @@ class Users:
             kind = held(db)['kind']  # again, now that nobody else can use it
             db.execute('DELETE FROM link WHERE email=?', (email,))
             user = db.execute('SELECT id, state FROM user WHERE email=?', (email,)).fetchone()
-            if kind == 'register':
+            if kind in ('register', 'invite'):
                 if user:
                     raise ValueError(gone)
-                state = 'pending' if self._approval(db) else 'active'
+                state = 'pending' if kind == 'register' and self._approval(db) else 'active'
                 uid = self._add(db, email, 'user', state, password)
-                admins = [r['email'] for r in db.execute("SELECT email FROM user WHERE role='admin' AND state='active'")] if state == 'pending' else []
+                admins = [r['email'] for r in db.execute("SELECT email FROM user WHERE role='admin' AND state='active' AND email LIKE '%@%'")] if state == 'pending' else []
             else:
                 if not user or user['state'] == 'stopped':
                     raise ValueError(gone)
@@ -207,11 +245,11 @@ class Users:
         return False
 
     def login(self, data, address=''):
-        email, password = address_of(data), password_of(data)
+        email, password = address_of(data, plain=True), password_of(data)
         with self.connect() as db:
             row = db.execute('SELECT id, state, password FROM user WHERE email=?', (email,)).fetchone()
         if not self._check(email, password, row and row['password'], address):
-            raise ValueError('メールアドレスかパスワードが違います。')
+            raise ValueError(f"{'ID・メールアドレス' if edition.onprem() else 'メールアドレス'}かパスワードが違います。")
         if row['state'] != 'active':
             raise ValueError('管理者の承認を待っています。承認されるとメールが届きます。' if row['state'] == 'pending' else 'この利用者は停止されています。管理者に連絡してください。')
         with self.connect() as db:
@@ -274,7 +312,8 @@ class Users:
     def overview(self):
         with self.connect() as db:
             listed = [dict(r) for r in db.execute("SELECT id, email, role, state, created, seen FROM user ORDER BY state='pending' DESC, state='active' DESC, email")]
-            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status()}
+            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status(), 'by_hand': edition.onprem(),
+                    'invited': [dict(r) for r in db.execute("SELECT email, created FROM link WHERE kind='invite' AND created>? ORDER BY created", (time.time() - LINK_SECONDS['invite'],))]}
 
     def change(self, uid, data, by):
         """Approve, stop, resume or give another role; refuse removes somebody who is still waiting."""
@@ -303,7 +342,7 @@ class Users:
                 if data['state'] == 'stopped':
                     db.execute('DELETE FROM session WHERE user=?', (uid,))
                     db.execute('DELETE FROM link WHERE email=?', (row['email'],))
-        if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready():
+        if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready() and '@' in row['email']:
             mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。最初に、AIを使うための設定を案内します。\n\n{mail.link("").rstrip("#")}')
 
     def set_approval(self, data):

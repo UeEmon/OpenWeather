@@ -9,12 +9,13 @@ import logging
 import mimetypes
 import os
 import re
+import tempfile
 import urllib.parse
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, guides, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
+from . import documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -24,7 +25,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(ai(?:/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -45,7 +46,7 @@ def handler(app):
                 return self.json(200, {'status': 'alive'})
             self.user = app.users.who(self.token())
             if path == '/api/me':
-                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised()})
+                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised(), 'edition': {'name': edition.name(), 'label': edition.label()}})
             if path == '/api/puzzle':
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
@@ -54,6 +55,8 @@ def handler(app):
                 return self.refuse()
             if path == '/api/users':
                 return self.json(200, app.users.overview())
+            if path == '/api/ai':
+                return self.json(200, inhouse.status() if self.user['role'] == 'admin' else {'mode': inhouse.mode()})
             if path == '/api/stations':
                 return self.json(200, {'kinds': KINDS, 'places': {c: {k: p[k] for k in ('name', 'kind', 'jma', 'lat', 'lon')} for c, p in PLACES.items()}})
             if path == '/api/place':
@@ -88,7 +91,7 @@ def handler(app):
                     return self.json(200, providers.key_status())
             if path == '/api/welcome':
                 with providers.paid_by(self.user['id']):
-                    return self.json(200, {'keys': providers.key_status(), 'speaks': providers.voiced(), 'until': {k: providers.TTS_ENDS.get(m) for k, m in providers.TTS_MODELS.items()}, 'cost': spending.alone()})
+                    return self.json(200, {'mode': inhouse.mode(), 'keys': providers.key_status(), 'speaks': providers.voiced(), 'until': {k: providers.TTS_ENDS.get(m) for k, m in providers.TTS_MODELS.items()}, 'cost': spending.alone()})
             if path == '/api/library':
                 return self.json(200, {'sources': app.library.status(), 'topics': CHOICES})
             if path == '/api/laws':
@@ -238,6 +241,23 @@ def handler(app):
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
+                if path == '/api/ai':
+                    told = inhouse.save(body)
+                    logging.info('AI switched by %s: %s', self.user['id'], told['mode'])
+                    return self.json(200, told)
+                if path == '/api/ai/try':
+                    if not edition.onprem():
+                        raise ValueError('部内の生成AIは、オンプレ版で使えます。')
+                    with tempfile.TemporaryDirectory() as work:
+                        return self.stream(inhouse.attempt(work))
+                if path == '/api/users/invite':
+                    made = app.users.invite(body)
+                    logging.info('invitation made by %s', self.user['id'])
+                    return self.json(201, {**made, **app.users.overview()})
+                if m := re.fullmatch(r'/api/users/(\d{1,9})/link', path):
+                    made = app.users.renew(int(m[1]))
+                    logging.info('link for user %s made by %s', m[1], self.user['id'])
+                    return self.json(201, {**made, **app.users.overview()})
                 if path == '/api/users':
                     app.users.set_approval(body)
                     logging.info('approval of new users changed by %s: %s', self.user['id'], body['approval'])
@@ -251,6 +271,8 @@ def handler(app):
                         status = providers.save_keys(body)
                     logging.info('API keys changed by %s: %s', self.user['id'], ', '.join(sorted(body)))
                     return self.json(200, status)
+                if path in ('/api/keys/try', '/api/router/begin', '/api/router/finish') and not inhouse.allowed('claude'):
+                    raise ValueError('いまは部内の生成AIだけを使う設定です。外部の生成AIは登録できません。')
                 if path == '/api/keys/try':  # saved only when its company does not refuse it
                     name, key = (body.get(k) if isinstance(body, dict) else None for k in ('provider', 'key'))
                     app.users.limits.take([(('key', self.user['id']), 20, 600)], 'キーを確かめた回数が多いため、止めています。10分ほど待ってから、もう一度お試しください。')
@@ -359,7 +381,7 @@ def handler(app):
         def newcomer(self):
             """Somebody without any AI key who has not yet been shown how to get one."""
             with providers.paid_by(self.user['id']):
-                return not providers.available() and app.users.unguided(self.user['id'])
+                return inhouse.allowed('claude') and not providers.available() and app.users.unguided(self.user['id'])
 
         def stranger(self):
             return self.json(401, {'error': 'ログインしてください。'})

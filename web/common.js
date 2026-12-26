@@ -41,7 +41,7 @@ export const add = (a, b) => a && b && [a[0] + b[0], a[1] + b[1]];
 export function forecast(e, film, cheap = false) {
   const text = cheap ? e.cheap : e.normal, all = add(text, e.video);
   if (!all) return '費用の目安は、単価の分からないモデルのため出せません。';
-  if (!all[1]) return 'AIを使わないので、費用はかかりません。';
+  if (!all[1]) return e.inhouse ? '部内の生成AIを使うので、AIの利用料はかかりません。' : 'AIを使わないので、費用はかかりません。';
   return `費用の目安: ${about(all)}` + (film ? `（資料 ${about(text)}、動画 ${about(e.video)}）` : '');
 }
 export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答', checker_trial: '確認のAIの比較'};
@@ -55,8 +55,10 @@ export function usageRows(usage, rate) {
   }));
 }
 // How the video will sound: the voice belongs to who briefs, so there is nothing to choose.
-export function sound(ai, name) {
-  const {default: usual, until, spare} = ai.voice, whose = name ? `${name}の声` : '担当の声';
+// inside: for a document of the organisation's own AI, whose text is not sent out to be read.
+export function sound(ai, name, inside = ai.mode === 'inhouse') {
+  const {until, spare} = ai.voice, usual = inside ? ai.voice.inhouse : ai.voice.default, whose = name ? `${name}の声` : '担当の声';
+  if (inside) return usual === 'voicevox' ? `原稿を外部に送らないため、担当の声ではなく、部内のBOT音声（${spare}）で読みます。` : '原稿を外部に送らないため、字幕だけの動画になります。';
   if (usual === 'voicevox') return `音声を作れるAIのキーがないため、担当の声ではなく、予備のBOT音声（${spare}）で読みます。`;
   return usual === 'none' ? '音声を作れるAIのキーがないため、字幕だけの動画になります。' : `音声は、${whose}です（${ai.labels[usual]}の合成音声）。` + (until[usual] ? `${ai.labels[usual]}の音声は${until[usual].replaceAll('-', '/')}に提供が終わります。` : '') + (spare ? `使えないときは、予備のBOT音声（${spare}）で読みます。` : '');
 }
