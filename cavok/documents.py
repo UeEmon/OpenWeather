@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, readings, routes, script, sky, spending, spots, trial, typed, video, voicevox
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -275,6 +275,17 @@ class Documents:
                 return *funded, None, free
             raise RequestError(f'寄付の利用枠が足りません（使える残り 約{free * spending.YEN:.0f}円、必要な額 最大で約{short * spending.YEN:.0f}円）。質を「節約」にするか、設定画面で自分のAPIキーを入れてください。') from None
 
+    def preview(self, body, owner, strict=True):
+        """What the document for this body will cost and when it can be ready, without making it. strict: refuse what submit would refuse."""
+        body, _ = take_guide(body)
+        plan, ai, film, fund, free = self.wishes(body, owner, strict)
+        if strict:
+            flight.validate(plan)
+        with providers.paid_by(owner, fund and fund['sponsor']):
+            guessed = self.book.estimate(ai, plan, owner, film)
+        return {**guessed, 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None,
+                'time': timing.estimate(self.list(), self.waiting, ai, plan, film)}
+
     def submit(self, body, owner=None, plan=None, until=None, spare=None, since=None):
         """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for.
 
@@ -338,7 +349,7 @@ class Documents:
 
     def build(self, did):
         folder, status, began = self.root / did, self.status(did), time.time()
-        self.status(did, step='collecting')
+        self.status(did, step='collecting', began_at=now_jst())
         collector.freshen(self.store, FRESH_SECONDS)
         charts.forget(FRESH_SECONDS)
         read = self.seen_by(did).read
@@ -469,8 +480,8 @@ class Documents:
         self.status(did, trial={'step': 'done', 'at': now_jst(), **trial.run(read_json(folder / 'document.json'), folder)})
 
     def film(self, did, wanted):
-        wanted, _, fund = wanted  # and who pays
-        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], **wanted, **({'fund': fund} if fund else {}), **more})
+        (wanted, _, fund), began, began_at = wanted, time.time(), now_jst()  # and who pays
+        update = lambda step, **more: self.status(did, video={'step': step, 'label': VIDEO_STEPS[step], 'began_at': began_at, **wanted, **({'fund': fund} if fund else {}), **more})
         folder, ai = self.root / did, self.status(did)['ai']
         usable = lambda name: name if name in providers.available() else 'none'
         document = read_json(folder / 'document.json')
@@ -478,7 +489,7 @@ class Documents:
         document['readings'] = self.readings.active()
         made = video.make(document, folder, wanted['voice'], wanted['length'], usable(ai['writer']), usable(ai['checker']),
                           lambda step, *done: update(step, progress=list(done) or None), self.status(did)['guide'])
-        update('done', created_at=now_jst(), **made)
+        update('done', created_at=now_jst(), took=round(time.time() - began), **made)
 
     def prune(self):
         """Each person keeps the newest ones, so nobody's work pushes out somebody else's."""

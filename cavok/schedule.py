@@ -71,8 +71,8 @@ class Schedule:
             raise RequestError('この飛行予定はもうありません。')
         return self.plans[pid]
 
-    def add(self, body, owner=None, now=None):
-        now = now or time.time()
+    def accept(self, body, owner, now):
+        """What the screen sent, checked: (plan, ai, guide, film, request, cheap, brief_at)."""
         if not isinstance(body, dict):
             raise RequestError('飛行計画の形式が不正です。')
         body = dict(body)
@@ -88,6 +88,19 @@ class Schedule:
         brief_at = briefing_time(wanted, req, now)
         if cheap:
             enough(brief_at, now)
+        return plan, ai, guide, film, req, cheap, brief_at
+
+    def preview(self, body, owner=None, now=None):
+        """Documents.preview for a planned flight, with when its document should be ready: {'by', 'late': it may come after the briefing}."""
+        now = now or time.time()
+        *_, brief_at = self.accept(body, owner, now)
+        found = self.documents.preview({k: v for k, v in body.items() if k not in ('brief_at', 'cheap')}, owner)
+        most = (found['time']['video'] or found['time']['document'])[1]
+        return {**found, 'planned': {'by': iso(max(epoch(brief_at) - MARGIN, now + most)), 'late': now + most > epoch(brief_at)}}
+
+    def add(self, body, owner=None, now=None):
+        now = now or time.time()
+        plan, ai, guide, film, req, cheap, brief_at = self.accept(body, owner, now)
         with self.lock:
             if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:
                 raise RequestError(f'飛行予定は1人{MAX_PLANS}件までです。終わったものを消してください。')
