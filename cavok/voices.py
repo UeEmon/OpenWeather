@@ -50,7 +50,7 @@ class Voices:
     def engine(self):
         """The AI that would speak this person's video, or None. Call it inside providers.paid_by."""
         usual = documents.options()['voice']['default']
-        return None if usual == 'none' else usual
+        return usual if usual in providers.TTS_MODELS else None  # a spare voice is nobody of the six
 
     def found(self, engine, who):
         """(AI, file name) of what can be heard at once. Without an AI of one's own that can speak, any that is kept will do."""

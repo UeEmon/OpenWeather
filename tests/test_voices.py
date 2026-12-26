@@ -49,6 +49,11 @@ class Voices(Running):
             self.assertEqual(self.told('/api/voices/aoto', {}), (502, {'error': '混み合っています。'}))
             self.assertIsNone(self.told()[1]['voices']['aoto']['url'])
 
+    def test_a_spare_voice_does_not_stand_in_for_them(self):
+        with mock.patch('cavok.documents.options', return_value={'voice': {'default': 'voicevox'}}):
+            self.assertFalse(self.told()[1]['can'])
+            self.assertEqual((self.told('/api/voices/aoto', {})[0], self.asked), (400, []))
+
     def test_an_allowance_pays_when_it_may(self):
         with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x' * 12}), mock.patch.object(self.app.documents, 'usual_fund', return_value='donor'):
             self.assertEqual(self.told('/api/voices/asahi', {})[0], 200)
