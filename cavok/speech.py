@@ -35,8 +35,8 @@ def clock(hour, minute):
     return said(f'{int(hour):02d}') + (said(minutes) if minutes == '55' else said(minutes).replace('ゴウ', 'ゴ'))
 
 
-# A date and a time without a space between them: 12/2615:00.
-RUN_TOGETHER = re.compile(r'(?<![\d/])((?:1[0-2]|0?[1-9])/(?:3[01]|[12]\d|0?[1-9]))((?:[01]\d|2[0-4]):[0-5]\d)(?!\d)')
+# A date and a time without a space between them: 12/2615:00, and 12/271:00 where it can only be one day and hour.
+RUN_TOGETHER = re.compile(r'(?<![\d/])((?:1[0-2]|0?[1-9])/(?:3[01]|[12]\d|0?[1-9]))((?:[01]\d|2[0-4]|(?<=2[3-9])\d|(?<=22)[5-9]):[0-5]\d)(?!\d)')
 
 
 HOUR = r'(?<![\d.,/:A-Za-z])(2[0-4]|[01]?\d)'
