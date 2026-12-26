@@ -128,11 +128,16 @@ def route_words(document, ending='', sheared=True):
     words, way = next((words, way) for e, words, way in ways(document['request']) if e == ending)
     upper = next((f for f in document['facts'] if f['id'] == 'upper' + ending), {'available': False})
     altitude, out = way.get('altitude_ft'), []
+    called = '推奨高度' if way.get('altitude_by') else '計画高度'
+    if way.get('altitude_by'):
+        out.append(f'{words}巡航高度は未入力のため、CAVOKが選んだ推奨の高度{feet(altitude)}で見ています。')
     if upper['available']:
         cruise = [p['cruise'] for p in upper['points'] if p.get('cruise')]
         if cruise:
             low, high = min(c['temp_c'] for c in cruise), max(c['temp_c'] for c in cruise)
-            out.append(f"{words}計画高度{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
+            out.append(f"{words}{called}{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
+        elif not altitude:
+            out.append(f'{words}巡航高度が未入力のため、飛ぶ高度の風と気温は示していません。')
         zero = [p['freezing_ft'] for p in upper['points'] if p['freezing_ft'] is not None]
         if zero:
             out.append(f'0℃の高さは、経路で最も低い所で約{feet(round(min(zero), -2))}です。')

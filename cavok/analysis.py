@@ -36,6 +36,8 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 風向を数字で書くときは、必ず3桁と「°」で書く（10度は010°、90度は090°）。北の風は360°とし、0°や000°と書かない。風速0の000は「静穏」と書く。
 - 高度は、日本の高度計の合わせ方に従い、平均海面から14,000ft未満はフィート（QNH。例: 9,500ft）、14,000ft以上はフライトレベル（QNE。例: FL240）で書く。24,000ftやFL090とは書かない。渡したデータのftの数値も、この決まりで書き直す（altitude_ftの24000はFL240）。
   METAR・TAFの雲の高さとシーリングは飛行場からの高さなので、14,000ft以上でもフィートのまま書く。上空の予報の14,000ft未満の高さは標準大気から求めた値で、QNHに合わせた高度計の値とは、気圧が1013hPaと違う分だけ差がある（1hPaで約30ft）。
+- flight（復路はreturn）のaltitude_byがCAVOKのときは、巡航高度が未入力で、altitude_ftはCAVOKが規則で選んだ推奨の高度である。「計画高度」ではなく「推奨高度」と書き、routeの解説で、type「推奨の巡航高度」のfactにある理由（東西の基準、MEA、燃料の目安、シアーと着氷）を説明する。燃料の数字は一般的な傾向による目安と書き、別の高度を新しく勧めない。
+  altitude_ftがnullのときは、推奨の高度も選べていない。高度を推測して決めず、「計画高度では」と書かない。上空の風・乱気流・着氷・雲は高度帯ごとに書き、飛ぶ高度と比べていないことを、routeの解説で一度書く。
 - 速度は、風速も、低気圧・前線・台風・雲域などの移動の速さも、全てノット（kt）だけで書く。図・本文・参考資料の値がm/s（メートル毎秒）なら1m/s=1.94kt、km/h（時速キロ）なら1km/h=0.54ktで換算し、整数にする。元の単位の値は書かない。
 - 飛行経路の距離（経路に沿った距離、出発地・到着地からの距離、経路から低気圧・前線・雲・降水などまでの距離）は、海里（NM）で書く。図・本文・データの値がkmなら、1.852で割って整数にする（100km=54NM）。ほかの距離は元の単位のままにする。TAF・METARの視程、等圧線の間隔、低気圧の移動した距離、最寄りの空港までの距離はmとkmで書く。
 - 視程やシーリングなどが最も低くなる状態は「最低」と書く。「最悪」という言葉は使わない。
@@ -46,6 +48,7 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 名前が地点名で始まる図（idがchart:spot-）は、その地点の周りの切り抜きで、赤紫の丸が地点である。
 - NOTAMは、factsにある本文のとおりに書く。略語を訳すときも意味を足さない。挙げたものが全てではないことを前提にし、「ほかにない」と書かない。時刻の後ろの「（UTC）」は世界時のままである。
 - 航行警報は、船のために海上保安庁が出す情報である。factsにある種類・場所・期間・経路との位置だけを書き、空域が制限されているとも、飛行への影響があるとも書かない。NOTAMで確かめるよう書く。本文の時刻は、Zの付くものが世界時、付かないものが日本時間である。
+- NOTAMと航行警報は気象ではない。その原因や理由を、天気図・気象図・気象の電文で説明しない。気象と結び付けず、書かれている内容・場所・期間だけを述べる。
 - flightのspotsは、利用者が登録した地点の独自の呼称（name）と別の呼び方（aliases）、位置、経路からの距離（distance_nm、NM）。その地点を言うときは、別の呼び方ではなくnameをそのまま使う。codeがあるときは、初めて出たときに正式な名前かcodeを添える。noteは地点の説明で、今回の天気ではない。呼称がない場所に、呼称を作らない。
 - sourceに「利用者が手で入力した電文」とあるTAFとTAF判定を使うときは、手入力の予報であることを一度書く。
 - type「上空の気圧配置の計算」のtroughs・ridges・jetsは、数値予報の格子からコードが計算した位置（lineは[緯度, 経度]の並び、east_ktは東へ動く速さ、coldは寒気の南の縁を示す等温線（levelは気圧面、temp_cは温度。線の北側ほど冷たい）、strength_mは谷・尾根のはっきりさ）。
@@ -79,6 +82,7 @@ TASK = """上のデータと図から、この飛行のブリーフィング資�
 - summary: 要点を3〜5項目。各1〜2文。
 - points: 注意点を重い順に最大8件。numberは1からの通し番号。attentionの番号（attention_ids）をまとめてよい。warningのattentionは必ずどれかのpointに入れる。
   analysisには「なぜそうなるか」を、天気図の気圧配置・前線・上空の寒気や風と、電文を結び付けて書く。impactには、飛行のどの段階に何が起こり得るかを書く。
+  NOTAMと航行警報のattentionは、気象のattentionと同じpointにまとめない。そのpointのanalysisには、気象の説明の代わりに本文の内容・場所・期間を書き、chartsは空にする。
   whenは時間帯、checkは出発までに見直すもの。facts・charts・docsには根拠のidを入れる。
 - charts: 渡した図ごとに、findingに図から読み取れること、impactにこの飛行への意味を書く。地上天気図のfindingには、type「地上天気図の解析」のfactにある、高気圧・低気圧の中心の気圧・移動方向・速度、前線の種類と経路との位置、経路の等圧線の間隔を必ず書く。予想図のfindingには、実況図からの変化も書く。赤外画像とレーダーのfindingには、経路にかかる雲域・降水域の区間と動き、impactには、出発から到着までのどの区間・高度・時間帯に、どんな影響があるかを必ず書く。影響がないと読めるときも、何を見てそう読んだかを書く。対象時刻と飛行時刻の差も考える。
 - airports: 空港ごとに、実況から予定時刻までの変化を解説する。
@@ -273,7 +277,7 @@ def data_part(bundle, library_passages, charts):
     req = bundle['request']
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
-                   'altitude_ft': req.get('altitude_ft'), 'waypoints': req['waypoints'], 'distance_nm': bundle['distance_nm'],
+                   'altitude_ft': req.get('altitude_ft'), 'altitude_by': req.get('altitude_by'), 'waypoints': req['waypoints'], 'distance_nm': bundle['distance_nm'],
                    'spots': [{k: s[k] for k in ('name', 'aliases', 'code', 'lat', 'lon', 'note') if s[k] not in (None, '', [])} | {'distance_nm': round(s['km'] / geo.KM_PER_NM, 1)} for s in bundle.get('spots', [])],
                    'return': {**req['return'], 'distance_nm': bundle['back']['distance_nm']} if bundle.get('back') else None},
         'attention': [{'attention_id': i, **{k: p[k] for k in ('level', 'place', 'title', 'detail', 'refs')}} for i, p in enumerate(bundle['attention'])],
