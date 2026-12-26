@@ -14,6 +14,7 @@ services:
       CAVOK_INHOUSE_CHECK_MODEL: "${CAVOK_INHOUSE_CHECK_MODEL:-}"
       CAVOK_INHOUSE_KEY: "${CAVOK_INHOUSE_KEY:-}"
       CAVOK_INHOUSE_EFFORT: "${CAVOK_INHOUSE_EFFORT:-}"
+      CAVOK_INHOUSE_CHECK_EFFORT: "${CAVOK_INHOUSE_CHECK_EFFORT:-}"
       CAVOK_INHOUSE_LIMIT: "${CAVOK_INHOUSE_LIMIT:-}"
       # Keys can also be set on the settings screen, which wins over these. Never commit them.
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"

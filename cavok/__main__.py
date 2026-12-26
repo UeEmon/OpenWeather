@@ -49,7 +49,7 @@ def main():
 
     signal.signal(signal.SIGTERM, leave)
     signal.signal(signal.SIGINT, leave)
-    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop)):
+    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop), lambda: app.users.watch(stop)):
         threading.Thread(target=work, daemon=True).start()
     logging.info('CAVOK (%s) on port %s', edition.name(), port)
     web.serve_forever()

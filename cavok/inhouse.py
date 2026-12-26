@@ -10,6 +10,7 @@ CAVOK_INHOUSE_MODEL        the name the server knows the model by
 CAVOK_INHOUSE_CHECK_MODEL  another one for the fact check; empty means the same
 CAVOK_INHOUSE_KEY          only when the server asks for one
 CAVOK_INHOUSE_EFFORT       low, medium or high for a model that thinks; empty leaves it to the server, and some servers refuse anything else
+CAVOK_INHOUSE_CHECK_EFFORT the same for the fact check, which some models do better with more thought
 CAVOK_INHOUSE_LIMIT        the most tokens in one answer, with the thinking; empty leaves it to the server
 
 What is made with this AI goes to no company: not for the check, not for the voice, and not when this AI fails.
@@ -33,15 +34,20 @@ from . import edition
 NAME, LABEL = 'inhouse', '部内AI'
 MODES = {'inhouse': '部内の生成AIだけを使う', 'both': '資料ごとに選ぶ', 'external': '外部の生成AIだけを使う'}
 FIELDS = {'mode': 'CAVOK_AI_MODE', 'url': 'CAVOK_INHOUSE_URL', 'model': 'CAVOK_INHOUSE_MODEL', 'check_model': 'CAVOK_INHOUSE_CHECK_MODEL', 'key': 'CAVOK_INHOUSE_KEY',
-          'effort': 'CAVOK_INHOUSE_EFFORT', 'limit': 'CAVOK_INHOUSE_LIMIT'}
+          'effort': 'CAVOK_INHOUSE_EFFORT', 'check_effort': 'CAVOK_INHOUSE_CHECK_EFFORT', 'limit': 'CAVOK_INHOUSE_LIMIT'}
 EFFORTS = {'': 'サーバーに任せる', 'low': '短い', 'medium': 'ふつう', 'high': '長い'}
 SILENCE = 1800  # seconds without a word: a small server reads the charts for long before it begins to write
+CHECKS = ('fact_check', 'video_check', 'checker_trial')  # the steps that judge a text
 LONGEST = 2 * 3600  # for one answer; a model that repeats itself would otherwise never end
 _lock = threading.Lock()
 
 
 class Failed(RuntimeError):
     """Why there is no answer, in words for the screen."""
+
+
+class Endless(Failed):
+    """The answer reached the limit. Now and then a model does not stop; asked once more, it usually does."""
 
 
 # ---- the switch ----
@@ -101,7 +107,7 @@ def save(data):
         now['url'] = now['url'].rstrip('/')
         if now['mode'] not in MODES:
             raise ValueError('使う生成AIの指定が不正です。')
-        if now['effort'] not in EFFORTS or now['limit'] and not re.fullmatch(r'[1-9]\d{3,5}', now['limit']):
+        if now['effort'] not in EFFORTS or now['check_effort'] not in EFFORTS or now['limit'] and not re.fullmatch(r'[1-9]\d{3,5}', now['limit']):
             raise ValueError('考える長さと、出力の上限（1,000〜999,999トークン）を確かめてください。')
         if now['url']:
             try:
@@ -150,8 +156,9 @@ def failed(exc):
 def request_of(now, model, system, parts, schema=None, name='answer'):
     """parts: text, or the path of a PNG."""
     listed = [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.standard_b64encode(p.read_bytes()).decode()}} if isinstance(p, Path) else {'type': 'text', 'text': str(p)} for p in parts]
+    effort = now['check_effort' if name in CHECKS else 'effort']
     return {'model': model, 'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': listed}], 'stream': True, 'stream_options': {'include_usage': True},
-            **({'reasoning_effort': now['effort']} if now['effort'] else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
+            **({'reasoning_effort': effort} if effort else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
             **({'response_format': {'type': 'json_schema', 'json_schema': {'name': name, 'schema': schema, 'strict': True}}} if schema else {})}
 
 
@@ -210,7 +217,7 @@ def stream(system, parts, done, model=None, schema=None, name='answer', now=None
         raise
     done(usage)
     if ended != 'stop' or not some:
-        raise Failed(f'{LABEL}: ' + ('答えが長さの上限で切れました。設定画面の出力の上限か、サーバーで一度に扱える長さを増やすか、考える長さを短くしてください。' if ended == 'length' else '応答が完了しませんでした。'))
+        raise (Endless if ended == 'length' else Failed)(f'{LABEL}: ' + ('答えが長さの上限で切れました。設定画面の出力の上限か、サーバーで一度に扱える長さを増やすか、考える長さを短くしてください。' if ended == 'length' else '応答が完了しませんでした。'))
 
 
 KINDS = {'object': dict, 'array': list, 'string': str, 'boolean': bool, 'integer': int, 'number': (int, float)}
@@ -227,7 +234,10 @@ def fits(value, schema):
 
 
 def ask(system, parts, schema, name, done, **more):
-    text = ''.join(stream(system, parts, done, schema=schema, name=name, **more))
+    try:
+        text = ''.join(stream(system, parts, done, schema=schema, name=name, **more))
+    except Endless:
+        text = ''.join(stream(system, parts, done, schema=schema, name=name, **more))
     try:
         answer = json.loads(text)
     except ValueError:

@@ -15,7 +15,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
+from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -25,7 +25,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(ai(?:/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -46,15 +46,17 @@ def handler(app):
                 return self.json(200, {'status': 'alive'})
             self.user = app.users.who(self.token())
             if path == '/api/me':
-                return self.json(200, {**self.me(), 'mail': mail.ready(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised(), 'edition': {'name': edition.name(), 'label': edition.label()}})
+                return self.json(200, {**self.me(), 'mail': app.users.by_mail(), 'directory': app.users.by_directory(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised(), 'edition': {'name': edition.name(), 'label': edition.label()}})
             if path == '/api/puzzle':
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
                 return self.stranger()
-            if (path in ('/api/users', '/api/laws') or re.fullmatch(r'/api/library/(?!search$).+', path)) and self.user['role'] != 'admin':
+            if (path in ('/api/users', '/api/directory', '/api/laws') or re.fullmatch(r'/api/library/(?!search$).+', path)) and self.user['role'] != 'admin':
                 return self.refuse()
             if path == '/api/users':
                 return self.json(200, app.users.overview())
+            if path == '/api/directory':
+                return self.json(200, directory.status())
             if path == '/api/ai':
                 return self.json(200, inhouse.status() if self.user['role'] == 'admin' else {'mode': inhouse.mode()})
             if path == '/api/stations':
@@ -241,6 +243,18 @@ def handler(app):
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
+                if path in ('/api/directory', '/api/directory/try'):
+                    if not edition.onprem():
+                        raise ValueError('職員アカウントとの連携は、オンプレ版で使えます。')
+                    try:
+                        if path.endswith('try'):
+                            good, told = directory.attempt(users.address_of(body, plain=True))
+                            return self.json(200, {'ok': good, 'told': told})
+                        told = directory.save(body)
+                        logging.info('directory changed by %s', self.user['id'])
+                        return self.json(200, told)
+                    except directory.Failed as exc:
+                        return self.json(502, {'error': str(exc)})
                 if path == '/api/ai':
                     told = inhouse.save(body)
                     logging.info('AI switched by %s: %s', self.user['id'], told['mode'])
@@ -259,8 +273,8 @@ def handler(app):
                     logging.info('link for user %s made by %s', m[1], self.user['id'])
                     return self.json(201, {**made, **app.users.overview()})
                 if path == '/api/users':
-                    app.users.set_approval(body)
-                    logging.info('approval of new users changed by %s: %s', self.user['id'], body['approval'])
+                    app.users.set(body)
+                    logging.info('ways in changed by %s: %s', self.user['id'], body)
                     return self.json(200, app.users.overview())
                 if m := re.fullmatch(r'/api/users/(\d{1,9})', path):
                     app.users.change(int(m[1]), body, self.user)

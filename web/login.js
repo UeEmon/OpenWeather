@@ -54,14 +54,15 @@ function byMail(kind, title, text, action) {
   }), other('ログインに戻る', login));
 }
 
-let mail = false;
+let mail = false, directory = false;
 function login() {
   show('ログイン', form([who(), field('パスワード', {type: 'password', name: 'password', autocomplete: 'current-password', maxlength: '200'})], 'ログイン', '確かめています',
     async data => { await post('/api/login', data); enter(); }),
+  directory && el('p', {class: 'muted'}, '職員アカウントのIDとパスワードで入れます。はじめての方も、そのまま入ってください。'),
   mail ? el('div', {class: 'row'},
     other('新しく登録する', () => byMail('register', '新しく登録する', 'メールアドレスに、登録を続けるためのリンクを送ります。アドレスは、ログインと連絡だけに使います。', '確認メールを送る')),
     other('パスワードを忘れた', () => byMail('reset', 'パスワードを決め直す', '登録したメールアドレスに、新しいパスワードを決めるリンクを送ります。', 'メールを送る')))
-    : el('p', {class: 'muted'}, onprem ? 'はじめての方と、パスワードを忘れた方は、管理者からリンクを受け取ってください。' : 'いまは新しい登録を受け付けていません。'));
+    : el('p', {class: 'muted'}, onprem ? directory ? 'CAVOKのパスワードを忘れた方は、管理者からリンクを受け取ってください。' : 'はじめての方と、パスワードを忘れた方は、管理者からリンクを受け取ってください。' : 'いまは新しい登録を受け付けていません。'));
 }
 
 function finish(kind, token) {
@@ -77,6 +78,7 @@ function finish(kind, token) {
 async function start() {
   const me = await (await fetch('/api/me')).json(), link = /^#(register|reset|invite|renew)=([\w-]+)$/.exec(location.hash);
   mail = me.mail;
+  directory = me.directory;
   onprem = me.edition.name === 'onprem';
   if (link) {
     history.replaceState(null, '', '/login');  // the secret does not stay in the address bar

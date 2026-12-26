@@ -114,6 +114,9 @@ class Asking(Case):
         inhouse.save({'effort': 'low', 'limit': '20000'})
         providers.generate_json('inhouse', '', ['x'], SCHEMA)
         self.assertEqual([self.fake.requests[-1][1][k] for k in ('reasoning_effort', 'max_tokens')], ['low', 20000])
+        inhouse.save({'check_effort': 'high'})
+        providers.generate_json('inhouse', '', ['x'], SCHEMA, 'fact_check')
+        self.assertEqual(self.fake.requests[-1][1]['reasoning_effort'], 'high')
         self.assertEqual([(c['provider'], c['input'], c['output'], spending.dollars(c)) for c in calls], [('inhouse', 321, 2, 0)] * 2)
 
     def test_the_proxy_that_leads_outside_is_not_used(self):
@@ -128,8 +131,10 @@ class Asking(Case):
             self.assertIn(word, providers.explain(caught.exception))
             self.assertNotIn('secret', providers.explain(caught.exception))
         self.fake.ended = 'length'
+        self.fake.requests.clear()
         with self.assertRaisesRegex(inhouse.Failed, '上限'):
             providers.generate_json('inhouse', '', ['x'], SCHEMA)
+        self.assertEqual(len(self.fake.requests), 2)  # asked once more
         inhouse.save({'url': 'http://127.0.0.1:9/v1'})
         with self.assertRaisesRegex(inhouse.Failed, 'つながりません'):
             providers.generate_json('inhouse', '', ['x'], SCHEMA)
