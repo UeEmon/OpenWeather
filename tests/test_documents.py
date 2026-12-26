@@ -563,6 +563,27 @@ class EndToEnd(Running):
         code, raw, _ = self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'short'})
         self.assertEqual((code, '作り直して' in raw.decode()), (400, True))
 
+    def test_what_a_forecast_chart_says_is_told_beside_that_chart(self):
+        did = self.made()
+        document = documents.read_json(self.app.documents.root / did / 'document.json')
+        low = lambda area: [{'kind': '低気圧', 'area': area, 'pressure_hpa': 996, 'km': 300, 'moving': None, 'speed_kt': None}]
+        document['facts'] = [f for f in document['facts'] if f['id'] != 'pressure'] + [{'id': 'pressure', 'type': '', 'available': True, 'charts': [
+            {'time_jst': '12/22 06:00 JST', 'forecast': False, 'systems': low('日本海中部')}, {'time_jst': '12/22 21:00 JST', 'forecast': True, 'systems': low('三陸沖')}]}]
+        picture = lambda cid, when: {'id': cid, 'name': '地上天気図', 'file': 'x.png', 'available': True, 'valid_jst': when, 'issued_jst': None, 'what': '高・低気圧と前線', 'credit': ''}
+        now, ahead = picture('chart:surface-now', '12/22 06:00 JST'), picture('chart:surface-forecast', '12/22 21:00 JST')
+        rest = [c for c in document['charts'] if 'surface' not in c['id']]
+        for length in script.LENGTHS:
+            with self.subTest(length=length):
+                listed = {c['id']: c for c in script.chapters({**document, 'charts': [now, ahead, *rest]}, length)}
+                self.assertEqual([c['id'] for c in listed['forecast']['charts']], ['chart:surface-forecast'])
+                self.assertIn('三陸沖', ''.join(listed['forecast']['plain']))
+                self.assertNotIn('三陸沖', ''.join(listed['weather']['plain']))
+                self.assertIn('日本海中部', ''.join(listed['weather']['plain']))
+                self.assertEqual(list(listed).index('forecast'), list(listed).index('weather') + 1)
+                without = {c['id']: c for c in script.chapters({**document, 'charts': [now, *rest]}, length)}  # no picture of it: said beside the other one
+                self.assertNotIn('forecast', without)
+                self.assertIn('三陸沖', ''.join(without['weather']['plain']))
+
     def test_every_slide_is_valid_svg(self):
         import xml.etree.ElementTree as ET
         did = self.made()

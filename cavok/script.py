@@ -37,6 +37,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 材料にない現象・原因・予報を足さない。「参考」とある空港の値は、離れた最寄りの空港の値だと分かるように言う。
 - 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。材料の文（plain）にない遠方の高気圧・低気圧の中心は、解説の要点（notes）にあっても言わない。
 - 降水・乱気流・着氷の強さは、材料のとおり「弱」「並」「強」で言う（弱のしゅう雨、並の乱気流、強の着氷）。「弱い」「中程度」「強い」「激しい」と言い換えない。材料にない強さを足さない。
+- 予想図の内容は、予想図の章（予想される気圧配置）がある時はその章でだけ言う。画面に出ていない天気図を「この図」のように言わない。
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
@@ -237,18 +238,28 @@ def chapters(document, length):
     notices = notams(document, NOTAMS_TOLD[length])
     warned = warnings(document, WARNINGS_TOLD[length])
     fuller = notices or warned  # one more chapter, so that the others are shorter
-    systems = pressure.told(document, *((2, 1) if short else ()))
+    # What a forecast chart says goes with its own picture, in a chapter of its own; without the picture it stays beside the chart of now.
+    maps = [pictures[i] for i in ('chart:surface-forecast', 'chart:surface-forecast-return') if i in pictures]
+    systems, coming = [], {c['id']: [] for c in maps}
+    for chart, sentences in pressure.told(document, *((2, 1) if short else ())):
+        match = next((c['id'] for c in maps if chart['forecast'] and c['valid_jst'] == chart['time_jst']), None)
+        (systems if match is None else coming[match]).extend(sentences)
     add('overview', 'overview', '全体の見通し', (14 if fuller else 16) if short else 24,
         [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", *stays, result['headline']],
         result['summary'])
     if short:
         if systems and 'chart:surface-now' in pictures:
-            add('weather', 'weather', '高気圧と低気圧', 14 if fuller else 18, systems, charts=[pictures['chart:surface-now']])
+            add('weather', 'weather', '高気圧と低気圧', (14 if fuller else 18) if not any(coming.values()) else 9 if fuller else 11, systems, charts=[pictures['chart:surface-now']])
     else:
         shown = [pictures[i] for i in ('chart:surface-now', 'chart:satellite', 'chart:radar') if i in pictures][:2]
         if shown:
             plain = [f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。{c['what'].split('。')[0]}を示しています。" for c in shown]
             add('weather', 'weather', '天気の全体像', 42 if systems else 28, [plain[0], *systems, *plain[1:]], [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in shown if c['id'] in reading], charts=shown)
+    ahead = [c for c in maps if coming[c['id']] or not short]
+    if ahead:
+        introduced = lambda c: [] if coming[c['id']] else [f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。{c['what'].split('。')[0]}を示しています。"]
+        add('forecast', 'weather', '予想される気圧配置', (8 if fuller else 10) if short else 20, [t for c in ahead for t in (*introduced(c), *coming[c['id']])],
+            [] if short else [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in ahead if c['id'] in reading], charts=ahead)
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
