@@ -196,8 +196,9 @@ def spoken(text):
     text = re.sub(r'(?:(?<=日)(の?)[\s、,]*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: {None: '', '': '。', 'の': 'の、'}[m[1]] + clock(m[2], m[3]), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
-    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
+    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
+    text = re.sub(r'(?<=\d) ?NM(?![A-Za-z])|(?<![A-Za-z])NM(?![A-Za-z])|海里', 'マイル', text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
     # Dates are said the everyday way, unlike the other figures.
     text = re.sub(r'(?<!\d)(\d{4})年', lambda m: everyday(int(m[1])) + '年', text)
