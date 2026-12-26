@@ -45,6 +45,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
+- 気象の解説が全て終わってから、NOTAMと航行警報を伝える。それより前の、気象・空港の予報・経路と上空の章では、材料の解説（notes）にあってもNOTAMと航行警報に触れない。全体の見通しの章だけは、材料にあれば短く触れてよい。
 - 航行警報は船のための情報である。材料の場所・種類・期間・経路との位置を言い、空域が制限されている、飛行に影響する、とは言わない。
 - 運航の可否を判断しない。起こり得ることとして述べる。気象状態はVMC・IMCで言い、VFR・IFR（飛行方式の名前）と言わない。VMCを「飛べる」と言い換えない。
 - 最も低くなる状態は「最低」と言い、「最悪」と言わない。
@@ -224,6 +225,13 @@ def warning_words(held):
     return out
 
 
+def of_notices(document, point):
+    """Whether an attention point rests on nothing but NOTAMs and navigational warnings."""
+    held = document.get('attention') or []
+    refs = [r for i in point['attention_ids'] if 0 <= i < len(held) for r in held[i]['refs']] or point.get('facts') or []
+    return bool(refs) and all(r.split(':')[0] in ('notam', 'navwarn') for r in refs)
+
+
 def chapters(document, length):
     """[{id, title, kind, seconds, plain: sentences from data, notes: the document's own explanation, chart(s), point(s)}]"""
     result, req = document['result'], document['request']
@@ -269,15 +277,23 @@ def chapters(document, length):
         first = [f"{overhead.HAZARDS[k]}については、{t}" for k, (t, _) in above['hazards'].items()]
         add('hazards', 'hazards', '悪天の解析', 14 if short else 32, [worded(t) for t in (first if short else [*first, above['sure']]) if t],
             [worded(t) for t in above['hazard_notes']], parts={k: worded(t) for k, (_, t) in above['hazards'].items()}, chart=overhead.hazard_chart(document))
-    points = result['points'][:3]
+    # The weather is told to its end first, the notices after it: their attention points follow their chapter.
+    heavy = result['points'][:3]
+    of_weather, of_notice = ([p for p in heavy if of_notices(document, p) == told] for told in (False, True))
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
-    if short or not points:
-        add('points', 'points', '注意すること', (16 if back or fuller else trim(24, 7)) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
-            [f"{p['when']} {p['impact']} {p['check']}" for p in points], points=points)
-    else:
-        for n, p in enumerate(points, 1):
-            chart = next((pictures[c] for c in (*p['charts'], 'chart:radar', 'chart:surface-now') if c in pictures), None)
-            add(f'point{n}', 'point', p['title'], trim(24, 7), [whole(p)], [p['when'], p['impact'], p['check']], point=p, chart=chart, number=(n, len(points)))
+
+    def attention(points, title='注意すること', first=1):
+        if short or not points:
+            seconds = (16 if back or fuller else trim(24, 7)) if points else 10
+            add('points' if first == 1 else 'points_notices', 'points', title, max(8, round(seconds * len(points) / len(heavy))) if points else seconds,
+                [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'], [f"{p['when']} {p['impact']} {p['check']}" for p in points], points=points)
+            return
+        for n, p in enumerate(points, first):
+            chart = None if p in of_notice else next((pictures[c] for c in (*p['charts'], 'chart:radar', 'chart:surface-now') if c in pictures), None)
+            add(f'point{n}', 'point', p['title'], trim(24, 7), [whole(p)], [p['when'], p['impact'], p['check']], point=p, chart=chart, number=(n, len(heavy)))
+
+    if of_weather or not heavy:
+        attention(of_weather)
     said = {a['role']: a['explanation'] for a in result['airports']}
     said.update({p['role']: ' '.join([p['overview'], *(p[k]['text'] for k in point.ITEMS)]) for p in result.get('places', [])})
     roles = list(document['airports'])
@@ -286,13 +302,15 @@ def chapters(document, length):
         title = '出発地・到着地の予報' if len(roles) <= PLACES_SHOWN else '各地の予報 ' + '・'.join(ROLES[r] for r in part)
         add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, (20 if fuller else trim(22, 2)) if short else trim(42, 5), [w for r in part for w in airport_words(document, r)],
             [] if short else [f'{ROLES[r]}の{names[r]}: {said[r]}' for r in part if r in said], roles=part)
+    for ending, words, _ in ways(req):
+        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14) if short else trim(28, 6), route_words(document, ending, sheared=bool(ending) or not deep), ([result['route']['explanation']] if result['route'] and not ending else []) + ([worded(t) for t in above['hazard_notes']] if short and fuller and not ending else []), ending=ending)
     if fuller:
         title = 'NOTAMと航行警報' if notices and warned else '出発地・到着地のNOTAM' if notices else '航行警報'
         add('notams', 'notams', title, ((20 if notices else 0) + (10 if warned else 0)) if short else (32 if notices else 0) + (20 if warned else 0),
             [*(notam_words(notices) if notices else []), *(warning_words(warned) if warned else [])],
             [f"{ROLES[p['role']]}の{p['name']}、{n['what']}のoriginal: {' '.join(n['text'].split())[:240]}" for p in notices or [] for held in p['told'] for n in held[:2]], places=notices or [], warnings=warned)
-    for ending, words, _ in ways(req):
-        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14) if short else trim(28, 6), route_words(document, ending, sheared=bool(ending) or not deep), ([result['route']['explanation']] if result['route'] and not ending else []) + ([worded(t) for t in above['hazard_notes']] if short and fuller and not ending else []), ending=ending)
+    if of_notice:
+        attention(of_notice, 'NOTAMと航行警報の注意点', len(of_weather) + 1)
     left = short and bool(above['aloft'] or above['overview'])
     closing = (LEFT_OUT if left else '') + ('' if notices else 'NOTAMの内容は、この動画に入っていません。') + CLOSING
     out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [closing], 'notes': [], 'fixed': True, 'left': left})

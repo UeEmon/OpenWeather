@@ -522,7 +522,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     credit = f"{about['by']['label']}（{about['by']['model']}）" + (f"、確認 {about['checked']}" if about['checked'] else '') if about['by'] else 'データから規則で作成'
     wav, made = folder / 'narration.wav', []
     try:
-        spoke, listed, timeline, spare = told(voice, listed, wav, kept, document.get('spots'), guide, progress)
+        spoke, listed, timeline, spare = told(voice, listed, wav, kept, [*(document.get('readings') or []), *(document.get('spots') or [])], guide, progress)
         document = {**document, 'voice_credit': speech.credit(spoke, GUIDES[guide]), 'script_credit': credit}
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):

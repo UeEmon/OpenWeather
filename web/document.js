@@ -542,7 +542,7 @@ function render(status) {
   passages = new Map(doc.library.map(p => [p.id, p]));
   const r = doc.request, covered = new Set(doc.result.points.flatMap(p => p.attention_ids)), left = doc.attention.filter((_, i) => !covered.has(i)), panel = ask(status.chat);
   document.title = `${doc.airports.departure.name}→${doc.airports.arrival.name} ${clock(r.etd)} | CAVOK`;
-  const nav = [['points', '注意点'], ...(facts.has('pressure') ? [['pressure', facts.get('pressure').changes ? '地上天気図の解析' : '高気圧・低気圧']] : []), ...(facts.has('sky') || doc.result.study?.sky ? [['sky', '雲と降水']] : []), ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ...(doc.navwarns ? [['navwarn', '航行警報']] : []), ['charts', '気象図'], ['library', '参考資料'], ['confirm', '確認すること']];
+  const nav = [['points', '注意点'], ...(facts.has('pressure') ? [['pressure', facts.get('pressure').changes ? '地上天気図の解析' : '高気圧・低気圧']] : []), ...(facts.has('sky') || doc.result.study?.sky ? [['sky', '雲と降水']] : []), ['airports', '空港'], ...(doc.result.study || doc.charts.some(c => c.near?.length) ? [['study', '上空と悪天の解析']] : []), ['route', '経路と上空'], ['charts', '気象図'], ['library', '参考資料'], ...(doc.notams ? [['notam', 'NOTAM']] : []), ...(doc.navwarns ? [['navwarn', '航行警報']] : []), ['confirm', '確認すること']];
   page.className = 'plan';
   page.replaceChildren(el('div', {class: 'stack'},
     el('header', {class: 'flight'}, el('h1', {}, doc.airports.departure.name, el('small', {}, icao(r.departure)), doc.back ? ' ⇄ ' : ' → ', doc.airports.arrival.name, el('small', {}, icao(r.arrival))),
@@ -566,10 +566,11 @@ function render(status) {
     route(),
     doc.spots?.length > 0 && el('section', {class: 'sheet', id: 'spots'}, el('h2', {}, '近くの地点の呼称'), el('p', {class: 'muted'}, '管理者が登録した呼称のうち、出発地・到着地・経路から約11NM以内の地点です。'),
       el('ul', {}, doc.spots.map(s => el('li', {class: 'source'}, el('b', {}, s.name), s.reading && `（${s.reading}）`, el('span', {class: 'muted'}, `　${[s.code, `${s.lat}, ${s.lon}`, s.aliases.length && '別の呼び方 ' + s.aliases.join('、')].filter(Boolean).join('　')}`), s.note && el('p', {class: 'muted'}, s.note))))),
-    doc.notams && notams(),
-    doc.navwarns && navwarns(),
     el('section', {class: 'sheet', id: 'charts'}, el('h2', {}, '気象図'), Object.entries(doc.groups).map(([key, name]) => { const items = doc.charts.filter(c => c.group === key); return items.length > 0 && el('div', {style: 'margin-top:18px'}, el('h3', {}, name), el('div', {class: 'charts'}, items.map(chart))); })),
     el('section', {class: 'sheet', id: 'library'}, el('h2', {}, '参考資料'), el('p', {class: 'muted'}, '今回の現象に関わる部分です。題名を押すと本文が開きます。文中の事例は、今回の天気ではありません。'), Object.entries(doc.library.reduce((m, p) => ({...m, [p.topic]: [...(m[p.topic] || []), p]}), {})).map(([topic, items]) => el('div', {style: 'margin-top:14px'}, el('h3', {}, topic), items.map(passage)))),
+    // The weather to its end, then the notices, then what to confirm: the order of the video as well.
+    doc.notams && notams(),
+    doc.navwarns && navwarns(),
     el('section', {class: 'sheet stack', id: 'confirm'}, el('h2', {}, '出発までに確認すること'), ['notam', 'navwarn'].filter(k => facts.has(k)).map(k => el('p', {}, el('b', {}, facts.get(k).type + '　'), facts.get(k).note)),
       el('p', {}, 'この資料は意思決定を助ける参考情報です。運航の判断は、気象庁と航空局の正式な情報で行ってください。'),
       el('p', {class: 'credit'}, '電文: 気象庁ほか（NOAA/NWS Aviation Weather Center経由）。上空の予報: Open-Meteo。気象図・解説: 気象庁ホームページの公共データを加工して作成。'))),

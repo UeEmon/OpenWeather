@@ -35,8 +35,9 @@ SIZE = {'ja': 700, 'en': 1500}
 MAX_UPLOADS, MAX_LAWS = 50, 50
 RULES = '規則'  # the topic of laws, ordinances and circulars, searched apart from the meteorology
 SPOTS = '地点の呼称'  # the operator's own names for places, see spots.py; like the rules, looked up when they are asked for
-TOPICS = (RULES, SPOTS, '電文', '航空', '天気図', '気象学', '衛星・レーダー', '用語', '空港の気候', '追加した資料')
-CHOICES = [t for t in TOPICS if t not in (SPOTS, '空港の気候')]  # what an added document may be filed under
+READINGS = '呼称法'  # how figures and words are read aloud, see readings.py; looked up when a question is about it
+TOPICS = (RULES, READINGS, SPOTS, '電文', '航空', '天気図', '気象学', '衛星・レーダー', '用語', '空港の気候', '追加した資料')
+CHOICES = [t for t in TOPICS if t not in (READINGS, SPOTS, '空港の気候')]  # what an added document may be filed under
 CJK = r'\u3040-\u30ff\u3400-\u9fff\u3005'
 RUN = re.compile(f'[{CJK}]+|[a-z0-9]+')
 CONTENT = re.compile('[\u3400-\u9fff\u3005]+|[\u30a1-\u30fa\u30fc]+|[a-z0-9]+')
@@ -316,6 +317,8 @@ class Library:
         if not entries:
             return self._drop(db, sid)
         self._register(db, source, origin)
+        if db.execute('SELECT heading, text FROM passage WHERE sid=? ORDER BY rowid', (sid,)).fetchall() == [tuple(e) for e in entries]:
+            return  # as it is
         db.execute('DELETE FROM passage WHERE sid=?', (sid,))
         db.executemany('INSERT INTO passage(tokens,chars,sid,lang,page,heading,text) VALUES (?,?,?,?,NULL,?,?)',
                        [(tokens(f'{h} {h} {t}'), singles(f'{h} {t}'), sid, source['lang'], h, t) for h, t in entries])
@@ -458,19 +461,21 @@ class Library:
         with self.connect() as db:
             return [excerpt(*r) for h in headings for r in db.execute(f'{SELECT} WHERE p.sid=? AND s.enabled AND p.heading=? LIMIT 1', (sid, h)).fetchall()]
 
-    def search(self, queries, limit=6, airports=(), rules=None):
+    def search(self, queries, limit=6, airports=(), rules=None, topic=None):
         """The best passages, Japanese and English ranked apart because their scores do not compare.
 
-        Climatology is only searched for the given airports. rules: True for the rules only, False for the texts on weather and aviation without the rules and the names of places.
+        Climatology is only searched for the given airports. rules: True for the rules only, False for the texts on weather and aviation without the rules, the names of places and the readings.
+        topic: this topic only.
         """
         queries = [str(q)[:200] for q in queries][:12]
         expression = match(queries)
         if not expression:
             return []
         allowed = ['climate-' + c for c in airports]
-        found, which = {}, {None: '', True: f"AND s.topic='{RULES}'", False: f"AND s.topic NOT IN ('{RULES}','{SPOTS}')"}[rules]
+        found, which = {}, {None: '', True: f"AND s.topic='{RULES}'", False: f"AND s.topic NOT IN ('{RULES}','{SPOTS}','{READINGS}')"}[rules]
+        which = f"AND s.topic='{topic}'" if topic else which
         with self.connect() as db:
-            named = [] if rules is False else list({r[0]: r for q in queries for r in self.named(db, q, limit)}.values())[:limit]
+            named = [] if rules is False or topic else list({r[0]: r for q in queries for r in self.named(db, q, limit)}.values())[:limit]
             first = {r[0] for r in named}
             for lang, share in (('ja', limit - limit // 3), ('en', limit // 3)):
                 rows = db.execute(
@@ -478,7 +483,7 @@ class Library:
                     (expression, lang, *allowed)).fetchall()
                 chosen, per = [], {}
                 for r in rows:
-                    if r[0] not in first and per.get(r[1], 0) < 2:  # no single book fills the list
+                    if r[0] not in first and per.get(r[1], 0) < (limit if topic else 2):  # no single book fills the list
                         per[r[1]] = per.get(r[1], 0) + 1
                         chosen.append(r)
                 found[lang] = chosen

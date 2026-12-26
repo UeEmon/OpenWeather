@@ -100,6 +100,33 @@ def decode(raw):
     raise ValueError('CSVの文字を読み取れません。UTF-8かShift_JISで保存してください。')
 
 
+def entries_of(raw, columns, needs):
+    """[('3行目: ', entry)] from a CSV whose first line has these column names, the first of which is what an entry is known by."""
+    rows = [r for r in enumerate(csv.reader(io.StringIO(decode(raw))), 1) if any(c.strip() for c in r[1])]
+    first, label = next(iter(columns.items()))
+    if not rows or [c.strip() for c in rows[0][1]][:1] != [label]:
+        raise ValueError('1行目を「' + ','.join(columns.values()) + '」にしてください。')
+    names = {text: k for k, text in columns.items()}
+    head = [names.get(c.strip()) for c in rows[0][1]]
+    if needs not in head:
+        raise ValueError(f'「{columns[needs]}」の列がありません。')
+    entries, seen = [], {}
+    for n, cells in rows[1:]:
+        entry = {k: v for k, v in zip(head, cells) if k}
+        name = key(entry.get(first, ''))
+        if name in seen:
+            raise ValueError(f"{n}行目: {seen[name]}行目と同じ{label}です。")
+        seen[name] = n
+        entries.append((f'{n}行目: ', entry))
+    return entries
+
+
+def csv_of(columns, rows):
+    out = io.StringIO()
+    csv.writer(out).writerows([list(columns.values()), *rows])
+    return out.getvalue().encode('utf-8-sig')
+
+
 class Spots:
     def __init__(self, library):
         self.library = library
@@ -165,32 +192,13 @@ class Spots:
 
     def take(self, raw):
         """Entries from a CSV: all of them, or none and the first line that is wrong. An entry with a known name is replaced."""
-        rows = [r for r in enumerate(csv.reader(io.StringIO(decode(raw))), 1) if any(c.strip() for c in r[1])]
-        if not rows or [c.strip() for c in rows[0][1]][:1] != ['呼称']:
-            raise ValueError('1行目を「' + ','.join(COLUMNS.values()) + '」にしてください。')
-        names = {label: k for k, label in COLUMNS.items()}
-        head = [names.get(c.strip()) for c in rows[0][1]]
-        if 'where' not in head:
-            raise ValueError('「位置」の列がありません。')
-        entries, seen = [], {}
-        for n, cells in rows[1:]:
-            entry = {k: v for k, v in zip(head, cells) if k}
-            name = key(entry.get('name', ''))
-            if name in seen:
-                raise ValueError(f"{n}行目: {seen[name]}行目と同じ呼称です。")
-            seen[name] = n
-            entries.append((f'{n}行目: ', entry))
+        entries = entries_of(raw, COLUMNS, 'where')
         with self.library.connect() as db:
             self._put(db, entries)
         return len(entries)
 
     def csv(self):
-        out = io.StringIO()
-        write = csv.writer(out)
-        write.writerow(COLUMNS.values())
-        for s in self.all():
-            write.writerow([s['name'], s['reading'], '、'.join(s['aliases']), s['where'], s['note']])
-        return out.getvalue().encode('utf-8-sig')
+        return csv_of(COLUMNS, ([s['name'], s['reading'], '、'.join(s['aliases']), s['where'], s['note']] for s in self.all()))
 
 
 def named(spots, text):

@@ -24,7 +24,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -105,6 +105,14 @@ def handler(app):
                 raw = app.spots.csv()
                 self.start(200, 'text/csv; charset=utf-8', 'no-store', len(raw), **{'Content-Disposition': 'attachment; filename="cavok-spots.csv"'})
                 return self.wfile.write(raw)
+            if path == '/api/readings' and self.user['role'] == 'admin':
+                return self.json(200, app.readings.overview())
+            if path == '/api/readings/try' and self.user['role'] == 'admin':
+                return self.json(200, {'read': app.readings.aloud((query.get('q') or [''])[0][:300], app.spots.active())})
+            if path == '/api/readings.csv' and self.user['role'] == 'admin':
+                raw = app.readings.csv()
+                self.start(200, 'text/csv; charset=utf-8', 'no-store', len(raw), **{'Content-Disposition': 'attachment; filename="cavok-readings.csv"'})
+                return self.wfile.write(raw)
             if path == '/api/library/search':
                 words = (query.get('q') or [''])[0].strip()[:200]
                 return self.json(200, {'found': app.library.search([words], 9, STATIONS) if words else []})
@@ -173,6 +181,9 @@ def handler(app):
                 if path == '/api/spots/import':
                     count = app.spots.take(self.body(MAX_CSV))
                     return self.json(200, {'count': count, 'spots': app.spots.all()})
+                if path == '/api/readings/import':
+                    count = app.readings.take(self.body(MAX_CSV))
+                    return self.json(200, {'count': count, **app.readings.overview()})
                 if path == '/api/swim':
                     return self.swim()
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
@@ -277,6 +288,12 @@ def handler(app):
                 if m := re.fullmatch(r'/api/spots/(\d{1,9})/delete', path):
                     app.spots.remove(int(m[1]))
                     return self.json(200, {'spots': app.spots.all()})
+                if path == '/api/readings':
+                    app.readings.save(body)
+                    return self.json(200, app.readings.overview())
+                if m := re.fullmatch(r'/api/readings/(\d{1,9})/delete', path):
+                    app.readings.remove(int(m[1]))
+                    return self.json(200, app.readings.overview())
                 if path == '/api/library/again':
                     app.library.again()
                     return self.json(200, {'sources': app.library.status()})

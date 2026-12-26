@@ -11,6 +11,7 @@ from .documents import Documents
 from .feedback import Feedback
 from .library import Library
 from .schedule import Schedule
+from .readings import Readings
 from .sponsors import Sponsors
 from .spots import Spots
 from .store import Store
@@ -26,9 +27,10 @@ class App:
         self.airways = data / 'airways'  # cycles of the AIP taken in on the settings screen
         self.library = Library(data / 'library.sqlite3')
         self.spots = Spots(self.library)
+        self.readings = Readings(self.library)
         self.atlas = Atlas(data / 'atlas')
         self.sponsors = Sponsors(data / 'sponsors.sqlite3')
-        self.documents = Documents(data / 'documents', self.store, self.library, self.spots, sponsors=self.sponsors)
+        self.documents = Documents(data / 'documents', self.store, self.library, self.spots, sponsors=self.sponsors, said=self.readings)
         self.voices = Voices(data / 'voices', self.documents)
         self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 

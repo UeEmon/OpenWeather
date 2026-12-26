@@ -122,7 +122,7 @@ upload.addEventListener('submit', async event => {
   button.disabled = false;
 });
 
-document.addEventListener('spots-changed', () => api('library').then(show, () => {}));
+for (const name of ['spots-changed', 'readings-changed']) document.addEventListener(name, () => api('library').then(show, () => {}));
 
 api('me').then(({user}) => {
   const admin = user?.role === 'admin';

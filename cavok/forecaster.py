@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, flight, providers, spots, units
+from . import analysis, charts, flight, providers, readings, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .guides import GUIDES, tone
@@ -142,7 +142,10 @@ def _answer(documents, folder, document, chat, question, who, generate, stream, 
         places = [*(a['icao'] for a in bundle['airports'].values()), *extra]
         entry['docs'] = documents.library.search([*rules, question], 4, rules=True) if rules else []
         entry['docs'] += documents.library.headed(spots.SOURCE, [s['name'] for s in spots.named(known, question)][:3])
-        entry['docs'] += documents.library.search(queries, 6, places, rules=None if rules is None else False)
+        if readings.ASKED.search(question):
+            entry['docs'] += documents.library.search([question], 3, topic=readings.TOPIC)
+        held = {d['id'] for d in entry['docs']}
+        entry['docs'] += [d for d in documents.library.search(queries, 6, places, rules=None if rules is None else False) if d['id'] not in held]
         yield {'type': 'docs', 'docs': entry['docs']}
         if writer == 'none':
             entry['answer'] = 'AIのAPIキーがないため、解説文は作れません。質問に近い図と参考資料だけを出しました。設定画面でキーを入れると、解析と解説を加えて答えます。'
