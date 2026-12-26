@@ -37,6 +37,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 材料にない現象・原因・予報を足さない。「参考」とある空港の値は、離れた最寄りの空港の値だと分かるように言う。
 - 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。材料の文（plain）にない遠方の高気圧・低気圧の中心は、解説の要点（notes）にあっても言わない。
 - 降水・乱気流・着氷の強さは、材料のとおり「弱」「並」「強」で言う（弱のしゅう雨、並の乱気流、強の着氷）。「弱い」「中程度」「強い」「激しい」と言い換えない。材料にない強さを足さない。
+- 天気図の章には、実況図と予想図が並んで映る。どちらの図のことかが分かるように、「実況図では」「予想図では」と、時刻を添えて言う。雲と降水の章では、衛星画像とレーダーを同じように言い分ける。画面に出ていない図を「この図」のように言わない。
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
@@ -237,22 +238,23 @@ def chapters(document, length):
     notices = notams(document, NOTAMS_TOLD[length])
     warned = warnings(document, WARNINGS_TOLD[length])
     fuller = notices or warned  # one more chapter, so that the others are shorter
-    systems = pressure.told(document, *((2, 1) if short else ()))
     add('overview', 'overview', '全体の見通し', (14 if fuller else 16) if short else 24,
         [f"{names['departure']}から{names['arrival']}へ、{aircraft}{int(req['etd'][5:7])}月{int(req['etd'][8:10])}日の{clock(req['etd'])}に出発し、{clock(req['eta'])}に到着する計画です。", *stays, result['headline']],
         result['summary'])
-    if short:
-        if systems and 'chart:surface-now' in pictures:
-            add('weather', 'weather', '高気圧と低気圧', 14 if fuller else 18, systems, charts=[pictures['chart:surface-now']])
-    else:
-        shown = [pictures[i] for i in ('chart:surface-now', 'chart:satellite', 'chart:radar') if i in pictures][:2]
-        if shown:
-            plain = [f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。{c['what'].split('。')[0]}を示しています。" for c in shown]
-            add('weather', 'weather', '天気の全体像', 42 if systems else 28, [plain[0], *systems, *plain[1:]], [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in shown if c['id'] in reading], charts=shown)
+    # Charts that are told together are shown together: now beside the time of the flight, the clouds beside the rain.
+    together = lambda *ids: [pictures[i] for i in ids if i in pictures]
+    dated = lambda c: f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。" + ('' if short else f"{c['what'].split('。')[0]}を示しています。")
+    explained = lambda charts: [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in charts if c['id'] in reading]
+    systems = [t for _, sentences in pressure.told(document, *((2, 1) if short else ())) for t in sentences]
+    maps, sky = together('chart:surface-now', 'chart:surface-forecast', 'chart:surface-forecast-return'), together('chart:satellite', 'chart:radar')
+    if maps:
+        add('weather', 'weather', '今と予想の気圧配置' if len(maps) > 1 else '気圧配置', (14 if fuller else 18) if short else 42 if systems else 14 * len(maps), systems or [dated(c) for c in maps], [] if short else explained(maps), charts=maps)
+    if sky:
+        add('sky', 'weather', '雲と降水', (8 if fuller else 10) if short else 24, [dated(c) for c in sky], explained(sky), charts=sky)
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
-        add('points', 'points', '注意すること', (20 if back or fuller else 30) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
+        add('points', 'points', '注意すること', (16 if back or fuller else 24) if points else 10, [whole(p) for p in points] or ['規則で見つかった注意点はありません。悪天がないことの保証ではありません。'],
             [f"{p['when']} {p['impact']} {p['check']}" for p in points], points=points)
     else:
         for n, p in enumerate(points, 1):
@@ -264,7 +266,7 @@ def chapters(document, length):
     for n in range(0, len(roles), PLACES_SHOWN):
         part = roles[n:n + PLACES_SHOWN]
         title = '出発地・到着地の予報' if len(roles) <= PLACES_SHOWN else '各地の予報 ' + '・'.join(ROLES[r] for r in part)
-        add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, (22 if fuller else 26) if short else 42, [w for r in part for w in airport_words(document, r)],
+        add('airports' + (str(n // PLACES_SHOWN + 1) if n else ''), 'airports', title, (20 if fuller else 22) if short else 42, [w for r in part for w in airport_words(document, r)],
             [] if short else [f'{ROLES[r]}の{names[r]}: {said[r]}' for r in part if r in said], roles=part)
     if fuller:
         title = 'NOTAMと航行警報' if notices and warned else '出発地・到着地のNOTAM' if notices else '航行警報'
@@ -272,7 +274,7 @@ def chapters(document, length):
             [*(notam_words(notices) if notices else []), *(warning_words(warned) if warned else [])],
             [f"{ROLES[p['role']]}の{p['name']}、{n['what']}のoriginal: {' '.join(n['text'].split())[:240]}" for p in notices or [] for held in p['told'] for n in held[:2]], places=notices or [], warnings=warned)
     for ending, words, _ in ways(req):
-        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14 if back or fuller else 18) if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
+        add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14) if short else 28, route_words(document, ending), [result['route']['explanation']] if result['route'] and not ending else [], ending=ending)
     out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [CLOSING if notices else 'NOTAMの内容は、この動画に入っていません。' + CLOSING], 'notes': [], 'fixed': True})
     return out
 

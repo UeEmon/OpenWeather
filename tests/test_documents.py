@@ -564,6 +564,24 @@ class EndToEnd(Running):
         code, raw, _ = self.call(f'/api/documents/{did}/video', {'voice': 'none', 'length': 'short'})
         self.assertEqual((code, '作り直して' in raw.decode()), (400, True))
 
+    def test_the_charts_that_are_told_together_are_shown_together(self):
+        did = self.made()
+        document = documents.read_json(self.app.documents.root / did / 'document.json')
+        low = lambda area: [{'kind': '低気圧', 'area': area, 'pressure_hpa': 996, 'km': 300, 'moving': None, 'speed_kt': None}]
+        document['facts'] = [f for f in document['facts'] if f['id'] != 'pressure'] + [{'id': 'pressure', 'type': '', 'available': True, 'charts': [
+            {'time_jst': '12/22 06:00 JST', 'forecast': False, 'systems': low('日本海中部')}, {'time_jst': '12/22 21:00 JST', 'forecast': True, 'systems': low('三陸沖')}]}]
+        picture = lambda cid, when: {'id': cid, 'name': '地上天気図', 'file': 'x.png', 'available': True, 'valid_jst': when, 'issued_jst': None, 'what': '高・低気圧と前線', 'credit': ''}
+        now, ahead = picture('chart:surface-now', '12/22 06:00 JST'), picture('chart:surface-forecast', '12/22 21:00 JST')
+        rest = [c for c in document['charts'] if not c['id'].startswith(('chart:surface', 'chart:satellite', 'chart:radar'))]
+        for length in script.LENGTHS:
+            with self.subTest(length=length):
+                sky = [picture('chart:radar', '12/22 09:00 JST'), picture('chart:satellite', '12/22 09:00 JST')]
+                listed = {c['id']: c for c in script.chapters({**document, 'charts': [now, ahead, *sky, *rest]}, length)}
+                self.assertEqual([c['id'] for c in listed['weather']['charts']], ['chart:surface-now', 'chart:surface-forecast'])
+                self.assertEqual([c['id'] for c in listed['sky']['charts']], ['chart:satellite', 'chart:radar'])
+                self.assertRegex(''.join(listed['weather']['plain']), '日本海中部.*三陸沖')
+                self.assertLessEqual(sum(c['seconds'] for c in listed.values()), 120 if length == 'short' else 300)
+
     def test_every_slide_is_valid_svg(self):
         import xml.etree.ElementTree as ET
         did = self.made()

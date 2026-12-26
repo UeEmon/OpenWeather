@@ -132,7 +132,7 @@ class Slide:
         if foot:
             self.rect(x, y + h - foot, w, foot, CARD)
             self.text(x + 10, y + h - 26, caption, 15, em=(w - 20) / 15)
-            self.text(x + 10, y + h - 8, credit, 11, MUTED, em=(w - 20) / 11)
+            self.text(x + 10, y + h - 8, re.sub(r'（https?://[^）]*）', '', credit), 11, MUTED, em=(w - 20) / 11)
 
     def badge(self, x, y, category, size=20):
         w = size * 3.4

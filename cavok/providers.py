@@ -54,6 +54,7 @@ CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the st
 TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
 TTS_INSTRUCTIONS = ('日本語の航空気象ブリーフィングを、{manner}読み上げてください。数字と地名は、はっきり発音してください。'
                     '時刻は4桁の数字で、1桁ずつ書いてあります。「ヒトマルマルマル」（10:00）のように同じ音が続いても、省いたり増やしたりせず、書いてあるとおりに全て読んでください。'
+                    '片仮名で書いた数字は、ほかの読みに変えないでください（「フタジュウノット」を「ニジュウノット」と言い換えない）。'
                     '「ジャク」「ナミ」「キョウ」は、弱・並・強という強さの名称です。「キョウの乱気流」は「強の乱気流」であり、「今日」の調子では読まないでください。')
 
 

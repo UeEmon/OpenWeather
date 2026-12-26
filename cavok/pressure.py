@@ -154,19 +154,21 @@ def fact(ways, get=None):
 
 
 def told(document, count=SHOWN, ahead=SHOWN):
-    """Sentences for the video: the nearest systems now (count), and in the forecast chart when there is one (ahead)."""
+    """Sentences for the video, as [(the chart, its sentences)]: the nearest systems now (count), and in a forecast chart when there is one (ahead)."""
     held = next((f for f in document['facts'] if f['id'] == 'pressure' and f['available']), None)
     out = []
     charts = held['charts'] if held else []
     if charts and not any(c['systems'] for c in charts):
-        return [f"{charts[-1]['time_jst']}の{'予想図' if charts[-1]['forecast'] else '地上天気図'}では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。"]
+        return [(charts[-1], [f"{charts[-1]['time_jst']}の{'予想図' if charts[-1]['forecast'] else '地上天気図'}では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。"])]
     for chart in charts:
+        said = []
         name = f"{chart['time_jst']}の{'予想図' if chart['forecast'] else '地上天気図'}では、"
         for s in chart['systems'][:ahead if chart['forecast'] else count]:
             what = (f"中心の気圧が{s['pressure_hpa']}hPaの" if s['pressure_hpa'] else '') + s['kind']
             how = {None: 'があります', 'ほとんど停滞': 'があり、ほとんど停滞しています'}.get(s['moving'], f"があり、{s['moving']}{'で' if s['speed_kt'] else ''}進んでいます")
-            out.append(f"{name}{'経路に近い' if s['km'] < NEAR_KM else ''}{s['area']}に、{what}{how}。")
+            said.append(f"{name}{'経路に近い' if s['km'] < NEAR_KM else ''}{s['area']}に、{what}{how}。")
             name = ''
         if not chart['systems']:
-            out.append(f'{name}この飛行に影響する範囲に、高気圧と低気圧の中心はありません。')
+            said.append(f'{name}この飛行に影響する範囲に、高気圧と低気圧の中心はありません。')
+        out.append((chart, said))
     return out

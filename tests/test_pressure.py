@@ -85,7 +85,9 @@ class Pressure(unittest.TestCase):
             self.assertEqual(pressure.told({'facts': [fact]}), [])
 
     def test_the_video_tells_place_pressure_and_movement(self):
-        said = pressure.told({'facts': [pressure.fact([(ROUTE, EVENING)], web)]})
+        told = pressure.told({'facts': [pressure.fact([(ROUTE, EVENING)], web)]})
+        self.assertEqual([c['forecast'] for c, _ in told], [False, True])
+        said = [t for _, sentences in told for t in sentences]
         self.assertEqual(said, ['12/22 06:00 JSTの地上天気図では、日本海中部に、中心の気圧が1004hPaの低気圧があり、東へゆっくり進んでいます。',
                                 '12/22 21:00 JSTの予想図では、三陸沖に、中心の気圧が996hPaの低気圧があります。'])
         moving = '千島近海に、中心の気圧が972hPaの低気圧があり、北東へ30ktで進んでいます。'
@@ -94,7 +96,7 @@ class Pressure(unittest.TestCase):
 
     def test_no_centre_that_matters_is_told_in_one_sentence(self):
         fact = pressure.fact([([(26.2, 127.6), (24.8, 125.3)], MORNING)], web)
-        self.assertEqual(pressure.told({'facts': [fact]}), ['12/22 06:00 JSTの地上天気図では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。'])
+        self.assertEqual([s for _, s in pressure.told({'facts': [fact]})], [['12/22 06:00 JSTの地上天気図では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。']])
 
     def test_positions_are_named_as_jma_does(self):
         for lat, lon, name in ((44, 138, '日本海北部'), (40, 135, '日本海中部'), (37, 131.5, '日本海西部'), (31, 133.5, '四国の南'), (36, 144, '関東の東'), (36, 150, '日本の東'), (36, 160, '日本のはるか東'),
