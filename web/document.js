@@ -577,6 +577,15 @@ function render(status) {
   document.body.append(el('button', {class: 'button main open-ask no-print', onclick: () => { panel.classList.add('open'); }}, face(guide), GUIDES[guide].name + 'に質問する'));
 }
 
+// What is folded on the screen is open on paper, and folded again afterwards.
+let unfolded = [];
+addEventListener('beforeprint', () => {
+  unfolded = [...page.querySelectorAll('details:not([open])')].filter(d => !d.closest('.no-print') && !d.matches('.spent'));
+  unfolded.forEach(d => { d.open = true; });
+  page.querySelectorAll('img[loading]').forEach(img => { img.loading = 'eager'; });
+});
+addEventListener('afterprint', () => { unfolded.forEach(d => { d.open = false; }); unfolded = []; });
+
 async function load() {
   try {
     const status = await api('documents/' + id);

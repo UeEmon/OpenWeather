@@ -528,7 +528,7 @@ def drawn_marks(charts, bundle, result, folder, work):
     """{id: file} of the close-ups on which the AI marked something."""
     marks = result['study']['marks']
     try:
-        return aloft.draw([{**c, 'near': [n for n in c.get('near') or [] if any(m['chart'] == n['id'] for m in marks)]} for c in charts if c['available']], bundle['facts'], marks, folder, work) if marks else {}
+        return aloft.draw([{**c, 'near': [n for n in c.get('near') or [] if any(m['chart'] == n['id'] for m in marks)]} for c in charts if c['available']], bundle['facts'], marks, folder, work, routes=aloft.ways(bundle)) if marks else {}
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         logging.warning('marks not drawn for the check: %s', exc)
         return {}

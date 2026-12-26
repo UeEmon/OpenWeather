@@ -27,6 +27,7 @@ KANJI_FIGURE = re.compile(r'(?!(?<![〇一二三四五六七八九十百千万�
 WEATHER = {'TS': '雷', 'SH': 'しゅう雨性の', 'FZ': '着氷性の', 'RA': '雨', 'SN': '雪', 'DZ': '霧雨', 'BR': 'もや', 'FG': '霧', 'HZ': '煙霧', 'GR': 'ひょう', 'GS': '氷あられ',
            'PL': '凍雨', 'SG': '霧雪', 'SQ': 'スコール', 'DU': 'ちり', 'SA': '砂', 'FU': '煙', 'VA': '火山灰', 'BL': '吹き上げられた', 'DR': '低い', 'MI': '浅い', 'BC': '散在する', 'PR': '部分的な', 'IC': '細氷'}
 CLOSING = 'この動画は、NOTAMと航行警報の全てを伝えるものではありません。出発の前に、航空局と気象庁の正式な情報で確かめてください。この動画は参考情報です。'
+LEFT_OUT = '上空の気圧配置は、資料で確かめてください。'  # what a short video does not tell
 
 SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリーフィング動画の原稿を書く放送記者です。
 渡された章ごとの材料（material）だけを使い、日本語の話し言葉で、章ごとの読み原稿を書きます。
@@ -266,8 +267,8 @@ def chapters(document, length):
         add('air', 'weather', '湿った域と寒気', 20, [worded(t) for t in above['air']], [worded(t) for t in above['air_notes']], charts=masses)
     if deep:
         first = [f"{overhead.HAZARDS[k]}については、{t}" for k, (t, _) in above['hazards'].items()]
-        add('hazards', 'hazards', '上空と悪天' if short else '悪天の解析', 14 if short else 32, [worded(t) for t in ([above['overview'], *first] if short else [*first, above['sure']]) if t],
-            [worded(t) for t in ([*above['aloft_notes'], *above['air_notes'], *above['hazard_notes']] if short else above['hazard_notes'])], parts={k: worded(t) for k, (_, t) in above['hazards'].items()}, chart=overhead.hazard_chart(document))
+        add('hazards', 'hazards', '悪天の解析', 14 if short else 32, [worded(t) for t in (first if short else [*first, above['sure']]) if t],
+            [worded(t) for t in above['hazard_notes']], parts={k: worded(t) for k, (_, t) in above['hazards'].items()}, chart=overhead.hazard_chart(document))
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
@@ -292,7 +293,9 @@ def chapters(document, length):
             [f"{ROLES[p['role']]}の{p['name']}、{n['what']}のoriginal: {' '.join(n['text'].split())[:240]}" for p in notices or [] for held in p['told'] for n in held[:2]], places=notices or [], warnings=warned)
     for ending, words, _ in ways(req):
         add('route' + ending.replace('-', '_'), 'route', words + '経路と上空', (12 if back and fuller else 14) if short else trim(28, 6), route_words(document, ending, sheared=bool(ending) or not deep), ([result['route']['explanation']] if result['route'] and not ending else []) + ([worded(t) for t in above['hazard_notes']] if short and fuller and not ending else []), ending=ending)
-    out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [CLOSING if notices else 'NOTAMの内容は、この動画に入っていません。' + CLOSING], 'notes': [], 'fixed': True})
+    left = short and bool(above['aloft'] or above['overview'])
+    closing = (LEFT_OUT if left else '') + ('' if notices else 'NOTAMの内容は、この動画に入っていません。') + CLOSING
+    out.append({'id': 'summary', 'kind': 'summary', 'title': '出発の前に確かめること', 'seconds': 12, 'plain': [closing], 'notes': [], 'fixed': True, 'left': left})
     return out
 
 

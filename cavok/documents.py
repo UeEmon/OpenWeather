@@ -360,7 +360,7 @@ class Documents:
 
         def keep(passages, result, checks, notices):
             try:  # another name for another picture, because browsers keep them
-                drawn = aloft.draw(found, bundle['facts'], result['study']['marks'] if result else [], folder, ending='marked' if result else 'computed')
+                drawn = aloft.draw(found, bundle['facts'], result['study']['marks'] if result else [], folder, ending='marked' if result else 'computed', routes=aloft.ways(bundle))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 logging.warning('marks not drawn %s: %s', did, exc)
                 drawn = {}

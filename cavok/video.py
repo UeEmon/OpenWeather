@@ -385,7 +385,7 @@ def route(s, document, chapter):
 
 def summary(s, document, chapter):
     y = TOP + 16
-    checks = ['NOTAMと航行警報（この動画では全てを伝えていません）', '最新のMETAR・TAF・SIGMET', *(p['check'] for p in document['result']['points'] if p['check']),
+    checks = ['NOTAMと航行警報（この動画では全てを伝えていません）', *(['上空の気圧配置（資料の「上空と悪天の解析」）'] if chapter.get('left') else []), '最新のMETAR・TAF・SIGMET', *(p['check'] for p in document['result']['points'] if p['check']),
               *(f"{p['place']}: {p['title']}" for p in document['attention'] if p['level'] == 'unknown')]
     checks = checks[:5]
     tall = lambda size: sum(len(wrap(t, 1150 / size, 9)) * size * 1.45 + 27 for t in checks)

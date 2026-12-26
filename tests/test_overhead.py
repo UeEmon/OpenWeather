@@ -83,6 +83,13 @@ class Overhead(unittest.TestCase):
         self.assertIn('乱気流: 乱れます。', listed['route']['notes'])
         self.assertTrue(any('鉛直シアー' in t for t in listed['route']['plain']))
 
+    def test_a_short_video_leaves_the_pattern_aloft_to_the_document(self):
+        made = self.document({**study('乱れます。'), 'overview': '谷が通ります。', 'trough': {'text': '深い谷です。', 'charts': []}})
+        listed = script.chapters(made, 'short')
+        self.assertFalse(any('谷' in t for c in listed for t in c['plain'] + c['notes']))
+        self.assertIn('上空の気圧配置は、資料で確かめてください。', listed[-1]['plain'][0])
+        self.assertNotIn('上空の気圧配置', script.chapters(made, 'standard')[-1]['plain'][0])
+
     def test_the_slides_are_drawn(self):
         document = {**self.document(study('長い文です。' * 60)), 'voice_credit': '', 'script_credit': ''}
         with mock.patch.object(Path, 'read_bytes', lambda _: b'x'):

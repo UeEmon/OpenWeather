@@ -144,7 +144,13 @@ table{border-collapse:collapse;width:100%;font-size:.92rem}th,td{text-align:left
 @media(max-width:560px){.reading{grid-template-columns:minmax(0,1fr)}.reading dt{padding-bottom:0}.reading dd{border-top:0;padding-top:3px}.now{grid-template-columns:minmax(0,1fr);gap:4px}.now>div{display:grid;grid-template-columns:8.5em 1fr;gap:2px 8px;align-items:center}.changes li{grid-template-columns:minmax(0,1fr);gap:0}.changes br{display:none}.changes b+*{margin-top:2px}}
 @media(max-width:1039px){.ask{display:none}.ask.open{display:flex;position:fixed;inset:0;z-index:10;border:0;border-radius:0;height:100dvh;padding-bottom:env(safe-area-inset-bottom)}}
 @media(prefers-reduced-motion:reduce){.working::before,.hear.making::before{animation:none}}
-@media print{body{background:#fff;font-size:10.5pt}.top,.ask,.open-ask,.jump,.no-print{display:none!important}main{max-width:none;padding:0}.plan,.home{display:block}.sheet{border:0;padding:0;margin-bottom:16pt}.chart,.point,.airport{break-inside:avoid}.charts{grid-template-columns:1fr 1fr}.scroll{overflow:visible}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+/* paper: A4, also in black and white */
+@page{size:A4;margin:14mm 13mm 16mm}
+@media print{body{background:#fff;font-size:10.5pt}.top,.ask,.open-ask,.jump,.no-print{display:none!important}main{max-width:none;padding:0}.spent{display:none}.plan,.home{display:block}.sheet{border:0;padding:0;margin-bottom:16pt}.chart,.point,.offer,.notice,.now,tr{break-inside:avoid}.charts{grid-template-columns:1fr 1fr}.scroll{overflow:visible}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ h1,h2,h3,h4,summary,thead{break-after:avoid}p,li{orphans:2;widows:2}thead{display:table-header-group}th,td{padding:3.5pt 6pt}
+ :root{--soft:#33474f;--line:#9fb2bc}.level,.cat{border:1px solid currentColor}.level.warning{border-width:2px}
+ #study .charts{display:block}#study .chart{display:flex;gap:12pt;align-items:flex-start;margin-top:12pt}#study .chart>:first-child{flex:0 0 66%;width:66%}#study .chart figcaption{flex:1;min-width:0;font-size:9pt}#study .chart h4{margin-top:0;font-size:10.5pt}
+ #charts .charts{display:block}#charts .chart{margin-top:14pt}#charts .chart img{width:auto;height:auto;max-width:100%;max-height:165mm;margin:auto}details>summary{min-height:0;margin-top:8pt}details>summary::before,details[open]>summary::before{content:none}}
 .offer{border-top:1px solid var(--line);padding-top:12px}.offer p{margin-top:6px}.offer .button{margin-top:10px}
 /* stops and the way back */
 .stops{list-style:none;display:grid;gap:12px}.stops:empty{display:none}.stops>li{padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--wash)}.stops .row b{margin-right:auto}.back{border-top:3px solid var(--line);padding-top:18px}

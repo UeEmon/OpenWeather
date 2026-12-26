@@ -64,6 +64,13 @@ class Pattern(unittest.TestCase):
         found = synoptic.pattern_fact([(35.5, 139.8), (39.6, 140.2)], at(22, 5), at(22, 7), flat)
         self.assertEqual([(t['troughs'], t['ridges'], t['jets']) for t in found['times']], [([], [], [])] * 3)
 
+    def test_labels_do_not_cover_each_other(self):
+        import re
+        found = [tuple(map(float, re.search(r'<text x="([\d.]+)" y="([\d.]+)"', s).groups())) for s in aloft.labels([(500, 400, '計算の-36℃線', '#000'), (510, 405, '本州の湿った域', '#111'), (505, 410, '寒気', '#222'), (9999, -50, '端の名前', '#333')], (1000, 800))]
+        near = sorted(y for x, y in found[:3])
+        self.assertTrue(all(b - a >= aloft.LETTERS + 8 for a, b in zip(near, near[1:])), found)
+        self.assertTrue(found[3][0] < 1000 and found[3][1] > 0)
+
     def test_the_edge_of_the_cold_air(self):
         field = [[-20 - 1.5 * (lat - 30)] * len(synoptic.LONS) for lat in synoptic.LATS]
         found = synoptic.isotherms(field, 500, [(35.5, 139.8), (39.6, 140.2)])
