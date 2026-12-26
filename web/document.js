@@ -447,7 +447,7 @@ function ask(chat) {
   // A weather chart explains weather: not a NOTAM, not a navigational warning, and not data that is missing.
   const refs = p => { const held = p.attention_ids.flatMap(i => doc.attention[i]?.refs || []); return held.length ? held : p.facts; };
   const first = doc.result.points.find(p => p.level !== 'unknown' && !/NOTAM|航行警報/.test(p.title) && !refs(p).some(r => /^(notam|navwarn)(:|$)/.test(r)));
-  const hints = [first && `「${first.title}」とある理由を、天気図で説明して`, `${doc.airports.arrival.name}の天気は、到着が1時間遅れるとどう変わる？`, `${doc.request.altitude_ft ? '計画高度' : '経路'}で揺れや着氷に注意する区間は？`].filter(Boolean);
+  const hints = [first && `「${first.title}」とある理由を、天気図で説明して`, `${doc.airports.arrival.name}の天気は、到着が1時間遅れるとどう変わる？`, `${doc.request.altitude_by ? '推奨高度' : doc.request.altitude_ft ? '計画高度' : '経路'}で揺れや着氷に注意する区間は？`].filter(Boolean);
   const panel = el('aside', {class: 'ask', 'aria-label': 'AIへの質問'}, el('header', {}, face(guide), el('h2', {}, GUIDES[guide].name + 'に質問する'), el('button', {type: 'button', class: 'button plain close-ask', onclick: () => panel.classList.remove('open')}, '閉じる')), talk,
     el('form', {onsubmit: event => { event.preventDefault(); if (input.value.trim() && !send.disabled) question(input.value.trim()); }}, el('div', {class: 'row'}, input, send)));
   const intro = el('div', {class: 'stack'}, el('p', {}, '気象図と参考資料を開きながら、この資料への質問に答えます。'), el('div', {class: 'hints'}, hints.map(h => el('button', {type: 'button', onclick: () => question(h)}, h))));
