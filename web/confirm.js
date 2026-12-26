@@ -1,4 +1,5 @@
 import {el, api, add, about, clock} from './common.js';
+import {GUIDES, face} from './guides.js';
 
 const EVERY = 30000;  // the times move on while the question is open
 const time = t => clock(new Date(t + 9 * 3600000).toISOString()), minutes = s => Math.max(1, Math.ceil(s / 60));
@@ -26,6 +27,7 @@ function span([least, most]) {
 }
 
 const line = (name, ...value) => el('div', {}, el('dt', {}, name), el('dd', {}, value));
+const briefer = key => line('ブリーフィングの担当', key ? el('span', {class: 'who'}, face(key), GUIDES[key].name) : ['おまかせ', el('small', {}, '6名からランダムに決めます。')]);
 function ready(e) {
   if (e.planned) return line('作成完了予定時刻', `${clock(e.planned.by)}ごろまで`);
   return [line(e.time.video ? '作成完了予定時刻（資料）' : '作成完了予定時刻', span(e.time.document)), e.time.video && line('作成完了予定時刻（動画）', span(e.time.video))];
@@ -40,7 +42,7 @@ const cautions = e => [
 export async function confirmed(order) {
   const ask = () => api('preview', order), first = await ask();
   const none = order.ai.writer === 'none', cheap = Boolean(order.cheap), body = el('div', {class: 'stack'});
-  const show = e => body.replaceChildren(el('dl', {}, line('費用見積もり', price(e, Boolean(order.video), cheap)), ready(e)),
+  const show = e => body.replaceChildren(el('dl', {}, line('費用見積もり', price(e, Boolean(order.video), cheap)), ready(e), briefer(order.guide)),
     ...cautions(e).map(text => el('p', {class: 'notice'}, text)),
     ...basis(e, {none, twice: 'brief_at' in order && !cheap && !none, cheap}),
     el('p', {class: 'muted'}, e.planned ? (e.planned.late ? '完了予定は、今から作った場合の目安です。' : '完了予定は、ブリーフィングの5分前までにできるように作り始めるときの目安です。') : e.time.from ? `完了予定は、直近${e.time.from}件の作成時間から出した目安です。` : '完了予定は、作成時間の実績が少ないため、標準的な時間から出した目安です。'));
