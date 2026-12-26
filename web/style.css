@@ -132,6 +132,9 @@ dialog.order{width:min(540px,calc(100vw - 24px));height:fit-content;max-height:c
 .map .area{fill:var(--warning);fill-opacity:.15;stroke:var(--warning);stroke-width:2}
 .map .name{font:600 11px var(--mono);text-anchor:middle;fill:var(--ink);paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}.map .big{font:700 14px var(--sans)}
 .map circle.letter{fill:#4c626d}.map text.letter{fill:#fff;font:700 13px var(--sans);text-anchor:middle}
+.map .way{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:6 5;stroke-opacity:.7}.map .aerodrome{fill:var(--accent);stroke:#fff;stroke-width:1.5}.map .spot{fill:var(--vfr);stroke:#fff;stroke-width:1.5}.map .halo{fill:#ffb000;fill-opacity:.35;stroke:var(--ink);stroke-width:2}.map .here{fill:var(--warning);stroke:#fff;stroke-width:1.5}
+.pick{overflow:hidden}.pick[open]{display:flex;flex-direction:column}.pick .frame{flex:1;min-height:0;color:var(--ink)}.pick .map{height:100%;border:0;border-radius:0;touch-action:none;cursor:pointer}.pick .credit{position:absolute;left:0;bottom:0;padding:1px 6px;background:rgb(255 255 255/.85)}
+.choice-made{align-content:start;min-height:122px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--paper);color:var(--ink);display:grid;gap:10px}
 .zoom{position:absolute;top:8px;right:8px;display:grid;gap:6px}.zoom .button{width:44px;padding:0;font-size:1.2rem}
 .routes{display:grid;gap:8px}.route{display:block;width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:6px;background:var(--paper);text-align:left;font-weight:400;line-height:1.6;cursor:pointer}
 .route b,.route>span:not(.level){display:block}.route .text,.editor .route b{font:600 .84rem/1.6 var(--mono);overflow-wrap:anywhere}.route .level{margin-top:4px}
