@@ -105,7 +105,7 @@ class Slides(unittest.TestCase):
 
 class Voice(unittest.TestCase):
     def test_the_grades_are_read_as_names(self):
-        for written, said in (('弱のしゅう雨、並の乱気流、強の着氷', 'ジャクのしゅう雨、ナミの乱気流、キョウの着氷'), ('並以上の乱気流', 'ナミ以上の乱気流'), ('並から強', 'ナミからキョウ'), ('乱気流（並）', '乱気流（ナミ）'),
+        for written, said in (('弱のしゅう雨、並の乱気流、強の着氷', 'ジャクのシュウウ、ナミの乱気流、キョウの着氷'), ('並以上の乱気流', 'ナミ以上の乱気流'), ('並から強', 'ナミからキョウ'), ('乱気流（並）', '乱気流（ナミ）'),
                               ('強度は強', '強度はキョウ'), ('強度並', '強度ナミ'), ('弱か並', 'ジャクかナミ')):
             self.assertEqual(speech.spoken(written), said)
         for usual in ('強い風', '風が強かった', '強風', '弱まる', '値の並び', '空港が並ぶ', '勉強の', '強めの雨', '強く吹く'):
@@ -195,7 +195,7 @@ class Voice(unittest.TestCase):
     def test_the_last_digit_after_others_is_said_the_everyday_way(self):
         for written, read in (('11 12 21 22', 'ジュウイチ ジュウニ フタジュウイチ フタジュウニ'), ('1 2 20 200 2000', 'ヒト フタ フタジュウ フタヒャク フタセン'), ('21kt、1012hPa、5,002ft', 'フタジュウイチノット、センジュウニヘクトパスカル、ゴセンニフィート'),
                               ('22,000 120,000', 'フタマンフタセン ジュウニマン'), ('21.2℃', 'フタジュウイチテンフタ度'), ('風は010°から12kt', '風はまるジュウ度からジュウニノット'), ('12:21', 'ヒトフタフタヒト'), ('FBJP112', 'FBJPヒトヒトフタ'),
-                              ('西高東低の気圧配置', 'セイコウトウテイの気圧配置')):
+                              ('西高東低の気圧配置', 'セイコウトウテイの気圧配置'), ('弱のしゅう雪、しゅう雨性の雪', 'ジャクのシュウセツ、シュウウ性の雪')):
             self.assertEqual(speech.spoken(written), read)
 
     def test_names_of_aerodromes_are_read_right(self):
