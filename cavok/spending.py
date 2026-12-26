@@ -39,6 +39,8 @@ def price(model, day=None):
 
 def dollars(call, day=None):
     """The cost of one call as providers tells it, or None for a model without a known price."""
+    if call.get('usd') is not None:  # told with the answer
+        return call['usd']
     if call.get('seconds'):
         rate = SPEECH_MINUTE.get(call['model'])
         return rate and rate * call['seconds'] / 60
@@ -93,6 +95,13 @@ def guess(ai, body, batch, flex=False):
     if None in first:
         return None
     return sum(first), sum(first) + sum(again) * providers.QUALITY[quality].get('revisions', 1)
+
+
+def alone():
+    """{AI: yen, from and to, for the text of one usual document when only this AI is used; through OpenRouter two are}, None without a known price."""
+    costs = {k: guess({'writer': k, 'checker': k}, {}, False) for k in providers.KEYS}
+    costs[providers.router.NAME] = guess({'writer': 'claude', 'checker': 'openai'}, {}, False)  # the usual pair
+    return {k: cost and [usd * YEN for usd in cost] for k, cost in costs.items()}
 
 
 FILM = {'short': (3000, 640, 120), 'standard': (4200, 1230, 220)}  # text sent, text written, seconds of speech

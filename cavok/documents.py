@@ -52,6 +52,7 @@ def options():
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none']),
                       'until': {k: providers.TTS_ENDS.get(providers.TTS_MODELS[k]) for k in speakers}},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
+            'cheap': [k for k in keys if not providers.routed(k)],  # who has a service for half the price
             'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
 
 
