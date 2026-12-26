@@ -463,6 +463,20 @@ class EndToEnd(Running):
             self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1, None))
         self.assertEqual(self.app.documents.status(did)['video']['spots'], [])
 
+    def test_the_readings_reach_the_forecaster_and_the_voice(self):
+        did, choice = self.made(), {'charts': [], 'queries': [], 'rules': [], 'airports': []}
+        ask = lambda question: list(forecaster.answer(self.app.documents, did, question, lambda *a: (choice, 'm'), lambda *a: iter(['答え']), lambda url: (png(), 1766360000)))[-1]['entry']['docs']
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'x'}), providers.paid_by(1):
+            self.assertIn('4-1 風向', [d['heading'] for d in ask('風向は何と読みますか?')])
+            self.assertEqual([d for d in ask('風向はどう変わりますか?') if d['source'] == 'readings'], [])
+        code, raw, _ = self.call('/api/readings', {'name': '下層', 'reading': 'したそう', 'kind': '気象の言葉'})
+        self.assertEqual((code, json.loads(raw)['words'][0]['name']), (200, '下層'), raw)
+        self.assertEqual(json.loads(self.call('/api/readings/try?q=' + urllib.parse.quote('下層と最下層'))[1])['read'], 'シタソウとサイカソウ')
+        self.assertIn('下層,したそう', self.call('/api/readings.csv')[1].decode('utf-8-sig'))
+        with mock.patch.object(video, 'make', side_effect=lambda document, *a: {'said': document['readings']}):
+            self.app.documents.film(did, ({'voice': 'none', 'length': 'short'}, 1, None))
+        self.assertIn({'name': '下層', 'reading': 'シタソウ'}, self.app.documents.status(did)['video']['said'])
+
     def test_restart_ends_a_running_job(self):
         did = json.loads(self.call('/api/documents', PLAN)[1])['id']
         again = documents.Documents(self.app.documents.root, self.app.store, self.app.library)

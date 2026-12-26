@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, sky, spending, spots, trial, typed, video, voicevox
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, readings, routes, script, sky, spending, spots, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -134,11 +134,12 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library, names=None, book=None, sponsors=None):
+    def __init__(self, root, store, library, names=None, book=None, sponsors=None, said=None):
         self.sponsors, self.purse = sponsors, threading.RLock()
         self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
         self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
+        self.readings = said or readings.Readings(library)
         self.root.mkdir(parents=True, exist_ok=True)
         self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
@@ -474,6 +475,7 @@ class Documents:
         usable = lambda name: name if name in providers.available() else 'none'
         document = read_json(folder / 'document.json')
         document['spots'] = spots.of_flight(self.spots.active(), document)  # a reading put right since then counts
+        document['readings'] = self.readings.active()
         made = video.make(document, folder, wanted['voice'], wanted['length'], usable(ai['writer']), usable(ai['checker']),
                           lambda step, *done: update(step, progress=list(done) or None), self.status(did)['guide'])
         update('done', created_at=now_jst(), **made)
