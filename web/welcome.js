@@ -37,7 +37,7 @@ const any = () => Object.values(known.keys).some(k => k.set);
 
 function abilities(name) {
   const until = known.until[name];
-  if (!known.speaks.includes(name)) return '資料の解説・質問への回答・事実の確認。動画は字幕だけになります';
+  if (!known.speaks.includes(name)) return '資料の解説・質問への回答・事実の確認。動画は字幕だけか、予備のBOT音声になります';
   return '資料の解説・質問への回答・事実の確認・動画の音声' + (until ? `（音声は${until.replaceAll('-', '/')}に提供が終わります）` : '');
 }
 

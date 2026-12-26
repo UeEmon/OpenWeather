@@ -6,14 +6,15 @@ No browser and no GPU: each slide is one SVG picture, and ffmpeg turns slides, v
 import base64
 import datetime as dt
 import json
+import logging
 import math
 import re
 import subprocess
 from xml.sax.saxutils import escape
 
-from . import charts, script, speech
+from . import charts, providers, script, speech, voicevox
 from .flight import ROLES, feet, jst, ways, when_of
-from .guides import GUIDES
+from .guides import GREETINGS, GUIDES
 from .mapsvg import FONT
 from .taf import JST
 
@@ -466,6 +467,33 @@ def check(path, seconds):
     run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(path), '-f', 'null', '-'], 300)
 
 
+def told(voice, listed, wav, kept, readings, guide, progress):
+    """Speak the chapters: (who spoke, the chapters as they were spoken, the timeline, a note or None).
+
+    When the voice that was asked for fails, the spare one reads the whole video, so that one video never has two voices. When that
+    one was asked for and fails, there are captions only, as without any voice.
+    """
+    failure = None
+    for engine in dict.fromkeys((voice, 'none' if voice == voicevox.NAME else voicevox.NAME if voicevox.configured() and voice != 'none' else voice)):
+        chapters = [dict(c) for c in listed]
+        if engine == voicevox.NAME:  # it does not give itself out for the one who briefs
+            chapters[0]['text'] = voicevox.GREETING + chapters[0]['text'].removeprefix(GREETINGS[guide])
+        try:
+            progress('speaking', 0, len(chapters))
+            timeline = speech.narrate(engine, chapters, wav, speech.keeping(kept, readings=readings, guide=guide), lambda n: progress('speaking', n, len(chapters)))
+        except Exception as exc:
+            logging.warning('voice %s failed: %s', engine, type(exc).__name__)
+            failure = failure or exc
+            continue
+        if not failure:
+            return engine, chapters, timeline, None
+        if engine == 'none':
+            return engine, chapters, timeline, '予備のBOT音声が使えなかったため、字幕だけの動画です。'
+        why = providers.explain(failure)
+        return engine, chapters, timeline, f'{providers.LABELS[voice]}の音声が使えなかったため、予備のBOT音声（VOICEVOX）で読んでいます。' + (f'理由: {why}' if why else '') + f'作り直すと、もう一度{providers.LABELS[voice]}に頼みます。'
+    raise failure
+
+
 def make(document, folder, voice, length='standard', writer='none', checker='none', progress=lambda *_: None, guide='hiyori'):
     """Write video.mp4 into the document's folder and return what the screen shows about it. voice: the AI that speaks, guide: who speaks it."""
     kept = folder / 'speech'  # the script and the finished speech stay until the video is done, so another try goes on from there
@@ -476,11 +504,10 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     if not about['note']:
         draft.write_text(json.dumps([listed, about], ensure_ascii=False), encoding='utf-8')
     credit = f"{about['by']['label']}（{about['by']['model']}）" + (f"、確認 {about['checked']}" if about['checked'] else '') if about['by'] else 'データから規則で作成'
-    document = {**document, 'voice_credit': speech.credit(voice, GUIDES[guide]), 'script_credit': credit}
     wav, made = folder / 'narration.wav', []
     try:
-        progress('speaking', 0, len(listed))
-        timeline = speech.narrate(voice, listed, wav, speech.keeping(kept, readings=document.get('spots'), guide=guide), lambda n: progress('speaking', n, len(listed)))
+        spoke, listed, timeline, spare = told(voice, listed, wav, kept, document.get('spots'), guide, progress)
+        document = {**document, 'voice_credit': speech.credit(spoke, GUIDES[guide]), 'script_credit': credit}
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'
@@ -500,8 +527,9 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
              '-c:a', 'aac', '-b:a', '96k', '-t', f'{seconds:.3f}', '-movflags', '+faststart', part.name], 900, folder)
         check(part, seconds)
         part.replace(folder / 'video.mp4')
-        speech.forget(kept)
-        return {'seconds': round(seconds), 'length': length, 'note': about['note'], 'script_by': credit,
+        if spoke == voice:  # otherwise what the voice that was asked for did finish is used when the video is made again
+            speech.forget(kept)
+        return {'seconds': round(seconds), 'length': length, 'note': ' '.join(filter(None, (spare, about['note']))) or None, 'script_by': credit, 'voice_by': document['voice_credit'],
                 'chapters': [{'title': c['title'], 'start': t['start'], 'text': c['text']} for c, t in zip(listed, timeline)]}
     finally:
         for path in [wav, *made]:

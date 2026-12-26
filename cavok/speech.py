@@ -1,4 +1,4 @@
-"""Narration audio from the Gemini or ChatGPT (OpenAI) speech APIs, or silence (captions only)."""
+"""Narration audio from the Gemini or ChatGPT (OpenAI) speech APIs, the spare voice of VOICEVOX, or silence (captions only)."""
 import array
 import hashlib
 import re
@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import wave
 
-from . import providers, spots
+from . import providers, spots, voicevox
 from .guides import MANNERS, VOICES
 from .places import NAME_READINGS
 
@@ -216,6 +216,8 @@ def synthesize(engine, text, guide='hiyori'):
     if engine == 'none':
         seconds = max(3.0, len(text) / SILENT_CHARS_PER_SECOND)
         return b'\0\0' * int(seconds * RATE)
+    if engine == voicevox.NAME:
+        return to_pcm(voicevox.speak(spoken(text)))
     return to_pcm(providers.speak(engine, spoken(text), guide))
 
 
@@ -243,6 +245,8 @@ def forget(folder):
 
 
 def credit(engine, name):
+    if engine == voicevox.NAME:
+        return f'音声: {voicevox.CREDIT}（予備のBOT音声）'
     if engine in providers.LABELS:
         return f'音声: {providers.LABELS[engine]}によるAI合成音声（担当 {name}）'
     return '音声なし（字幕のみ）'

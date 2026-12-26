@@ -117,7 +117,7 @@ def guess_film(ai, film):
         size = CLAUDE_TEXT if provider == 'claude' else 1
         return dollars({'model': model, 'input': (text + more) * size, 'cached': 0, 'written': 0, 'output': written * size + FILM_THINKING})
     speech = 0
-    if film['voice'] != 'none':
+    if film['voice'] in providers.TTS_MODELS:  # the spare voice costs nothing
         model = providers.TTS_MODELS[film['voice']]
         speech = dollars({'model': model, 'seconds': seconds} if film['voice'] == 'openai' else {'model': model, 'input': 1000, 'cached': 0, 'written': 0, 'output': seconds * SPEECH_TOKENS})
     if writer == 'none':
