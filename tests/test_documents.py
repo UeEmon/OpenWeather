@@ -475,6 +475,7 @@ class EndToEnd(Running):
         self.assertEqual(self.call('/api/documents', {**PLAN, 'ai': {'writer': 'claude'}})[0], 400)
         for path in ('/../cavok/server.py', '/%2e%2e/requirements.txt', '/api/none', '/.env'):
             self.assertEqual(self.call(path)[0], 404, path)
+        self.app.users.guided(1)  # the first screen leads to the guide to the AI keys before that
         for path in ('/', '/settings', '/library', '/manage', '/document.html', '/document.js', '/guide.json', '/health'):
             code, _, headers = self.call(path)
             self.assertEqual(code, 200, path)

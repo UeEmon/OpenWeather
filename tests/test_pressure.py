@@ -91,7 +91,7 @@ class Pressure(unittest.TestCase):
         self.assertEqual(said, ['12/22 06:00 JSTの地上天気図では、日本海中部に、中心の気圧が1004hPaの低気圧があり、東へゆっくり進んでいます。',
                                 '12/22 21:00 JSTの予想図では、三陸沖に、中心の気圧が996hPaの低気圧があります。'])
         moving = '千島近海に、中心の気圧が972hPaの低気圧があり、北東へ30ktで進んでいます。'
-        self.assertEqual(speech.spoken(moving), 'チシマ近海に、中心の気圧がキュウヒャクナナジュウフタヘクトパスカルの低気圧があり、北東へサンジュウノットで進んでいます。')
+        self.assertEqual(speech.spoken(moving), 'チシマ近海に、中心の気圧がキュウヒャクナナジュウニヘクトパスカルの低気圧があり、北東へサンジュウノットで進んでいます。')
         self.assertEqual(script.tokenised({'id': 'w', 'plain': [moving], 'notes': []})[0], ['千島近海に、中心の気圧が{{w_1}}の低気圧があり、北東へ{{w_2}}で進んでいます。'])
 
     def test_no_centre_that_matters_is_told_in_one_sentence(self):

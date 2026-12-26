@@ -22,6 +22,7 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 収集データや図にない数値・現象・時刻・予報を作らない。図から値を読むときは「図ではおよそ」と書き、読み取れないものは読み取れないと書く。
 - 参考資料は、現象の仕組みと図の読み方の説明に使う。参考資料の中の事例の数値を、今回の天気として書かない。
 - 参考資料に規則（航空法などの条文、通達、規程）があるときは、題名と条番号を付けて、書いてあるとおりに使う。今回の飛行が規則に合うかどうかは判断しない。
+- 図の日時は、図ごとに渡す「対象」「発表」の日本時間をそのまま使う。画像に印刷された日時を読み取って書かない。印刷の「UTC」「Z」は世界時で、日本時間より9時間遅れている（261200UTCは26日21時）。地上天気図（実況・予想）の印刷だけは日本時間である。
 - 図の対象時刻が飛行時刻と離れているときは、その差をふまえて書く。実況と予想を区別する。
 - factsの中の {"columns": […], "rows": [[…], …]} は表である。rowsの1行が1件で、値はcolumnsの名前の順に並ぶ。
 - 欠測・未取得・未接続（available=false）は、そのとおりに書く。「問題なし」と言い換えない。SIGMETが0件でも「発表がない」と断定しない。
@@ -118,6 +119,7 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実�
 収集データ（facts）・気象図・参考資料（library）と、資料の文章（document）を照合し、次の問題だけを指摘してください。
 - データや図にない数値・現象・時刻・空港・予報を書いている。参考資料の事例を今回の天気として書いている
 - データや図と食い違う（単位・時刻・方角・実況と予想の取り違えを含む）
+- 図の日時を、図ごとに渡した「対象」「発表」の日本時間と違う日時で書いている（印刷された世界時を日本時間として書いた、地上天気図の日本時間に9時間を足した、2つの時刻がある図の左右を取り違えた、など）
 - TAF判定の予定時刻・最低の値・一時的な変化・BECMGによる変化を取り違えている
 - 滞空地点（places）の風・降水・視程・雲が、切り抜き図の印の位置、滞空地点の解析、数値予報のどれとも合わない
 - 上空と悪天の解析（study）の、谷・ジェット気流・寒気・前線帯・湿った域の位置、値、動く向きと速さが、図とも「上空の気圧配置の計算」とも合わない
@@ -248,10 +250,10 @@ def chart_parts(charts, folder, work, marked=None):
     for c in charts:
         if not c['available']:
             continue
-        shown = f"対象時刻 {c['valid_jst']}" if c['valid_jst'] else f"発表 {c['issued_jst']}"
+        shown = pictures.when(c)
         gap = f"、飛行の時刻との差 {c['gap_hours']:+g}時間" if c['gap_hours'] is not None else ''
         picture, note = pictures.for_ai(c, folder, work)
-        parts.append(f"図 {c['id']} {c['name']}（{shown}{gap}）。{c['what']}。{c['how']}{note}" + (f"\n本文:\n{units.in_knots(c['text'])}" if c.get('text') else ''))
+        parts.append(f"図 {c['id']} {c['name']}（{shown}{gap}）。{pictures.printed(c)}{c['what']}。{c['how']}{note}" + (f"\n本文:\n{units.in_knots(c['text'])}" if c.get('text') else ''))
         parts.append(picture)
         for near in c.get('near') or []:
             if near['id'] not in (marked or ()):

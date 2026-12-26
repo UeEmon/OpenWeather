@@ -8,11 +8,13 @@ import smtplib
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
 from cavok import documents, guard, mail, providers, server, users
 from cavok.__main__ import App
+from tests.fake_ai import FakeAI
 from tests.samples import PLAN, at, iso
 
 MAIL = {'CAVOK_SMTP_URL': 'smtp://us%40er:p%2Fw@mail.example:587', 'CAVOK_MAIL_FROM': 'CAVOK <noreply@example.com>', 'CAVOK_URL': 'https://cavok.example'}
@@ -201,6 +203,76 @@ class SignUp(Site):
         self.assertEqual([c[0] for c in link.method_calls], ['starttls', 'login', 'send_message'])
         link.login.assert_called_once_with('us@er', 'p/w')
         self.assertEqual(link.send_message.call_args[0][0]['To'], ANN)
+
+
+class Welcome(Site):
+    def test_the_guide_comes_first_until_it_is_left(self):
+        admin = self.start()
+        _, ann = self.join(ANN, admin)
+        self.assertIn('案内', self.sent[-1][2])
+        for _ in range(2):  # closing the screen half-way does not lose it
+            self.assertEqual(self.call('/', cookie=ann)[2]['Location'], '/welcome')
+        for path in ('/settings', '/document.html?id=1', '/welcome'):  # nobody is held up on the way elsewhere
+            self.assertEqual(self.call(path, cookie=ann)[0], 200, path)
+        self.assertEqual(self.call('/api/welcome', {}, ann)[0], 200)
+        self.assertEqual(self.call('/', cookie=ann)[0], 200)
+        self.assertEqual(self.call('/', cookie=admin)[0], 303)  # everybody's own
+
+    def test_a_tried_key_is_kept(self):
+        admin = self.start()
+        with mock.patch.object(providers, 'try_key', side_effect=ValueError('違うキー')):
+            self.assertEqual(self.call('/api/keys/try', {'provider': 'gemini', 'key': 'AQ.secret-1234'}, admin)[:2], (400, {'error': '違うキー'}))
+        self.assertFalse(self.call('/api/welcome', cookie=admin)[1]['keys']['gemini']['set'])
+        with mock.patch.object(providers, 'try_key', return_value='確かめられません'):
+            code, data, _ = self.call('/api/keys/try', {'provider': 'gemini', 'key': 'AQ.secret-1234'}, admin)
+        self.assertEqual((code, data['doubt'], data['keys']['gemini']['hint']), (200, '確かめられません', '…1234'))
+        self.assertNotIn('secret', json.dumps(data))
+        self.assertEqual(self.call('/', cookie=admin)[0], 200)  # with a key there is nothing to guide to
+
+    def test_openrouter_is_connected_without_pasting(self):
+        fake = FakeAI()
+        self.addCleanup(fake.close)
+        admin = self.start()
+        _, ann = self.join(ANN, admin)
+        with mock.patch.dict(os.environ, {'OPENROUTER_URL': fake.url, 'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1'}):
+            self.assertEqual(self.call('/api/router/begin', {})[0], 401)
+            self.assertEqual(self.call('/api/router/finish', {'code': 'x'}, ann)[0], 400)  # nobody asked
+            url = urllib.parse.urlsplit(self.call('/api/router/begin', {}, '__Host-' + ann, **{'X-Forwarded-Proto': 'https', 'Host': 'cavok.example'})[1]['url'])
+            asked = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+            self.assertEqual((url.path, asked['callback_url'], asked['code_challenge_method']), ('/auth', 'https://cavok.example/welcome', 'S256'))
+            fake.challenge = 'of somebody else'
+            self.assertEqual(self.call('/api/router/finish', {'code': 'x'}, ann)[0], 400)
+            self.assertFalse(self.call('/api/keys', cookie=ann)[1]['openrouter']['set'])
+            for unpaid in (True, False):
+                asked = urllib.parse.parse_qs(urllib.parse.urlsplit(self.call('/api/router/begin', {}, ann)[1]['url']).query)
+                fake.challenge, fake.unpaid = asked['code_challenge'][0], unpaid
+                self.assertEqual(self.call('/api/router/finish', {'code': 'x'}, admin)[0], 400)  # only the one who asked
+                code, data, _ = self.call('/api/router/finish', {'code': 'x'}, ann)
+                self.assertEqual((code, data['unpaid'], data['keys']['openrouter']['hint']), (200, unpaid, '…7777'))
+                self.assertNotIn('secret', json.dumps(data))
+                self.assertEqual(self.call('/api/router/finish', {'code': 'x'}, ann)[0], 400)  # once
+            options = self.call('/api/options', cookie=ann)[1]
+            self.assertEqual((options['writer']['default'], options['checker']['default'], options['cheap']), ('claude', 'openai', []))
+            self.assertEqual(self.call('/', cookie=ann)[0], 200)
+            code, data, _ = self.call('/api/plans', {**PLAN, 'brief_at': PLAN['etd'], 'cheap': True}, ann)
+            self.assertEqual((code, 'OpenRouter' in data['error']), (400, True), data)
+            self.call('/api/keys', {'openrouter': ''}, ann)
+            self.assertEqual(self.call('/', cookie=ann)[0], 303)
+
+    def test_odd_tries(self):
+        admin = self.start()
+        self.assertEqual(self.call('/api/keys/try', {'provider': 'gemini', 'key': 'x'})[0], 401)
+        answers = [self.call('/api/keys/try', bad, admin)[0] for bad in ([], {}, {'provider': ['x'], 'key': 'x' * 20}, {'provider': 'x', 'key': 'x' * 20}, {'provider': 'claude', 'key': 5})]
+        self.assertEqual(answers, [400] * 5)
+        self.assertEqual([self.call('/api/keys/try', {}, admin)[0] for _ in range(16)][-2:], [400, 429])
+
+    def test_an_older_file_of_users_goes_on(self):
+        self.start()
+        with self.app.users.connect() as db:
+            db.execute('ALTER TABLE user DROP COLUMN guided')
+        again = users.Users(self.app.users.path)
+        self.assertTrue(again.unguided(1))
+        users.Users(self.app.users.path)
 
 
 class People(Site):

@@ -30,7 +30,7 @@ function zoom(chart) {
 $('[data-close]', viewer).onclick = () => viewer.close();
 $('[data-size]', viewer).onclick = event => { event.target.textContent = $('.view', viewer).classList.toggle('large') ? '全体' : '拡大'; };
 
-const shown = c => c.valid_jst ? `対象 ${c.valid_jst}` : c.issued_jst ? `発表 ${c.issued_jst}` : '';
+const shown = c => c.valid_jst ? `対象 ${c.valid_jst}` : c.issued_jst ? `${c.by_file ? '気象庁の更新' : '発表'} ${c.issued_jst}` : '';
 const gap = c => c.gap_hours === null || c.gap_hours === undefined || Math.abs(c.gap_hours) < 1 ? '' : `（飛行の時刻より${Math.abs(c.gap_hours)}時間${c.gap_hours < 0 ? '前' : '後'}）`;
 
 // The label of a source id, and what a tap on it opens. An id that is not in the data gives nothing.
@@ -409,7 +409,8 @@ function ask(chat) {
     el('form', {onsubmit: event => { event.preventDefault(); if (input.value.trim() && !send.disabled) question(input.value.trim()); }}, el('div', {class: 'row'}, input, send)));
   const intro = el('div', {class: 'stack'}, el('p', {}, '気象図と参考資料を開きながら、この資料への質問に答えます。'), el('div', {class: 'hints'}, hints.map(h => el('button', {type: 'button', onclick: () => question(h)}, h))));
   talk.append(...(chat.length ? chat.map(answered) : [intro]));
-  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); panel.lastElementChild.requestSubmit(); } });
+  // 229: Safari ends the conversion of Japanese before the Enter that confirms it, which must not send the question
+  input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); panel.lastElementChild.requestSubmit(); } });
 
   async function question(q) {
     intro.remove();

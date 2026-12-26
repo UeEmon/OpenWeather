@@ -6,7 +6,11 @@ const STATES = {ok: '正常', stale: '古い', failing: '再試行中', missing:
 
 function keys(status) {
   const form = $('#keys');
-  form.replaceChildren(...Object.entries(status).map(([name, k]) => {
+  const {openrouter: r, ...own} = status;
+  $('#router').replaceChildren(el('p', {}, r.set ? `OpenRouterにつながっています（${r.hint}）。1つの残高で、Claude・ChatGPT・Geminiを使えます。` : 'OpenRouterにつなぐと、キーを貼り付けずに、1つの残高でClaude・ChatGPT・Geminiを使えます。'),
+    el('div', {class: 'row'}, el('a', {class: 'button', href: '/welcome#openrouter'}, r.set ? 'つなぎ直す' : 'OpenRouterにつなぐ'), r.set && link('https://openrouter.ai/settings/credits', '残高を見る・入金する'),
+      r.set && el('button', {type: 'button', class: 'button plain', onclick: () => confirm('OpenRouterとの接続を切りますか。CAVOKからキーを消します。') && save({openrouter: ''})}, '接続を切る')));
+  form.replaceChildren(...Object.entries(own).map(([name, k]) => {
     const input = el('input', {type: 'password', name, autocomplete: 'off', placeholder: k.set ? '変更するときだけ入れる' : '未設定'});
     const send = value => save({[name]: value});
     return el('div', {}, el('label', {}, `${k.label}　${k.set ? `設定済み ${k.hint}` : '未設定'}`, input),
