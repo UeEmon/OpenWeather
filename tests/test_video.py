@@ -116,6 +116,12 @@ class Voice(unittest.TestCase):
                               ('1.5時間', 'イッテンゴジカン'), ('2時間30分', 'ニジカンサンジュウ分'), ('22分', 'ニジュウニ分'), ('12時から1時間', 'ヒトフタマルマルからイチジカン'), ('12時22分', 'ヒトフタフタフタ'), ('12:00、1時間', 'ヒトフタマルマル、イチジカン')):
             self.assertEqual(speech.spoken(written), said, written)
 
+    def test_knots_are_read_in_any_spelling(self):
+        for written in ('20kt', '20Kt', '20 KT', '20kts', '２０Ｋｔ', '２０kt', '20ノット'):
+            self.assertEqual(speech.spoken(written), 'フタジュウノット', written)
+        self.assertEqual(speech.spoken('15～20Kt'), 'ジュウゴからフタジュウノット')
+        self.assertEqual(speech.spoken('5,000FTと20Km'), 'ゴセンフィートとフタジュウキロ')
+
     def test_ten_oclock_is_read_digit_by_digit(self):
         for written in ('10:00', '１０：００', '10：00', '10時', '10 時', '10時00分', '午前10時', '1000JST', '10:00:00', '10:00 JST'):
             self.assertEqual(speech.spoken(written), 'ヒトマルマルマル', written)

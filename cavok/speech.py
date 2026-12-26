@@ -157,7 +157,7 @@ FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3
 
 
 PLACE_NAME = re.compile('|'.join(sorted(NAME_READINGS, key=len, reverse=True)))  # a name inside a longer one comes later
-HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:')
+HALF_WIDTH = {**str.maketrans('０１２３４５６７８９／：', '0123456789/:'), **{code: code - 0xFEE0 for code in (*range(0xFF21, 0xFF3B), *range(0xFF41, 0xFF5B))}}  # and the letters
 
 # The grades of rain, turbulence and icing, when they stand alone as a name: 並の乱気流, 強の着氷. Not in 強い, 強風, 並ぶ or 勉強.
 GRADE = re.compile(r'(?:(?<=強度)|(?<![一-龥々]))([弱並強])(?=$|[\s、。・,，)）」』\]/〜～:：-]|[のはがをとにもでへや]|から|まで|または|か(?!っ)|だ|以上|以下|程度|乱気流|着氷|しゅう)')
@@ -167,6 +167,8 @@ GRADE_READ = {'弱': 'ジャク', '並': 'ナミ', '強': 'キョウ'}
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
+    text = re.sub(r'(?<=\d) ?(kt|ft|km)s?(?![A-Za-z])', lambda m: m[1].lower(), text, flags=re.I)  # 20Kt and 20 KT as well
+    text = re.sub(r'(?<=\d)～(?=\d)', '〜', text)
     text = GRADE.sub(lambda m: GRADE_READ[m[1]], text)
     text = RUNWAY.sub(runway, text)
     text = AIRCRAFT_TYPE.sub(aircraft, full_clock(text))
