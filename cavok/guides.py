@@ -9,10 +9,10 @@ GUIDES = {'hiyori': 'ひより', 'nagisa': 'なぎさ', 'akane': 'あかね', 'h
 # character and pitch, so the nearest to each profile is chosen; OpenAI does not, so those are chosen by the name alone.
 VOICES = {
     'hiyori': {'gemini': 'Zephyr', 'openai': 'coral'},  # bright, higher
-    'nagisa': {'gemini': 'Vindemiatrix', 'openai': 'marin'},  # gentle, middle
+    'nagisa': {'gemini': 'Leda', 'openai': 'marin'},  # youthful, higher; calm by the manner below
     'akane': {'gemini': 'Laomedeia', 'openai': 'nova'},  # upbeat, higher
     'hayate': {'gemini': 'Puck', 'openai': 'ash'},  # upbeat, middle
-    'asahi': {'gemini': 'Algieba', 'openai': 'onyx'},  # smooth, lower
+    'asahi': {'gemini': 'Achird', 'openai': 'onyx'},  # friendly, lower middle
     'aoto': {'gemini': 'Schedar', 'openai': 'cedar'},  # even, lower middle
 }
 # How each words an answer and the script of the video. The endings are the same for all: a briefing states things.
@@ -27,10 +27,10 @@ STYLES = {
 # How each reads aloud, for the AI that speaks: pace and mood only. A pitch asked for here could turn the voice into another one.
 MANNERS = {
     'hiyori': '明るく温かく、弾むように、標準より少し速く',
-    'nagisa': '落ち着いて上品に、標準より少しゆっくり',
+    'nagisa': '若々しく、落ち着いて上品に、標準の速さで',
     'akane': '元気に、張りをもってはきはきと、標準よりやや速く',
     'hayate': 'さわやかに、歯切れよくテンポよく、標準よりやや速く',
-    'asahi': '温かく、頼もしく落ち着いて、標準より少しゆっくり',
+    'asahi': '若々しく温かく、頼もしく落ち着いて、標準の速さで',
     'aoto': '冷静に淡々と、標準の速さで',
 }
 # What each says first in the video. No hour of the day and no post: it can be played at any time, and dispatchers and forecasters are licensed.
