@@ -23,8 +23,9 @@ import time
 import unicodedata
 from pathlib import Path
 
-from . import edition, mail
+from . import mail
 from .guard import Limits, Puzzle
+from .edition import onprem
 
 ROLES = {'admin': '管理者', 'user': '利用者'}
 ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
@@ -132,7 +133,7 @@ class Users:
 
     def setup(self, data):
         """The first administrator, only while there is nobody. The proxy's password guards this, so no mail is needed."""
-        email = address_of(data, edition.onprem())
+        email = address_of(data, onprem())
         password = hashed(new_password(data, email))
         with self.connect(write=True) as db:
             if db.execute('SELECT 1 FROM user LIMIT 1').fetchone():
@@ -175,7 +176,7 @@ class Users:
 
     @staticmethod
     def _by_hand():
-        if not edition.onprem():
+        if not onprem():
             raise ValueError('リンクの手渡しは、オンプレ版で使えます。')
 
     def _handed(self, kind, email):
@@ -249,7 +250,7 @@ class Users:
         with self.connect() as db:
             row = db.execute('SELECT id, state, password FROM user WHERE email=?', (email,)).fetchone()
         if not self._check(email, password, row and row['password'], address):
-            raise ValueError(f"{'ID・メールアドレス' if edition.onprem() else 'メールアドレス'}かパスワードが違います。")
+            raise ValueError(f"{'ID・メールアドレス' if onprem() else 'メールアドレス'}かパスワードが違います。")
         if row['state'] != 'active':
             raise ValueError('管理者の承認を待っています。承認されるとメールが届きます。' if row['state'] == 'pending' else 'この利用者は停止されています。管理者に連絡してください。')
         with self.connect() as db:
@@ -312,7 +313,7 @@ class Users:
     def overview(self):
         with self.connect() as db:
             listed = [dict(r) for r in db.execute("SELECT id, email, role, state, created, seen FROM user ORDER BY state='pending' DESC, state='active' DESC, email")]
-            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status(), 'by_hand': edition.onprem(),
+            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status(), 'by_hand': onprem(),
                     'invited': [dict(r) for r in db.execute("SELECT email, created FROM link WHERE kind='invite' AND created>? ORDER BY created", (time.time() - LINK_SECONDS['invite'],))]}
 
     def change(self, uid, data, by):
@@ -342,7 +343,7 @@ class Users:
                 if data['state'] == 'stopped':
                     db.execute('DELETE FROM session WHERE user=?', (uid,))
                     db.execute('DELETE FROM link WHERE email=?', (row['email'],))
-        if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready() and '@' in row['email']:
+        if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready():
             mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。最初に、AIを使うための設定を案内します。\n\n{mail.link("").rstrip("#")}')
 
     def set_approval(self, data):
