@@ -28,7 +28,7 @@ export async function introductions(box, note) {
   try { known = await api('voices'); } catch { return; }
   const {voices, can} = known, player = new Audio(), said = el('div', {class: 'said', hidden: true}), buttons = {};
   let current = null, asked = 0;  // whose voice is on, and which press was the last
-  const explain = () => note.replaceChildren('声は「声を聞く」で確かめられます。' + (can && Object.values(voices).some(v => !v.url) ? 'まだ作っていない声は、最初に聞く人のAIのキーか寄付の利用枠で1回だけ作ります（1人分 約1〜2円）。' : ''));
+  const explain = () => note.replaceChildren('声は「声を聞く」で確かめられます。' + (can && Object.values(voices).some(v => !v.url) ? 'まだ作っていない声は、最初に聞く人のGeminiのキー・OpenRouterか寄付の利用枠で1回だけ作ります（1人分 約1〜2円）。' : ''));
   const tell = (...parts) => { said.hidden = false; said.replaceChildren(...parts); };
   const mark = (key, state) => {
     for (const [k, b] of Object.entries(buttons)) {

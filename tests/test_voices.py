@@ -49,10 +49,13 @@ class Voices(Running):
             self.assertEqual(self.told('/api/voices/aoto', {}), (502, {'error': '混み合っています。'}))
             self.assertIsNone(self.told()[1]['voices']['aoto']['url'])
 
-    def test_a_spare_voice_does_not_stand_in_for_them(self):
-        with mock.patch('cavok.documents.options', return_value={'voice': {'default': 'voicevox'}}):
+    def test_no_other_ai_stands_in_for_gemini(self):
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'x' * 12, 'CAVOK_VOICE': 'openai'}):
             self.assertFalse(self.told()[1]['can'])
             self.assertEqual((self.told('/api/voices/aoto', {})[0], self.asked), (400, []))
+            with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x' * 12}):
+                self.assertEqual(self.told('/api/voices/aoto', {})[1]['by'], 'Gemini')
+        self.assertEqual([a[0] for a in self.asked], ['gemini'])
 
     def test_an_allowance_pays_when_it_may(self):
         with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x' * 12}), mock.patch.object(self.app.documents, 'usual_fund', return_value='donor'):
@@ -62,12 +65,11 @@ class Voices(Running):
         self.assertGreater(self.told('/api/usage')[1]['total']['fund'], 0)
 
     def test_another_voice_or_text_is_made_again(self):
-        name = voices.file_name('gemini', 'hiyori')
-        self.assertNotEqual(name, voices.file_name('openai', 'hiyori'))
+        name = voices.file_name('hiyori')
         with mock.patch.dict(guides.VOICES, {'hiyori': {'gemini': 'Puck', 'openai': 'ash'}}):
-            self.assertNotEqual(name, voices.file_name('gemini', 'hiyori'))
+            self.assertNotEqual(name, voices.file_name('hiyori'))
         with mock.patch.dict(guides.INTRODUCTIONS, {'hiyori': '別の文です。'}):
-            self.assertNotEqual(name, voices.file_name('gemini', 'hiyori'))
+            self.assertNotEqual(name, voices.file_name('hiyori'))
         self.assertIn('穏やかに晴れた日を表す「ひより」', voices.aloud('hiyori'))
 
     def test_only_for_those_who_are_in_and_only_these_files(self):
