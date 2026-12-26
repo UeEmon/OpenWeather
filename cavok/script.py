@@ -298,6 +298,11 @@ def fill(text, values):
     return TOKEN.sub(lambda m: values[m[1]], text)
 
 
+def joined(text):
+    """Without the spaces an AI puts between Japanese words, but with those inside figures: 12/26 15:00 JST would run together."""
+    return re.sub(r'(?<![A-Za-z0-9])\s+|\s+(?![A-Za-z0-9])', '', text)
+
+
 def longest(chapter):
     """How many characters the chapter may take: its share of the video, or what its data needs, since none of that may be left out."""
     return max(round(chapter['seconds'] * CHARS_PER_SECOND), len(plain(chapter)))
@@ -388,7 +393,7 @@ def _write(document, length, writer, checker, generate, guide):
                     continue
             for k, (c, values) in material.items():
                 if k not in wrong:
-                    c['text'] = units.house_style(re.sub(r'\s+', '', fill(texts[k], values)))
+                    c['text'] = units.house_style(joined(fill(texts[k], values)))
             titles = '、'.join(f"「{c['title']}」" for k, (c, _) in material.items() if k in wrong)
             return listed, {'by': {'label': providers.LABELS[writer], 'model': model}, 'checked': checked,
                             'note': f'{titles}の章だけ、AIの原稿が検査に通らなかったため、データから作った文を読んでいます（指摘: {shorten(found)}）。' if found else None}

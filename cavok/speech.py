@@ -29,8 +29,14 @@ TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロ�
 
 
 def clock(hour, minute):
-    """A time of day in four digits: 15:00 -> ヒトゴウマルマル."""
-    return ''.join(TIME_DIGITS[int(d)] for d in f'{int(hour):02d}{int(minute):02d}')
+    """A time of day in four digits: 15:00 -> ヒトゴウマルマル. A 5 of the minutes is short, 21:50 -> フタヒトゴマル, but not twice, which would sound like 午後."""
+    said = lambda digits: ''.join(TIME_DIGITS[int(d)] for d in digits)
+    minutes = f'{int(minute):02d}'
+    return said(f'{int(hour):02d}') + (said(minutes) if minutes == '55' else said(minutes).replace('ゴウ', 'ゴ'))
+
+
+# A date and a time without a space between them: 12/2615:00.
+RUN_TOGETHER = re.compile(r'(?<![\d/])((?:1[0-2]|0?[1-9])/(?:3[01]|[12]\d|0?[1-9]))((?:[01]\d|2[0-4]):[0-5]\d)(?!\d)')
 
 
 HOUR = r'(?<![\d.,/:A-Za-z])(2[0-4]|[01]?\d)'
@@ -169,6 +175,7 @@ GRADE_READ = {'弱': 'ジャク', '並': 'ナミ', '強': 'キョウ'}
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
+    text = RUN_TOGETHER.sub(r'\1 \2', text)
     text = re.sub(r'(?<=\d) ?(kt|ft|km)s?(?![A-Za-z])', lambda m: m[1].lower(), text, flags=re.I)  # 20Kt and 20 KT as well
     text = re.sub(r'(?<=\d)～(?=\d)', '〜', text)
     text = GRADE.sub(lambda m: GRADE_READ[m[1]], text)
