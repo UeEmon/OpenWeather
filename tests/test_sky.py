@@ -39,12 +39,12 @@ class Sky(unittest.TestCase):
         reading = sky.read('radar', {'route': ROUTE}, NOW, get, BASE)
         self.assertEqual([(r['when'], r['time_jst'], r['ways'][0]['share_percent']) for r in reading], [('1時間前の実況', '12/26 16:50 JST', 0), ('実況', '12/26 17:50 JST', 0), ('1時間後の予想', '12/26 18:50 JST', 100)])
         fact = sky.fact({'route': ROUTE}, [{'id': 'chart:radar', 'available': True, 'reading': reading}, {'id': 'chart:satellite', 'available': False}])
-        self.assertEqual(sky.told({'facts': [fact]}), ['12/26 17:50 JSTのレーダーでは、経路の50km以内に、降水は写っていません。', '12/26 18:50 JSTの1時間後の予想では、出発地から約460kmまでは、経路に最大5〜10mm/hの降水があります。'])
+        self.assertEqual(sky.told({'facts': [fact]}), ['12/26 17:50 JSTのレーダーでは、経路の30NM以内に、降水は写っていません。', '12/26 18:50 JSTの1時間後の予想では、出発地から約245NMまでは、経路に最大5〜10mm/hの降水があります。'])
         self.assertIsNone(sky.fact({'route': ROUTE}, [{'id': 'chart:radar', 'available': True, 'reading': None}]))
 
     def test_stretches_on_the_route_and_beside_it(self):
         values = [(-1, -1)] * 5 + [(1, 2), (-1, 2), (0, 2)] + [(-1, 4)] * 3 + [(-1, -1)] * (len(ROUTE) - 11)
-        self.assertEqual([(s['from_km'], s['to_km'], s['on_route'], s['strongest']) for s in sky.sections(ROUTE, values)], [(100, 140, True, '1〜5mm/h'), (160, 200, False, '20〜30mm/h')])
+        self.assertEqual([(s['from_nm'], s['to_nm'], s['on_route'], s['strongest']) for s in sky.sections(ROUTE, values)], [(55, 75, True, '1〜5mm/h'), (85, 105, False, '20〜30mm/h')])
 
     def test_the_brightness_only_compares_places(self):
         reading = sky.read('satellite', {'route': ROUTE, 'back': {'route': ROUTE[::-1]}}, NOW, web(lambda url: (128, 128, 128, 255)), BASE)

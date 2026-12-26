@@ -17,7 +17,7 @@ LEAD, PAUSE = b'\0\0' * int(0.3 * RATE), b'\0\0' * int(0.9 * RATE)  # before and
 
 READINGS = [('SIGMET', 'シグメット'), ('METAR', 'メター'), ('TAF', 'タフ'), ('BECMG', 'ビカミング'), ('TEMPO', 'テンポ'), ('kt/1,000ft', 'ノット毎千フィート'),
             ('hPa', 'ヘクトパスカル'), ('代替地点', 'ダイタイ地点'), ('代替地', 'ダイタイチ'), ('代替', 'ダイタイ'), ('℃', '度'), ('°C', '度'), ('〜', 'から'),
-            ('10分比', 'ジュウブンヒ'), ('西高東低', 'セイコウトウテイ'), ('雲量', 'ウンリョウ'),
+            ('10分比', 'ジュウブンヒ'), ('西高東低', 'セイコウトウテイ'), ('雲量', 'ウンリョウ'), ('しゅう雪', 'シュウセツ'), ('驟雪', 'シュウセツ'), ('しゅう雨', 'シュウウ'), ('驟雨', 'シュウウ'), ('霧雪', 'ムセツ'),
             ('千島', 'チシマ'), ('三陸沖', 'サンリクオキ'), ('沿海州', 'エンカイシュウ'), ('ボッ海', 'ボッカイ'), ('黄海', 'コウカイ'), ('華北', 'カホク'), ('華中', 'カチュウ'), ('華南', 'カナン'),
             ('北日本', 'キタニホン'), ('東日本', 'ヒガシニホン'), ('西日本', 'ニシニホン')]
 SKY = {'SKC': 'スカイクリア', 'CAVOK': 'キャボック', 'NSC': 'ノーシグニフィカントクラウド', 'FEW': 'フュー', 'SCT': 'スキャッタード', 'BKN': 'ブロークン',
@@ -29,8 +29,14 @@ TIME_DIGITS = ('マル', 'ヒト', 'フタ', 'サン', 'ヨン', 'ゴウ', 'ロ�
 
 
 def clock(hour, minute):
-    """A time of day in four digits: 15:00 -> ヒトゴウマルマル."""
-    return ''.join(TIME_DIGITS[int(d)] for d in f'{int(hour):02d}{int(minute):02d}')
+    """A time of day in four digits: 15:00 -> ヒトゴウマルマル. A 5 of the minutes is short, 21:50 -> フタヒトゴマル, but not twice, which would sound like 午後."""
+    said = lambda digits: ''.join(TIME_DIGITS[int(d)] for d in digits)
+    minutes = f'{int(minute):02d}'
+    return said(f'{int(hour):02d}') + (said(minutes) if minutes == '55' else said(minutes).replace('ゴウ', 'ゴ'))
+
+
+# A date and a time without a space between them: 12/2615:00, and 12/271:00 where it can only be one day and hour.
+RUN_TOGETHER = re.compile(r'(?<![\d/])((?:1[0-2]|0?[1-9])/(?:3[01]|[12]\d|0?[1-9]))((?:[01]\d|2[0-4]|(?<=2[3-9])\d|(?<=22)[5-9]):[0-5]\d)(?!\d)')
 
 
 HOUR = r'(?<![\d.,/:A-Za-z])(2[0-4]|[01]?\d)'
@@ -169,6 +175,7 @@ GRADE_READ = {'弱': 'ジャク', '並': 'ナミ', '強': 'キョウ'}
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
+    text = RUN_TOGETHER.sub(r'\1 \2', text)
     text = re.sub(r'(?<=\d) ?(kt|ft|km)s?(?![A-Za-z])', lambda m: m[1].lower(), text, flags=re.I)  # 20Kt and 20 KT as well
     text = re.sub(r'(?<=\d)～(?=\d)', '〜', text)
     text = GRADE.sub(lambda m: GRADE_READ[m[1]], text)
@@ -189,8 +196,9 @@ def spoken(text):
     text = re.sub(r'(?:(?<=日)(の?)[\s、,]*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: {None: '', '': '。', 'の': 'の、'}[m[1]] + clock(m[2], m[3]), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
-    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
+    for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('[%％]', 'パーセント')):
         text = re.sub(rf'(?<=\d)\s?{unit}(?![A-Za-z])', read, text)
+    text = re.sub(r'(?<=\d) ?NM(?![A-Za-z])|(?<![A-Za-z])NM(?![A-Za-z])|海里', 'マイル', text)
     text = re.sub(r'\s*(?<![A-Za-z])JST(?![A-Za-z])', '', text)
     # Dates are said the everyday way, unlike the other figures.
     text = re.sub(r'(?<!\d)(\d{4})年', lambda m: everyday(int(m[1])) + '年', text)

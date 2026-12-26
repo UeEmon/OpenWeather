@@ -15,7 +15,7 @@ import unicodedata
 import urllib.error
 import xml.etree.ElementTree as ET
 
-from . import geo, surface, taf
+from . import geo, surface, taf, units
 from .surface import COMPASS, NEAR_KM, bearing, compass
 
 LISTING = 'https://www.jma.go.jp/bosai/weather_map/data/list.json'
@@ -83,7 +83,7 @@ def matters(system, when, ways, rings, fronts):
         ahead = max(0, min(CARRY, middle - when))
         km = min(geo.distance_km(p, carried(centre, system, ahead)) for p in route)
         if km <= (TYPHOON_KM if system['kind'] in ('台風', '熱帯低気圧') else CLOSE_KM):
-            found.append((0, km, '経路のすぐ近く' if km < NEAR_KM else f'経路から約{round(km, -2):,.0f}km'))
+            found.append((0, km, '経路のすぐ近く' if km < NEAR_KM else f'経路から約{units.miles(km, 10)}'))
         elif km <= REACH_KM:
             here = [carried(p, system, -ahead) for p in route]  # the same as moving every line of the chart, but shorter
             if any(geo.inside(centre, ring) and any(geo.inside(p, ring) for p in here) for ring in rings):
@@ -111,8 +111,8 @@ def read(raw, ways):
         lat, lon = (float(v) for v in re.match(r'([+-][\d.]+)([+-][\d.]+)', centre.findtext('{*}Coordinate')).groups())
         km, close = min((geo.distance_km(p, (lat, lon)), p) for p in route)
         pressure = (centre.findtext('{*}Pressure') or '').strip()
-        where = '経路の近く' if km < NEAR_KM else f'経路の{compass(bearing(close, (lat, lon)), 8)}約{round(km, -2):,.0f}km'
-        systems.append({'kind': kind, 'pressure_hpa': int(pressure) if pressure else None, 'lat': round(lat, 1), 'lon': round(lon, 1), 'area': surface.place(lat, lon), 'km': round(km), 'where': where, **moving(centre)})
+        where = '経路の近く' if km < NEAR_KM else f'経路の{compass(bearing(close, (lat, lon)), 8)}約{units.miles(km, 10)}'
+        systems.append({'kind': kind, 'pressure_hpa': int(pressure) if pressure else None, 'lat': round(lat, 1), 'lon': round(lon, 1), 'area': surface.place(lat, lon), 'km': round(km), 'distance_nm': round(km / geo.KM_PER_NM), 'where': where, **moving(centre)})
     systems.sort(key=lambda s: s['km'])
     fronts = [{'kind': kind, 'points': points} for kind, points, _ in lines if '前線' in kind and len(points) > 1]
     lows = [i for i, s in enumerate(systems) if '低気圧' in s['kind']]
@@ -145,12 +145,12 @@ def change(now, ahead, ways):
 
 def shown(chart):
     """A chart as the document keeps it: only what matters to the flight, without the lines."""
-    kept = [{k: v for k, v in s.items()} for s in chart['systems'] if s['why']]
+    kept = [{k: v for k, v in s.items() if k != 'km'} for s in chart['systems'] if s['why']]
     fronts = []
     for f in chart['fronts']:
         if f['km'] <= surface.FRONT_KM:
             low = None if f['owner'] is None else chart['systems'][f['owner']]
-            fronts.append({k: f[k] for k in ('kind', 'km', 'where', 'area')} | {'low': None if not low else f"{low['area']}の{low['kind']}" if low['why'] else '遠方の低気圧'})
+            fronts.append({k: f[k] for k in ('kind', 'distance_nm', 'where', 'area')} | {'low': None if not low else f"{low['area']}の{low['kind']}" if low['why'] else '遠方の低気圧'})
     return {**{k: chart[k] for k in ('time', 'time_jst', 'forecast', 'gradient', 'narrowest')}, 'systems': kept, 'left_out': len(chart['systems']) - len(kept), 'fronts': fronts}
 
 
@@ -179,7 +179,7 @@ def fact(ways, get=None):
         return {**out, 'available': False, 'note': '地上天気図の高気圧・低気圧、前線、等圧線のデータを、取得できていません。'}
     return {**out, 'available': True, 'charts': [shown(c) for c in found], 'changes': changes,
             'note': '気象庁防災情報XML（地上実況図・地上予想図）の値と、その線からの計算です。移動は実況図の時刻のもので、予想図には移動の記載がありません。海域と地域の名前（area）は気象庁の予報用語、位置（where）は経路のいちばん近い所から見た方角と距離です。'
-                    '飛行に影響する中心だけを選び（whyが理由）、遠い中心（left_outが件数）は省いています。前線は経路から500km以内のものです。等圧線の間隔（interval_km）は4hPaごとの間隔、地衡風（geostrophic_kt）はその傾きから求めた、地面の摩擦が効かない高さの風の目安で、地上の風ではありません。'
+                    '飛行に影響する中心だけを選び（whyが理由）、遠い中心（left_outが件数）は省いています。前線は経路から約270NM以内のものです。等圧線の間隔（interval_km）は4hPaごとの間隔、地衡風（geostrophic_kt）はその傾きから求めた、地面の摩擦が効かない高さの風の目安で、地上の風ではありません。'
                     '実況図と予想図の中心や前線の対応（changes）、選ぶ範囲、間隔の計算はCAVOKの推定で、気象庁の発表ではありません。'}
 
 
@@ -199,12 +199,12 @@ def told(document, count=SHOWN, ahead=SHOWN):
         for s in chart['systems'][:most]:
             what = (f"中心の気圧が{s['pressure_hpa']}hPaの" if s['pressure_hpa'] else '') + s['kind']
             how = {None: 'があります', 'ほとんど停滞': 'があり、ほとんど停滞しています'}.get(s['moving'], f"があり、{s['moving']}{'で' if s['speed_kt'] else ''}進んでいます")
-            said.append(f"{name}{'経路に近い' if s['km'] < NEAR_KM else ''}{s['area']}に、{what}{how}。")
+            said.append(f"{name}{'経路に近い' if s.get('where') == '経路の近く' else ''}{s['area']}に、{what}{how}。")
             name = ''
         if not chart['systems']:
             said.append(f'{name}この飛行に影響する範囲に、高気圧と低気圧の中心はありません。')
         for f in chart.get('fronts', [])[:max(1, most - 1)]:
-            said.append(f"{f['low'] + 'から伸びる' if f['low'] else ''}{f['kind']}が、{'経路を横切っています' if f['km'] == 0 else f['where'] + 'にあります'}。")
+            said.append(f"{f['low'] + 'から伸びる' if f['low'] else ''}{f['kind']}が、{'経路を横切っています' if f['where'].startswith('経路を横切る') else f['where'] + 'にあります'}。")
         if (close := chart.get('narrowest')) and close['interval_km']:
             spacing.append(f"等圧線の間隔は{close['at']}で最も狭く、約{close['interval_km']}kmです。" + (f"この気圧の傾きに見合う上空の風は、約{close['geostrophic_kt']}ktです。" if close['geostrophic_kt'] else ''))
         if most > 1:

@@ -1,5 +1,7 @@
-"""How figures are written everywhere: wind directions with three digits, every speed in knots, altitudes in feet or as flight levels."""
+"""How figures are written everywhere: wind directions with three digits, every speed in knots, distances of the route in nautical miles, altitudes in feet or as flight levels."""
 import re
+
+from .geo import KM_PER_NM
 
 KT_PER_MS, KT_PER_KMH, KT_PER_MPH = 3600 / 1852, 1 / 1.852, 1.609344 / 1.852
 NUMBER = r'\d+(?:[.．]\d+)?'
@@ -42,6 +44,30 @@ def by_altimeter(text):
     return ''.join(s if ALTIMETRY.search(s) else FLIGHT_LEVEL.sub(height, FEET.sub(level, s)) for s in re.split('(?<=[。\n])', text))
 
 
+def miles(km, step=1):
+    """A distance of the route as 1,080NM, to the nearest step."""
+    return f'{step * round(km / KM_PER_NM / step):,}NM'
+
+
+DISTANCE = re.compile(r'(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?: ?(?:km|ｋｍ|㎞|キロ(?:メートル)?))?(?:( ?(?:〜|～|から|-|~) ?約?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?))? ?(?:km|ｋｍ|㎞|キロ(?:メートル)?)(?![A-Za-z0-9²/／]| ?(?:毎時|四方|メッシュ|格子|以上|以下|未満|(?:ほど)?離れた最寄り|(?:前後|程度)?の(?:視程|見通し|高さ|高度)))')
+ON_ROUTE = re.compile(r'(?:(?:経路|航路|ルート|出発地|到着地|離陸地|目的地)(?:上|付近|の空港)?(?:から|に沿)|(?:経路|航路|ルート)(?:上)?の(?:[東西南北左右]|両側|中心|周囲|周辺|全長|距離|長さ)|飛行距離|全長)[^。、\n]{0,16}$|(?:経路|航路|ルート)の?(?:約|およそ)?$')
+OTHER = re.compile(r'(?:視程|見通し|間隔|高度|高さ|厚さ|格子|幅|最寄り|近くの空港)[^。、\n]{0,16}$')
+MILES_TWICE = re.compile(r'(?P<kept>\d[\d,]*NM) ?[（(](?:約|およそ)?\d[\d,]*NM[）)]')
+
+
+def in_miles(text):
+    """Distances along the route or from it in km as NM. Every other distance, such as the visibility of a TAF, stays."""
+    def swap(m):
+        before = m.string[:m.start()]
+        if not ON_ROUTE.search(before) or OTHER.search(before):
+            return m[0]
+        value = lambda v: float(v.replace(',', '')) / KM_PER_NM
+        show = lambda v: f'{10 * round(value(v) / 10) if value(v) >= 50 else max(1, round(value(v))):,}'
+        return show(m[1]) + (m[2] + show(m[3]) if m[3] else '') + 'NM'
+    changed = ''.join(s if ALTIMETRY.search(s) else DISTANCE.sub(swap, s) for s in re.split('(?<=[。\n])', text))
+    return text if changed == text else MILES_TWICE.sub(lambda m: m['kept'], changed)
+
+
 def bearing(degrees):
     """Three digits, and north is 360, never 000."""
     return f'{round(degrees) % 360 or 360:03d}°'
@@ -59,9 +85,9 @@ def in_knots(text):
 
 
 def house_style(value):
-    """The words of an AI, in a text or inside lists and dictionaries: speeds in knots, altitudes by the altimeter setting, and 最低 for the lowest condition, never 最悪."""
+    """The words of an AI, in a text or inside lists and dictionaries: speeds in knots, distances of the route in NM, altitudes by the altimeter setting, and 最低 for the lowest condition, never 最悪."""
     if isinstance(value, str):
-        return by_altimeter(in_knots(value)).replace('最悪', '最低')
+        return by_altimeter(in_miles(in_knots(value))).replace('最悪', '最低')
     if isinstance(value, list):
         return [house_style(v) for v in value]
     return {k: house_style(v) for k, v in value.items()} if isinstance(value, dict) else value

@@ -48,6 +48,7 @@ function cite(ref, extra = {}) {
   const other = /^(metar|taf|judge):([A-Z]{4})$/.exec(ref);
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
+const miles = km => Math.round(km / 1.852);
 const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : f.id === 'pressure' || f.id === 'sky' ? f.id : /^(upper|sigmet|aireport|detour)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
@@ -251,7 +252,7 @@ function surface() {
   const whole = f.available && f.changes, title = whole ? '地上天気図の解析' : '地上の高気圧・低気圧', time = c => c.time_jst.replace(' JST', '');
   const centres = c => c.systems.length ? table(['種類', '気圧', !c.forecast && '移動', '位置'].filter(Boolean), c.systems.map(s => [el('b', {}, s.kind), s.pressure_hpa ? s.pressure_hpa + 'hPa' : '—', ...(c.forecast ? [] : [s.moving || '—']),
     [s.area, el('br'), el('span', {class: 'muted'}, s.where, s.why && !s.why.startsWith('経路から') && s.why !== '経路のすぐ近く' && [el('br'), s.why])]])) : el('p', {}, c.left_out === undefined ? 'この図に、中心の記載はありません。' : 'この飛行に影響する範囲に、中心はありません。');
-  const fronts = c => c.fronts && (c.fronts.length ? table(['前線', '経路との位置', '元の低気圧'], c.fronts.map(x => [el('b', {}, x.kind), x.where, x.low || '—'])) : el('p', {}, '経路から500km以内に、前線はありません。'));
+  const fronts = c => c.fronts && (c.fronts.length ? table(['前線', '経路との位置', '元の低気圧'], c.fronts.map(x => [el('b', {}, x.kind), x.where, x.low || '—'])) : el('p', {}, '経路から約270NM以内に、前線はありません。'));
   const isobars = c => c.gradient && table(['経路の地点', '気圧', '間隔（4hPaごと）', '低圧側', '上空の風の目安'], [...c.gradient, ...(c.narrowest?.interval_km ? [{...c.narrowest, at: `最も狭い所（${c.narrowest.at}）`}] : [])].map(g =>
     [el('b', {}, g.at), g.pressure_hpa ? g.pressure_hpa + 'hPa' : '—', g.interval_km ? `約${g.interval_km}km` : '広い', g.lower || '—', g.geostrophic_kt ? `${g.wind_from}の風 約${g.geostrophic_kt}kt` : '—']));
   const changes = c => el('div', {}, el('h3', {}, `実況図から予想図（${c.to_jst.replace(' JST', '')}）までの変化`), [['高気圧・低気圧', c.systems], ['前線', c.fronts], ['等圧線の間隔', c.gradient]].map(([name, items]) => el('div', {}, el('h4', {}, name),
@@ -260,7 +261,7 @@ function surface() {
     whole && beside([...picture('chart:surface-now', '実況図'), ...picture('chart:surface-forecast', '予想図'), ...picture('chart:surface-forecast-return', '予想図（復路）')]),
     explained('surface'), whole && f.changes.map(changes),
     f.charts.map(c => el('div', {}, el('h3', {}, `${c.forecast ? '予想図' : '実況図'}　${time(c)}`), centres(c), fronts(c), isobars(c))),
-    el('p', {class: 'muted'}, (f.charts.some(c => c.left_out) ? '飛行する時刻に、中心が経路から500km以内（台風は800km以内）にあるか、1,000km以内で、中心を囲む等圧線か低気圧の前線が経路にかかるものだけを出しています。範囲はCAVOKの目安です。' : '') + '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'
+    el('p', {class: 'muted'}, (f.charts.some(c => c.left_out) ? '飛行する時刻に、中心が経路から約270NM以内（台風は約430NM以内）にあるか、約540NM以内で、中心を囲む等圧線か低気圧の前線が経路にかかるものだけを出しています。範囲はCAVOKの目安です。' : '') + '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'
       + (whole ? '等圧線の間隔、上空の風の目安、実況図と予想図の中心・前線の対応は、CAVOKの推定です。気象庁の発表ではありません。上空の風の目安は、地面の摩擦が効かない高さの地衡風で、地上の風ではありません。' : ''))]);
 }
 
@@ -268,10 +269,11 @@ function surface() {
 function sky() {
   const f = facts.get('sky');
   if (!f && !doc.result.study?.sky) return null;
+  const from = s => s.from_nm ?? miles(s.from_km), to = s => s.to_nm ?? miles(s.to_km), beyond = f?.note.includes('30NM') ? '30NM' : '約27NM';
   const away = () => f && doc.request.etd ? Math.round((Date.parse(doc.request.etd) - Date.parse(doc.collected_at)) / 36e5) : 0;
   return el('section', {class: 'sheet stack', id: 'sky'}, el('h2', {}, '雲と降水の飛行ルートへの影響'), beside([...picture('chart:satellite'), ...picture('chart:radar')]), explained('sky'),
     f?.radar.length > 0 && el('div', {}, el('h3', {}, 'レーダーで見た経路の降水'), f.radar.map(r => el('div', {}, el('h4', {}, `${r.when}　${r.time_jst.replace(' JST', '')}`), r.ways.map(w => [w.way && el('p', {}, el('b', {}, w.way)),
-      w.sections.length ? table(['区間（出発地から）', '経路との位置', '最大の強さ'], w.sections.map(s => [el('b', {}, s.to_km - s.from_km < 20 ? `約${s.from_km.toLocaleString()}km` : `約${s.from_km.toLocaleString()}〜${s.to_km.toLocaleString()}km`), s.on_route ? '経路にかかる' : '50km以内', s.strongest])) : el('p', {}, '経路の50km以内に、降水は写っていません。')])))),
+      w.sections.length ? table(['区間（出発地から）', '経路との位置', '最大の強さ'], w.sections.map(s => [el('b', {}, to(s) - from(s) < 10 ? `約${from(s).toLocaleString()}NM` : `約${from(s).toLocaleString()}〜${to(s).toLocaleString()}NM`), s.on_route ? '経路にかかる' : beyond + '以内', s.strongest])) : el('p', {}, `経路の${beyond}以内に、降水は写っていません。`)])))),
     away() >= 2 && el('p', {class: 'notice'}, `衛星とレーダーは、出発の約${away()}時間前の状態です。出発の前に、最新の画像で確かめてください。`), f && el('p', {class: 'muted'}, f.note));
 }
 
@@ -562,7 +564,7 @@ function render(status) {
       : 'VMC・IMCは、航空法施行規則第5条の離着陸の条件（地上視程5,000m以上、雲高300m以上）に当てはめた目安です。飛行中の視程と雲からの距離や、空港ごとの最低気象条件は判定していません。')),
     study(),
     route(),
-    doc.spots?.length > 0 && el('section', {class: 'sheet', id: 'spots'}, el('h2', {}, '近くの地点の呼称'), el('p', {class: 'muted'}, '管理者が登録した呼称のうち、出発地・到着地・経路から20km以内の地点です。'),
+    doc.spots?.length > 0 && el('section', {class: 'sheet', id: 'spots'}, el('h2', {}, '近くの地点の呼称'), el('p', {class: 'muted'}, '管理者が登録した呼称のうち、出発地・到着地・経路から約11NM以内の地点です。'),
       el('ul', {}, doc.spots.map(s => el('li', {class: 'source'}, el('b', {}, s.name), s.reading && `（${s.reading}）`, el('span', {class: 'muted'}, `　${[s.code, `${s.lat}, ${s.lon}`, s.aliases.length && '別の呼び方 ' + s.aliases.join('、')].filter(Boolean).join('　')}`), s.note && el('p', {class: 'muted'}, s.note))))),
     doc.notams && notams(),
     doc.navwarns && navwarns(),

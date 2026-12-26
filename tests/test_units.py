@@ -16,6 +16,15 @@ class Wind(unittest.TestCase):
                                 ('時速40kmで東へ進む', '22ktで東へ進む'), ('東へ約35km/h', '東へ約19kt'), ('時速約50キロで北上', '約27ktで北上'), ('毎時20〜30キロ', '11〜16kt'), ('60mph', '52kt'), ('20kt（37km/h）', '20kt')):
             self.assertEqual(units.in_knots(written), wanted)
 
+    def test_distances_of_the_route_become_nautical_miles(self):
+        for written, wanted in (('経路の北西約600kmに低気圧がある。', '経路の北西約320NMに低気圧がある。'), ('出発地から約300〜500kmの区間', '出発地から約160〜270NMの区間'), ('出発地から300km〜500km', '出発地から160〜270NM'),
+                                ('経路の50km以内に降水', '経路の27NM以内に降水'), ('経路から約270NM（500km）の寒冷前線', '経路から約270NMの寒冷前線'), ('経路の全長は1,080km', '経路の全長は580NM')):
+            self.assertEqual(units.house_style(written), wanted)
+
+    def test_the_visibility_and_other_distances_stay_in_km(self):
+        for text in ('到着地の視程は10km以上', '到着地は10km以上、もや5km', '経路上の視程は5km', '等圧線の間隔は約210km', '低気圧は東へ約900km進む', '到着地から最寄りの空港は約40km', '到着地から約40km離れた最寄りの空港', '40km先'):
+            self.assertEqual(units.house_style(text), text)
+
     def test_other_figures_stay(self):
         for text in ('視程2000m', '波の高さ4メートル', '高度300mで風速30kt', '1m/sは約1.94kt', '1時間に30mm/hの雨', '40km先', '1km/hは0.54kt', '30kt（最大45kt）', '積雪10m、視程800m'):
             self.assertEqual(units.in_knots(text), text)

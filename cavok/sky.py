@@ -9,10 +9,12 @@ import math
 import subprocess
 
 from . import geo, mapsvg, surface, taf
-from .point import CLOSE_KM, AROUND_KM, RAIN, near
+from .point import RAIN, near
 
 ZOOM = {'radar': 6, 'satellite': 5}
 HOUR = 3600
+CLOSE_NM, AROUND_NM = 5, 30  # rain this near is on the route, and beside it
+CLOSE_KM, AROUND_KM = CLOSE_NM * geo.KM_PER_NM, AROUND_NM * geo.KM_PER_NM
 GAP_KM = 60  # rain farther apart than this along the route is told as two stretches
 SPOTS = 12  # places along the route where the brightness is told
 SCALE = 156.543  # km a pixel at the equator, at zoom 0
@@ -63,7 +65,7 @@ def distances(route):
 
 
 def rain(tiles, point):
-    """(the strongest rain on the route here, and within 50 km), as numbers of RAIN, -1 for none."""
+    """(the strongest rain on the route here, and within 30 NM), as numbers of RAIN, -1 for none."""
     on = around = -1
     for away, rgba in tiles.around(*point, AROUND_KM):
         if rgba[3] >= 128:
@@ -86,18 +88,18 @@ def runs(flags, gone):
 
 
 def sections(route, values):
-    """The parts of the route with rain on it, and those with rain beside it only: [{'from_km', 'to_km', 'on_route', 'strongest', 'text'}]. values: rain() of each point."""
+    """The parts of the route with rain on it, and those with rain beside it only: [{'from_nm', 'to_nm', 'on_route', 'strongest', 'text'}]. values: rain() of each point."""
     gone, out = distances(route), []
     on = runs([v[0] >= 0 for v in values], gone)
     beside = runs([v[1] >= 0 and not any(first <= i <= last for first, last in on) for i, v in enumerate(values)], gone)
     for what, found in ((0, on), (1, beside)):
         for first, last in found:
             strongest = RAIN[max(v[what] for v in values[first:last + 1])][1]
-            start, end = int(round(gone[first], -1)), int(round(gone[last], -1))
-            stretch = '出発地の近く' if end < 20 else f'出発地から約{end:,}kmまで' if start < 20 else f'出発地から約{start:,}kmの所' if end - start < 20 else f'出発地から約{start:,}〜{end:,}kmの区間'
+            start, end = (5 * round(gone[i] / geo.KM_PER_NM / 5) for i in (first, last))
+            stretch = '出発地の近く' if end < 10 else f'出発地から約{end:,}NMまで' if start < 10 else f'出発地から約{start:,}NMの所' if end - start < 10 else f'出発地から約{start:,}〜{end:,}NMの区間'
             limit = '' if strongest.endswith(('未満', '以上')) else '最大'
-            out.append({'from_km': start, 'to_km': end, 'on_route': not what, 'strongest': strongest, 'text': f"{stretch}は、{f'経路の{AROUND_KM}km以内' if what else '経路'}に{limit}{strongest}の降水があります。"})
-    return sorted(out, key=lambda s: (s['from_km'], not s['on_route']))
+            out.append({'from_nm': start, 'to_nm': end, 'on_route': not what, 'strongest': strongest, 'text': f"{stretch}は、{f'経路の{AROUND_NM}NM以内' if what else '経路'}に{limit}{strongest}の降水があります。"})
+    return sorted(out, key=lambda s: (s.get('from_nm', s.get('from_km')), not s['on_route']))
 
 
 def read_radar(ways, listing, root, get, now):
@@ -135,7 +137,7 @@ def read_satellite(ways, listing, root, get, now):
                     p = geo.along(route, n / (SPOTS - 1))
                     values = [(away, raw[0]) for away, raw in tiles.around(*p, AROUND_KM)]
                     here = [v for away, v in values if away <= 2 * CLOSE_KM]
-                    spots.append({'km': round(total * n / (SPOTS - 1), -1), 'area': surface.place(*p), 'brightness': round(sum(here) / len(here) / 2.55), 'brightest_within_50km': round(max(v for _, v in values) / 2.55)})
+                    spots.append({'from_departure_nm': round(total * n / (SPOTS - 1) / geo.KM_PER_NM), 'area': surface.place(*p), 'brightness': round(sum(here) / len(here) / 2.55), 'brightest_within_30nm': round(max(v for _, v in values) / 2.55)})
                 read.append(spots)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             if name == '実況':
@@ -164,7 +166,7 @@ def fact(bundle, charts):
     names = ['往路', '復路'] if bundle.get('back') else ['']
     named = lambda read, key: [{**r, 'ways': [{'way': n, **(w if key is None else {key: w})} for n, w in zip(names, r['ways'])]} for r in read or []]
     return {'id': 'sky', 'type': '衛星・レーダーと経路', 'available': True, 'raw': None, 'radar': named(radar, None), 'satellite': named(satellite, 'along'),
-            'note': f'気象庁のレーダーと赤外画像の色を、経路に沿ってコードが読み取った値です。距離は出発地から（復路は復路の出発地から）、降水は経路の{CLOSE_KM}km以内を「経路にかかる」、{AROUND_KM}km以内を「近く」としています。'
+            'note': f'気象庁のレーダーと赤外画像の色を、経路に沿ってコードが読み取った値です。距離は出発地から（復路は復路の出発地から）、降水は経路の{CLOSE_NM}NM以内を「経路にかかる」、{AROUND_NM}NM以内を「近く」としています。'
                     '1時間後は気象庁の降水ナウキャストの予想です。遠い海上や山の陰の弱い降水は、レーダーに写らないことがあります。'}
 
 
@@ -179,8 +181,8 @@ def told(document, most=2):
         for w in r['ways']:
             way = w['way'] and w['way'] + 'の'
             found = [s for s in w['sections'] if s['on_route']] or w['sections']
-            found = sorted(sorted(found, key=lambda s: -[n for _, n in RAIN].index(s['strongest']))[:most], key=lambda s: s['from_km'])
-            texts = [s['text'] for s in found] or [f'経路の{AROUND_KM}km以内に、降水は写っていません。']
+            found = sorted(sorted(found, key=lambda s: -[n for _, n in RAIN].index(s['strongest']))[:most], key=lambda s: s.get('from_nm', s.get('from_km')))
+            texts = [s['text'] for s in found] or [f'経路の{AROUND_NM}NM以内に、降水は写っていません。']
             out += [start + way + texts[0], *texts[1:]]
             start = ''
     return out
