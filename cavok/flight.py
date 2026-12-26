@@ -10,7 +10,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from . import geo, navwarn, notam, places, pressure, synoptic, taf, upper
+from . import geo, navwarn, notam, places, pressure, synoptic, taf, units, upper
 from .places import PLACES
 from .taf import JST
 from .units import feet
@@ -285,7 +285,7 @@ def sigmet_facts(data, route, etd, eta, altitude):
                     'in_time': epoch(item['validFromIso']) <= eta and epoch(item['validToIso']) >= etd,
                     'at_altitude': (base or 0) <= altitude <= top if known else None,
                     'valid': f"{jst(item['validFromIso'])}〜{jst(item['validToIso'])}", 'coords': [list(p) for p in area]})
-    return out or [{**empty, 'available': True, 'note': f'経路の約{NEAR_KM}km以内にかかる国際SIGMETは、収集データにありません。発表がないことの保証ではありません。'}]
+    return out or [{**empty, 'available': True, 'note': f'経路の約{units.miles(NEAR_KM, 10)}以内にかかる国際SIGMETは、収集データにありません。発表がないことの保証ではありません。'}]
 
 
 def report_facts(data, route, altitude):
@@ -305,7 +305,7 @@ def report_facts(data, route, altitude):
                     'wind_kt': item.get('wspd'), 'turbulence': item.get('tbInt1') or None, 'icing': item.get('icgInt1') or None})
         if len(out) == 8:
             break
-    return out or [{**empty, 'available': True, 'note': f'経路の{REPORT_KM}km以内・計画高度の±{REPORT_FT:,}ftの報告は、過去8時間にありません。現象がないことの保証ではありません。'}]
+    return out or [{**empty, 'available': True, 'note': f'経路の約{units.miles(REPORT_KM, 10)}以内・計画高度の±{REPORT_FT:,}ftの報告は、過去8時間にありません。現象がないことの保証ではありません。'}]
 
 
 def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
@@ -420,7 +420,7 @@ def attention(facts, req, airports, extra=()):
             name = HAZARDS.get(f['hazard'], f['hazard'] or '悪天')
             layer = f"{feet(f['base_ft'] or 0)}〜{feet(f['top_ft'])}" if f['top_ft'] else '高度の記載なし'
             hit = f['relation'] == 'crosses' and f['in_time'] and f['at_altitude'] is not False
-            why = [{'crosses': '経路にかかる', 'near': '経路の約150km以内', 'no_geometry': '範囲を読み取れない'}[f['relation']],
+            why = [{'crosses': '経路にかかる', 'near': '経路の約80NM以内', 'no_geometry': '範囲を読み取れない'}[f['relation']],
                    '飛行時間と重なる' if f['in_time'] else '飛行時間の前か後', {True: '計画高度を含む', False: '計画高度の外', None: '高度は比較できない'}[f['at_altitude']]]
             add(points, 'warning' if hit else 'caution', '経路', f'{name}のSIGMET', f"{layer}、{f['valid']}。{'と'.join(f['ways']) + 'で、' if round_trip else ''}{'・'.join(why)}。", [f['id']], 'SIGMETの範囲・時間・高度')
         elif f['type'] == '航空機からの報告' and f['available'] and (f.get('turbulence') or f.get('icing')):

@@ -54,7 +54,7 @@ class Pressure(unittest.TestCase):
         self.assertEqual([(c['time_jst'], c['forecast']) for c in fact['charts']], [('12/22 06:00 JST', False), ('12/22 21:00 JST', True)])
         self.assertEqual([(s['kind'], s['area'], s['pressure_hpa'], s['toward'], s['speed_kt'], s['moving']) for s in fact['charts'][0]['systems']],
                          [('低気圧', '日本海中部', 1004, '東', None, '東へゆっくり')])
-        self.assertEqual((fact['charts'][0]['systems'][0]['where'], fact['charts'][0]['systems'][0]['why'], fact['charts'][0]['left_out']), ('経路の西約500km', '経路から約500km', 2))
+        self.assertEqual((fact['charts'][0]['systems'][0]['where'], fact['charts'][0]['systems'][0]['why'], fact['charts'][0]['left_out']), ('経路の西約250NM', '経路から約250NM', 2))
 
     def kept(self, *parts, at=MORNING, route=ROUTE, kind='実況'):
         return [(s['kind'], s['why']) for s in pressure.read(report(kind, '2026-12-22T06:00:00+09:00', *parts), [(route, at)])['systems'] if s['why']]
@@ -62,7 +62,7 @@ class Pressure(unittest.TestCase):
     def test_a_centre_counts_where_it_will_be_at_the_time_of_the_flight(self):
         coming = system('低気圧', '+38.00+129.00', 90, 30, '５５ｋｍ／ｈ', 1000)  # 900 km west, 830 km on after 15 hours
         self.assertEqual(self.kept(coming), [])
-        self.assertEqual(self.kept(coming, at=EVENING), [('低気圧', '経路から約200km')])
+        self.assertEqual(self.kept(coming, at=EVENING), [('低気圧', '経路から約120NM')])
         going = system('低気圧', '+38.00+142.00', 90, 30, '５５ｋｍ／ｈ', 1000)
         self.assertEqual((len(self.kept(going)), self.kept(going, at=EVENING)), (1, []))
         self.assertEqual([len(self.kept(system(k, '+38.00+148.00', '', '', '', 990))) for k in ('低気圧', '高気圧', '台風')], [0, 0, 1])
@@ -115,7 +115,7 @@ class Pressure(unittest.TestCase):
         down = lambda lon: [(42 - n / 5, lon) for n in range(50)]
         fact = self.charts([low('+42.00+134.50', 1000), drawn('寒冷前線', down(134.5))], [low('+42.00+145.00', 990), drawn('寒冷前線', down(145))])
         front = fact['charts'][0]['fronts'][0]
-        self.assertEqual((front['kind'], front['where'], front['low']), ('寒冷前線', '経路の西約500km', '日本海中部の低気圧'))
+        self.assertEqual((front['kind'], front['where'], front['low']), ('寒冷前線', '経路の西約260NM', '日本海中部の低気圧'))
         change = fact['changes'][0]
         self.assertEqual((change['hours'], change['fronts'][0]['passes']), (15, ['出発地', '経路の中ほど', '到着地']))
         self.assertIn('通過する計算です', change['fronts'][0]['text'])
@@ -130,7 +130,7 @@ class Pressure(unittest.TestCase):
     def test_where_a_front_crosses_the_route(self):
         across = [(37.5, 135), (37.5, 145)]
         lies = surface.lies(across, [(geo.densify(ROUTE), 0)], [''])
-        self.assertEqual((lies['km'], lies['where']), (0, '経路を横切る（出発地から約200kmの所）'))
+        self.assertEqual((lies['km'], lies['where']), (0, '経路を横切る（出発地から約120NMの所）'))
         self.assertIsNone(surface.crossing(geo.densify(ROUTE), [(37.5, 141), (37.5, 145)]))
         self.assertEqual(surface.passes([(38, 138)] * 3, [(38, 138)] * 3, [('到着地', (39, 140))]), [])
 

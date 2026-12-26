@@ -8,7 +8,7 @@ geostrophic wind is what that gradient gives without friction, so it holds above
 """
 import math
 
-from . import geo, waters
+from . import geo, units, waters
 
 COMPASS = '北 北北東 北東 東北東 東 東南東 南東 南南東 南 南南西 南西 西南西 西 西北西 北西 北北西'.split()
 NEAR_KM = 150  # nearer than this a direction from the route says little
@@ -31,6 +31,11 @@ def bearing(a, b):
 
 
 def tens(km):
+    """About how far along the route or from it: 600 km -> 約320NM."""
+    return '約' + units.miles(km, 10)
+
+
+def around(km):
     return f'約{round(km, -1 if km < 100 else -2):,.0f}km'
 
 
@@ -78,14 +83,14 @@ def spot(way, km, names):
 
 
 def lies(front, ways, names):
-    """{'km', 'where', 'area'}: how a front lies to the route."""
+    """{'km', 'distance_nm', 'where', 'area'}: how a front lies to the route."""
     for i, (route, _) in enumerate(ways):
         if (at := crossing(route, front)) is not None:
             total = sum(geo.distance_km(a, b) for a, b in zip(route, route[1:]))
             p = geo.along(route, at / total if total else 0)
-            return {'km': 0, 'where': f'経路を横切る（{spot(i, at, names)}）', 'area': place(*p)}
+            return {'km': 0, 'distance_nm': 0, 'where': f'経路を横切る（{spot(i, at, names)}）', 'area': place(*p)}
     km, p, q = min((geo.distance_km(p, q), p, q) for route, _ in ways for p in route for q in front)
-    return {'km': round(km), 'where': '経路の近く' if km < NEAR_KM else f'経路の{compass(bearing(p, q), 8)}{tens(km)}', 'area': place(*q)}
+    return {'km': round(km), 'distance_nm': round(km / geo.KM_PER_NM), 'where': '経路の近く' if km < NEAR_KM else f'経路の{compass(bearing(p, q), 8)}{tens(km)}', 'area': place(*q)}
 
 
 # The spacing of the isobars
@@ -206,7 +211,7 @@ def centre_change(a, b, hours):
     km, change = geo.distance_km(start, end), b['pressure_hpa'] - a['pressure_hpa'] if a['pressure_hpa'] and b['pressure_hpa'] else None
     stays = km < 100
     toward = None if stays else compass(bearing(start, end))
-    went = 'ほとんど動かない' if stays else f"{toward}へ{tens(km)}進" + ('む' if a['area'] == b['area'] else f"んで{b['area']}に移る")
+    went = 'ほとんど動かない' if stays else f"{toward}へ{around(km)}進" + ('む' if a['area'] == b['area'] else f"んで{b['area']}に移る")
     level = '' if change is None else f"中心の気圧は、{'変わらず' if not change else str(abs(change)) + 'hPa' + ('上がって' if change > 0 else '下がって')}{b['pressure_hpa']}hPaになる予想です。"
     return {'kind': b['kind'], 'from': a['area'], 'to': b['area'], 'from_hpa': a['pressure_hpa'], 'to_hpa': b['pressure_hpa'], 'hpa_change': change, 'moved_km': round(km, -1), 'toward': toward,
             'mean_kt': round(km / geo.KM_PER_NM / hours), 'text': f"{a['area']}の{a['kind']}は、約{hours:.0f}時間で{went}予想です。{level}"}
