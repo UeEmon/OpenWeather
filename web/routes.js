@@ -1,20 +1,11 @@
 import {el, api, failure} from './common.js';
+import {draw, km, tiles, xOf, yOf} from './map.js';
 
 // The route part of the plan: candidates along the airways, a map, and changes to a part of the chosen route.
-const RAD = Math.PI / 180, SVG = 'http://www.w3.org/2000/svg', LETTERS = 'ABCDEFGH';
-const TAP = 24, DRAG = 6, NEAR_KM = 150, ZOOMS = [4, 8], JAPAN = [20, 122, 46, 154], LATE = 10;
-const xOf = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
-const yOf = (lat, z) => { const s = Math.sin(lat * RAD); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
-const km = (a, b) => 12742 * Math.asin(Math.sqrt(Math.min(1, Math.sin((b.lat - a.lat) * RAD / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin((b.lon - a.lon) * RAD / 2) ** 2)));
+const LETTERS = 'ABCDEFGH';
+const TAP = 24, DRAG = 6, NEAR_KM = 150, ZOOMS = [4, 8], LATE = 10;
 const plain = name => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-function draw(tag, props, ...children) {
-  const node = document.createElementNS(SVG, tag);
-  for (const [key, value] of Object.entries(props)) node.setAttribute(key, value);
-  node.append(...children);
-  return node;
-}
 
 const hours = m => m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${m}分`;
 const wind = kt => Math.abs(kt) < 3 ? '風の影響は小' : `${kt > 0 ? '追い風' : '向かい風'}${Math.abs(kt)}kt`;
@@ -84,9 +75,7 @@ export function routePlanner(root, position, plan, place, id, spots) {
     map.setAttribute('viewBox', `0 0 ${w} ${h}`);
     const at = p => project(p, w, h), path = points => whole(points).map(p => at(p).map(v => v.toFixed(1)).join()).join(' ');
     const out = [], tag = (p, text, big) => { const [x, y] = at(p); return draw('text', {x, y: y - 9, class: big ? 'name big' : 'name'}, text); };
-    for (let ty = Math.max(Math.floor(oy / 256), Math.floor(yOf(JAPAN[2], z) / 256)); ty <= Math.min((oy + h) / 256, yOf(JAPAN[0], z) / 256); ty++) {
-      for (let tx = Math.max(Math.floor(ox / 256), Math.floor(xOf(JAPAN[1], z) / 256)); tx <= Math.min((ox + w) / 256, xOf(JAPAN[3], z) / 256); tx++) out.push(draw('image', {href: `/api/tile/${z}/${tx}/${ty}`, x: tx * 256 - ox, y: ty * 256 - oy, width: 256.5, height: 256.5}));
-    }
+    out.push(...tiles(z, ox, oy, w, h));
     for (const area of areas) out.push(draw('polygon', {points: area.coords.map(([lat, lon]) => at({lat, lon}).join()).join(' '), class: 'area'}));
     const others = found.filter(r => !same(r.waypoints, chosen.waypoints));
     if (editor.open) {

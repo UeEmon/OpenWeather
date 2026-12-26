@@ -112,8 +112,10 @@ function flightBack() {
 const spot = role => { const p = place(role); return typeof p === 'string' ? known.places[p] : {...p, name: p.name || ROLES[role]}; };
 const routes = routePlanner($('#route'), position, flight, spot, 'route', () => spots);
 const routesBack = routePlanner($('#back-route'), position, flightBack, role => spot(role === 'departure' ? 'arrival' : 'departure'), 'route-back', () => spots);
-const stops = stopList($('#stops'), position, groups, () => known.places, () => { routes.changed(); tafs.want(wanted()); }, () => spots);
-const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => { routesBack.changed(); tafs.want(wanted()); }, () => spots, false);
+// The ends of the flight for the map of the stops; one that is not entered yet is left out.
+const ends = () => ['departure', 'arrival'].map(role => { try { return spot(role); } catch { return null; } });
+const stops = stopList($('#stops'), position, groups, () => known.places, () => { routes.changed(); tafs.want(wanted()); }, () => spots, ends);
+const backStops = stopList($('#back-stops'), position, groups, () => known.places, () => { routesBack.changed(); tafs.want(wanted()); }, () => spots, () => ends().reverse(), false);
 
 const tafs = tafPanel($('#tafs'));
 // The aerodromes of the plan; a stop that is not complete yet names none.
