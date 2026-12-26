@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
+from . import documents, forecaster, guides, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -74,6 +74,11 @@ def handler(app):
             if path == '/api/options':
                 with providers.paid_by(self.user['id'], app.documents.usual_fund(self.user['id'])):
                     return self.json(200, documents.options())
+            if path == '/api/voices':
+                return self.json(200, app.voices.overview(self.user['id']))
+            if m := re.fullmatch(r'/api/voices/([^/]+)', path):
+                target = app.voices.file(m[1])
+                return self.file(target, 'private, max-age=31536000, immutable') if target else self.missing()
             if path == '/api/sponsors/me':
                 return self.json(200, self.allowance())
             if path == '/api/sponsors' and self.user['role'] == 'admin':
@@ -254,6 +259,12 @@ def handler(app):
                         status = providers.save_keys({router.NAME: key})
                     logging.info('API keys changed by %s: %s', self.user['id'], router.NAME)
                     return self.json(200, {'keys': status, 'unpaid': router.unpaid(key)})
+                if (m := re.fullmatch(r'/api/voices/([a-z]+)', path)) and m[1] in guides.GUIDES:
+                    app.users.limits.take([(('voice', self.user['id']), 20, 600)], '声を頼んだ回数が多いため、止めています。10分ほど待ってから、もう一度お試しください。')
+                    try:
+                        return self.json(200, app.voices.make(self.user['id'], m[1]))
+                    except providers.ProviderError as exc:
+                        return self.json(502, {'error': str(exc)})
                 if path == '/api/welcome':
                     app.users.guided(self.user['id'])
                     return self.json(200, {'guided': True})

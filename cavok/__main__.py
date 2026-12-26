@@ -15,6 +15,7 @@ from .sponsors import Sponsors
 from .spots import Spots
 from .store import Store
 from .users import Users
+from .voices import Voices
 
 
 class App:
@@ -28,6 +29,7 @@ class App:
         self.atlas = Atlas(data / 'atlas')
         self.sponsors = Sponsors(data / 'sponsors.sqlite3')
         self.documents = Documents(data / 'documents', self.store, self.library, self.spots, sponsors=self.sponsors)
+        self.voices = Voices(data / 'voices', self.documents)
         self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 
 
