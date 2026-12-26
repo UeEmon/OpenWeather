@@ -47,6 +47,28 @@ class Script(unittest.TestCase):
             self.assertIn('指摘', self.calls[1][1][1])
             self.assertEqual([c[2] for c in self.calls if c[0] == 'claude'], [providers.SCRIPT_MODELS['claude'], None])  # the usual model puts it right
 
+    def test_ordinary_words_with_a_kanji_figure_are_not_figures(self):
+        for fine in ('{{overview_1}}に出て、一時的に悪くなります。', '一時、雪になります。', '燃料は十分に見込みます。', 'もう一度確かめます。', '三陸沖と四国の南です。'):
+            self.assertEqual(self.write([fine], [[]])[1]['note'], None, fine)
+        for figure in ('午後一時に着きます。', '一時間遅れます。', '一時三十分です。', '十分後です。', '三十分です。', '二十一度です。', '百ノットです。', '一日です。'):
+            self.assertTrue(script.KANJI_FIGURE.search(figure), figure)
+
+    def test_only_the_chapter_that_fails_is_read_from_the_data(self):
+        two = [CHAPTERS[0], {'id': 'route', 'kind': 'route', 'title': '経路と上空', 'seconds': 20, 'plain': ['風は50ktです。'], 'notes': []}, CHAPTERS[1]]
+        seen = []
+
+        def generate(provider, system, parts, schema, name, model=None):
+            if name == 'video_script':
+                return {'overview': '{{overview_1}}に出ます。', 'route': self.bad}, 'model'
+            seen.append([c['chapter'] for c in script.json.loads(parts[0])])
+            return {'issues': self.issues}, 'model'
+        for self.bad, self.issues, checks in (('風は50ktです。', [], [['overview']]), ('風は弱まります。', [{'chapter': 'route', 'problem': '材料にない変化を足している'}], [['overview', 'route']] * 2)):
+            seen.clear()
+            with mock.patch.object(script, 'chapters', lambda *_: [dict(c) for c in two]), self.assertLogs(level='WARNING'):
+                listed, about = script.write({}, 'short', 'claude', 'gemini', generate, 'akane')
+            self.assertEqual((listed[0]['text'].removeprefix(guides.GREETINGS['akane']), listed[1]['text'], seen), ('13:50に出ます。', '風は50ktです。', checks))
+            self.assertTrue(about['note'].startswith('「経路と上空」の章だけ、') and about['by'] and about['checked'], about)
+
     def test_the_data_is_read_when_the_ai_fails(self):
         for texts, issues in ((['{{overview_1}}に出ます。'] * 2, [['原因を足している']] * 2), ([providers.ProviderError('AIの上限です。')], [])):
             text, about, _ = self.write(texts, issues)
@@ -60,11 +82,39 @@ class Script(unittest.TestCase):
         self.assertEqual(said, ['実況は{{a_1}}のもの。視程{{a_2}}、{{a_3}}。'])
 
     def test_weather_groups_in_words(self):
-        self.assertEqual(script.worded('視程3000m・-SHRA BR・TSSN'), '視程3000m・弱いしゅう雨・もや・雷を伴う雪')
+        self.assertEqual(script.worded('視程3000m・-SHRA BR・TSSN'), '視程3000m・弱のしゅう雨・もや・雷を伴う並の雪')
+        self.assertEqual(script.worded('+TSRA RA VCSH BLSN TS +SN'), '雷を伴う強の雨・並の雨・しゅう雨・吹き上げられた雪・雷・強の雪')
         self.assertEqual(script.worded('RJTT VFR SIGMET'), 'RJTT VFR SIGMET')
 
 
+class Slides(unittest.TestCase):
+    def test_long_words_are_made_smaller_before_they_are_cut(self):
+        self.assertEqual(video.fitted('秋田は一時IMC', 20, 20, 1), (20, ['秋田は一時IMC']))
+        size, lines = video.fitted('弱のしゅう雪・弱のしゅう雨・もや', 17, 13, 1)
+        self.assertEqual((''.join(lines), len(lines)), ('弱のしゅう雪・弱のしゅう雨・もや', 1))
+        self.assertTrue(17 * 0.7 <= size < 17)
+        size, lines = video.fitted('寒冷前線が通ります。' * 9, 20, 20, 2)
+        self.assertEqual(''.join(lines), '寒冷前線が通ります。' * 4 + '（続きは資料）')
+        self.assertTrue(all(video.measure(t) * size <= 400 for t in lines))
+
+    def test_no_line_is_wider_than_the_font_of_the_server(self):
+        # advances of Noto Sans CJK JP Bold, in em
+        for text, em in (('VMC WMO SIGMET', 9.6), ('NOTAM', 3.65), ('12/24 13:50 JST', 7.5), ('850hPa 25kt', 6.0), ('−36℃→', 3.6), ('mm/h', 2.95)):
+            self.assertGreaterEqual(video.measure(text), em - 0.35, text)
+
+
 class Voice(unittest.TestCase):
+    def test_the_grades_are_read_as_names(self):
+        for written, said in (('弱のしゅう雨、並の乱気流、強の着氷', 'ジャクのしゅう雨、ナミの乱気流、キョウの着氷'), ('並以上の乱気流', 'ナミ以上の乱気流'), ('並から強', 'ナミからキョウ'), ('乱気流（並）', '乱気流（ナミ）'),
+                              ('強度は強', '強度はキョウ'), ('強度並', '強度ナミ'), ('弱か並', 'ジャクかナミ')):
+            self.assertEqual(speech.spoken(written), said)
+        for usual in ('強い風', '風が強かった', '強風', '弱まる', '値の並び', '空港が並ぶ', '勉強の', '強めの雨', '強く吹く'):
+            self.assertEqual(speech.spoken(usual), usual)
+
+    def test_ten_oclock_is_read_digit_by_digit(self):
+        for written in ('10:00', '１０：００', '10：00', '10時', '10 時', '10時00分', '午前10時', '1000JST', '10:00:00', '10:00 JST'):
+            self.assertEqual(speech.spoken(written), 'ヒトマルマルマル', written)
+
     def test_a_time_is_always_read_in_four_digits(self):
         noon_to_one = 'ヒトフタマルマルからヒトサンマルマル'
         for written, said in (*((w, noon_to_one) for w in ('12:00〜13:00', '12〜13時', '12時から13時', '12から13時', '12-13時', '12:00-13:00', '正午から午後1時', '１２：００〜１３：００')),

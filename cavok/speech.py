@@ -41,6 +41,7 @@ AFTERNOON = re.compile(r'午(前|後) ?' + CLOCK + '(?:(' + UNTIL + ')' + CLOCK 
 
 def full_clock(text):
     """Every time of day written with its hour and minutes, so that it is read in four digits: 12〜13時 -> 12:00から13:00."""
+    text = re.sub(r'(?<=\d) (?=時(?!間))', '', re.sub(HOUR + r':([0-5]\d):00(?![\d:])', r'\1:\2', text))
     before = None
     while before != text:  # an hour that shares its 時 with the next one, also in a row such as 6、9、12時
         before, text = text, re.sub(HOUR + r'(?=\s*(?:〜|～|から|-|、|・)\s*(?:2[0-4]|[01]?\d)時(?!間))', r'\1時', text)
@@ -142,10 +143,15 @@ FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3
 PLACE_NAME = re.compile('|'.join(sorted(NAME_READINGS, key=len, reverse=True)))  # a name inside a longer one comes later
 HALF_WIDTH = str.maketrans('０１２３４５６７８９／：', '0123456789/:')
 
+# The grades of rain, turbulence and icing, when they stand alone as a name: 並の乱気流, 強の着氷. Not in 強い, 強風, 並ぶ or 勉強.
+GRADE = re.compile(r'(?:(?<=強度)|(?<![一-龥々]))([弱並強])(?=$|[\s、。・,，)）」』\]/〜～:：-]|[のはがをとにもでへや]|から|まで|または|か(?!っ)|だ|以上|以下|程度|乱気流|着氷|しゅう)')
+GRADE_READ = {'弱': 'ジャク', '並': 'ナミ', '強': 'キョウ'}
+
 
 def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
+    text = GRADE.sub(lambda m: GRADE_READ[m[1]], text)
     text = RUNWAY.sub(runway, text)
     text = AIRCRAFT_TYPE.sub(aircraft, full_clock(text))
     text = FIRST_OF_TWO.sub(lambda m: bearing(m[1]) + '度', text)

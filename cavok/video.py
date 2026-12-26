@@ -19,7 +19,7 @@ from .taf import JST
 
 W, H, FPS = 1280, 720, 5
 TOP, BOTTOM, LEFT, RIGHT = 128, 596, 44, 1236  # the part of a slide below the title and above the captions
-CAPTION_COLUMNS = 76
+CAPTION_COLUMNS = 72
 INK, MUTED, GRID, CARD, BACK, ACCENT = '#eef4f7', '#a9bcc7', '#2b4553', '#16303c', '#0c1f29', '#ffb000'
 LEVELS = {'warning': ('警戒', '#d8453b', '#fff'), 'caution': ('注意', '#f2b632', '#1c1400'), 'info': ('参考', '#5fb3c8', '#06222b')}
 CATEGORIES = {'VMC': '#1f8a4c', 'IMC': '#c9372c'}
@@ -42,8 +42,14 @@ class FilmError(RuntimeError):
     """A failure whose words may be shown on the screen."""
 
 
+# How wide the bold letters of Noto Sans CJK JP are, in em: the font of the server. The other fonts of FONT are narrower.
+WIDTHS = {c: w for w, letters in ((0.33, " ',.:;Iil"), (0.4, '!()-/[]{}|°fj'), (0.52, '*?rst'), (0.6, '"0123456789$+<=>_acegkxyz'), (0.93, 'W'), (1.0, '%m@'), (0.86, 'Mw'), (0.78, 'ACDGHNOQUVXY&K')) for c in letters}
+
+
 def width(ch):
-    return 1.0 if ord(ch) >= 0x2E80 else 0.58
+    if ord(ch) < 0x250:
+        return WIDTHS.get(ch, 1.0 if ch in '±×§' else 0.69)
+    return 0.5 if 0xFF61 <= ord(ch) <= 0xFF9F else 1.0
 
 
 def measure(text):
@@ -62,8 +68,28 @@ def wrap(text, max_em, max_lines):
     lines = [t for t in [*lines, line] if t]
     if len(lines) > max_lines:
         lines = lines[:max_lines]
-        lines[-1] = lines[-1][:-1] + '…'
+        while lines[-1] and measure(lines[-1]) > max_em - 1:
+            lines[-1] = lines[-1][:-1]
+        lines[-1] += '…'
     return lines
+
+
+def fitted(text, size, em, rows, least=0.7):
+    """(size, lines) for the space of rows lines of em characters: smaller letters, down to least of the size, come before leaving words out.
+    What is still too long ends after a whole sentence, and says that the document has the rest."""
+    text = str(text)
+    sizes = [n / 2 for n in range(round(size * 2), max(round(size * 2 * least), 22) - 1, -1)] or [size]
+    for small in sizes:
+        room = int(rows * size / small + 0.01), em * size / small
+        lines = wrap(text, room[1], 999)
+        if len(lines) <= room[0] and all(measure(t) <= room[1] for t in lines):
+            return small, lines
+    said = re.findall(r'.*?(?:。|\. |$)', text)
+    for n in range(len(said) - 1, 0, -1):
+        lines = wrap(''.join(said[:n]).rstrip() + '（続きは資料）', room[1], 999)
+        if len(lines) <= room[0]:
+            return small, lines
+    return small, wrap(text, room[1], room[0])
 
 
 class Slide:
@@ -92,8 +118,8 @@ class Slide:
         self.parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{color}" stroke-width="{size}"' + (f' stroke-dasharray="{dash}"' if dash else '') + '/>')
 
     def text(self, x, y, value, size, fill=INK, anchor='start', bold=False, em=None, rows=1, leading=1.45, halo=False):
-        """Draw text, cut or wrapped to em characters; returns the y below it."""
-        lines = wrap(value, em, rows) if em else [str(value)]
+        """Draw text in rows lines of em characters, smaller where it is too long; returns the y below it."""
+        size, lines = fitted(value, size, em, rows) if em else (size, [str(value)])
         for i, t in enumerate(lines):
             self.parts.append(f'<text x="{x:.1f}" y="{y + i * size * leading:.1f}" font-size="{size}" fill="{fill}" text-anchor="{anchor}"' + (' font-weight="bold"' if bold else '') + (f' paint-order="stroke" stroke="{CARD}" stroke-width="5"' if halo else '') + f'>{escape(t)}</text>')
         return y + len(lines) * size * leading
@@ -165,17 +191,18 @@ def weather(s, document, chapter):
 
 def point(s, document, chapter):
     p, chart = chapter['point'], chapter['chart']
-    x, em = (LEFT + 736, 24) if chart else (LEFT, 58)
+    x = LEFT + 736 if chart else LEFT
+    em = RIGHT - x
     if chart:
         s.picture(chart['file'], LEFT, TOP, 712, BOTTOM - TOP, shown(chart), chart['credit'])
-    said = sum(len(p[k]) for k in ('when', 'analysis', 'impact', 'check'))
-    size, y = (24 if said < 90 else 18 if chart else 21), TOP + 20
-    em = em * (18 if chart else 21) / size
-    for head, body, rows in (('いつ', p['when'], 2), ('何が起こるか', p['analysis'], 6), ('飛行への影響', p['impact'], 5), ('出発前に見直すもの', p['check'], 3)):
-        body = script.worded(body)
-        if body and y + size * 2.4 < BOTTOM:
+    parts = [(head, script.worded(p[k])) for head, k in (('いつ', 'when'), ('何が起こるか', 'analysis'), ('飛行への影響', 'impact'), ('出発前に見直すもの', 'check')) if p[k]]
+    y, room = TOP + 20, BOTTOM - TOP - 20
+    tall = lambda size: sum(40 + len(wrap(body, em / size, 999)) * size * 1.45 for _, body in parts) - 12
+    size = next((n for n in range(24, 11, -1) if tall(n) <= room), 12)  # as large as the whole text allows
+    for head, body in parts:
+        if y + 28 + size < BOTTOM:
             y = s.text(x, y, head, 15, ACCENT, bold=True) + 6
-            y = s.text(x, y, body, size, em=em, rows=min(rows, max(1, int((BOTTOM - y) / (size * 1.45)) + 1))) + 12
+            y = s.text(x, y, body, size, em=em / size, rows=max(1, int((BOTTOM - y) / (size * 1.45)) + 1)) + 12
 
 
 def points(s, document, chapter):
@@ -211,9 +238,14 @@ def notams(s, document, chapter):
             n, y = held[0], TOP + 76 + k * 126
             _, color, _ = LEVELS[n['level'] or 'info']
             s.rect(x + 18, y, 6, 112, color, 3)
-            s.text(x + 36, y + 22, n['what'] + (f'（{len(held)}件）' if len(held) > 1 else ''), 21, bold=True, em=(em - 18) / 21)
-            s.text(x + 36, y + 47, script.notam_period(n['use']) + ('' if n['use']['sure'] else f"　時間帯 {n['schedule']}（UTC）"), 16, em=(em - 18) / 16)
-            s.text(x + 36, y + 72, f"{n['number']}　{' '.join(n['text'].split())}", 14, MUTED, em=(em - 18) / 14, rows=2)
+            end = y + 112
+            y = s.text(x + 36, y + 20, n['what'] + (f'（{len(held)}件）' if len(held) > 1 else ''), 20, bold=True, em=(em - 18) / 20, rows=2 if columns > 2 else 1)
+            y = s.text(x + 36, y - 3, script.notam_period(n['use']) + ('' if n['use']['sure'] else '（時間帯の指定あり）'), 16, em=(em - 18) / 16)
+            hours = '' if n['use']['sure'] else f"時間帯 {n['schedule']}（UTC）　"
+            told, room = f"{n['number']}　{hours}{' '.join(n['text'].split())}", {'em': (em - 18) / 14, 'rows': (end - y + 12) / (14 * 1.45)}
+            if fitted(told, 14, **room)[1][-1].endswith('…'):
+                told = f"{n['number']}　{'時間帯と' if hours else ''}原文は資料にあります"
+            s.text(x + 36, y - 1, told, 14, MUTED, **room)
         if p['more']:
             s.text(x + w - 18, TOP + 32, f"ほか{p['more']}件", 16, MUTED, 'end')
     if warned:
@@ -224,11 +256,10 @@ def notams(s, document, chapter):
         for k, n in enumerate(warned['told']):
             y, use = TOP + 76 + k * 180, n['uses'][0]
             s.rect(x + 18, y, 6, 162, LEVELS[n['level']][1], 3)
-            s.text(x + 36, y + 22, n['what'], 21, bold=True, em=(em - 18) / 21)
-            s.text(x + 36, y + 47, n['place'], 16, em=(em - 18) / 16)
-            s.text(x + 36, y + 71, script.warning_period(use) or use['period'], 16, em=(em - 18) / 16)
-            s.text(x + 36, y + 95, use['lies'], 16, em=(em - 18) / 16)
-            s.text(x + 36, y + 119, n['number'], 14, MUTED, em=(em - 18) / 14)
+            y = s.text(x + 36, y + 20, n['what'], 20, bold=True, em=(em - 18) / 20, rows=2)
+            for told, rows in ((n['place'], 1), (script.warning_period(use) or use['period'], 1), (use['lies'], 2)):
+                y = s.text(x + 36, y - 2, told, 15, em=(em - 18) / 15, rows=rows)
+            s.text(x + 36, y - 2, n['number'], 13, MUTED, em=(em - 18) / 13)
         if warned['more']:
             s.text(x + w - 18, TOP + 32, f"ほか{warned['more']}件", 16, MUTED, 'end')
         s.text(x + 18, BOTTOM - 14, '海しるAPIを利用。海上保安庁が保証したものではありません', 12, MUTED, em=em / 12)
@@ -265,7 +296,9 @@ def airports(s, document, chapter):
         worst = judged['worst_at_time']
         s.badge(LEFT + 18, y + 70, worst['category'], 18)
         s.text(LEFT + 92, y + 91, f"視程{worst['visibility']}", 17, em=16)
-        s.text(LEFT + 18, y + 124, f"シーリング{worst['ceiling']}" + (f"　{script.weather(' '.join(worst['weather']).split())}" if worst['weather'] else ''), 17, em=20)
+        below = s.text(LEFT + 18, y + 124, f"シーリング{worst['ceiling']}", 17, em=20)
+        if worst['weather']:
+            s.text(LEFT + 18, below, script.weather(' '.join(worst['weather']).split()), 17, em=20, rows=3)
         start, end = judged['bars_from'], judged['bars_to']
         at = lambda t: x0 + (x1 - x0) * max(0, min(1, (t - start) / (end - start)))
         for b in judged['bars']:
@@ -337,9 +370,12 @@ def summary(s, document, chapter):
     y = TOP + 16
     checks = ['NOTAMと航行警報（この動画では全てを伝えていません）', '最新のMETAR・TAF・SIGMET', *(p['check'] for p in document['result']['points'] if p['check']),
               *(f"{p['place']}: {p['title']}" for p in document['attention'] if p['level'] == 'unknown')]
-    for item in checks[:5]:
+    checks = checks[:5]
+    tall = lambda size: sum(len(wrap(t, 1150 / size, 9)) * size * 1.45 + 27 for t in checks)
+    size = next((n for n in range(23, 14, -1) if tall(n) <= 452 - y), 14)  # the box of sources begins at 452
+    for item in checks:
         s.rect(LEFT, y - 2, 24, 24, 'none', 4, f'stroke="{ACCENT}" stroke-width="2.5"')
-        y = s.text(LEFT + 40, y + 19, item, 23, em=50, rows=2) + 8
+        y = s.text(LEFT + 40, y + 19, item, size, em=1150 / size, rows=2) + 8
     used = ' '.join(c['credit'] for c in document['charts'] if c['available'])
     sources = ['METAR・TAF・SIGMET: NOAA/NWS Aviation Weather Center', *(['気象図: 気象庁ホームページを加工して作成'] if '気象庁' in used else []),
                *(['背景地図: 国土地理院 淡色地図'] if '国土地理院' in used + document['route_map']['credit'] else []), '上空の予報: Open-Meteo（CC BY 4.0）']
@@ -350,8 +386,9 @@ def summary(s, document, chapter):
     for i, t in enumerate(sources):
         s.text(LEFT + 18, 508 + i * 24, t, 15, em=42)
     s.text(LEFT + 690, 482, '作り方', 15, ACCENT, bold=True)
-    for i, t in enumerate(made):
-        s.text(LEFT + 690, 508 + i * 24, t, 15, em=32)
+    y = 505
+    for t in made:
+        y = s.text(LEFT + 690, y, t, 13, em=482 / 13, rows=2)
 
 
 DRAW = {'overview': overview, 'weather': weather, 'point': point, 'points': points, 'airports': airports, 'notams': notams, 'route': route, 'summary': summary}

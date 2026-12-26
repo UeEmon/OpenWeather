@@ -22,7 +22,8 @@ NUMBER = r'(?:FL)?[0-9０-９](?:[0-9０-９,.:/〜～+-]*[0-9０-９])?'
 UNIT = r'(?:hPa|mm/h|mm|kt/1,000ft|kt|ft|km|NM|海里|m(?![a-z])|℃|°|度|%|％|時間|時|分|秒|年|月|日|件|地点|枚)'
 FIGURE = re.compile(rf'\d+/\d+ \d+:\d+(?: JST)?|(?:{NUMBER}{UNIT}?)+')
 TOKEN = re.compile(r'\{\{([a-z0-9_]+)\}\}')
-KANJI_FIGURE = re.compile(r'[〇一二三四五六七八九十百千万]+(?:フィート|ノット|キロ|メートル|海里|マイル|ヘクトパスカル|度|時|分|月|日|パーセント)')
+# A figure in kanji. 一時的に, 一時, 十分に and 一度 are words, unless they tell a time of day or a length of time.
+KANJI_FIGURE = re.compile(r'(?!(?<![〇一二三四五六七八九十百千万前後])(?:一時(?!間|半|\s*[〇一二三四五六七八九十]+分)|十分(?!間|後|前|ほど|おき|ごと)|一度(?!以|単)))[〇一二三四五六七八九十百千万]+(?:フィート|ノット|キロ|メートル|海里|マイル|ヘクトパスカル|度|時|分|月|日|パーセント)')
 WEATHER = {'TS': '雷', 'SH': 'しゅう雨性の', 'FZ': '着氷性の', 'RA': '雨', 'SN': '雪', 'DZ': '霧雨', 'BR': 'もや', 'FG': '霧', 'HZ': '煙霧', 'GR': 'ひょう', 'GS': '氷あられ',
            'PL': '凍雨', 'SG': '霧雪', 'SQ': 'スコール', 'DU': 'ちり', 'SA': '砂', 'FU': '煙', 'VA': '火山灰', 'BL': '吹き上げられた', 'DR': '低い', 'MI': '浅い', 'BC': '散在する', 'PR': '部分的な', 'IC': '細氷'}
 CLOSING = 'この動画は、NOTAMと航行警報の全てを伝えるものではありません。出発の前に、航空局と気象庁の正式な情報で確かめてください。この動画は参考情報です。'
@@ -34,7 +35,8 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 数字を1つも書かない。数値・時刻・高度・距離・日付は、材料にある {{名前}} をそのまま写して使う。漢数字でも書かない。
 - {{名前}} は、その章の材料にあるものだけを、材料と同じ意味で使う。どの場所・時刻・実況・予報の値かを取り違えない。値には単位が含まれているので、単位を書き足さない。
 - 材料にない現象・原因・予報を足さない。「参考」とある空港の値は、離れた最寄りの空港の値だと分かるように言う。
-- 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。
+- 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。材料の文（plain）にない遠方の高気圧・低気圧の中心は、解説の要点（notes）にあっても言わない。
+- 降水・乱気流・着氷の強さは、材料のとおり「弱」「並」「強」で言う（弱のしゅう雨、並の乱気流、強の着氷）。「弱い」「中程度」「強い」「激しい」と言い換えない。材料にない強さを足さない。
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
@@ -54,14 +56,17 @@ CHECK_SCHEMA = {'type': 'object', 'properties': {'issues': {'type': 'array', 'it
 
 
 def weather(codes):
-    """TAF weather groups in words: '-SHRA' -> '弱いしゅう雨性の雨'."""
+    """TAF weather groups in words: '-SHRA' -> '弱のしゅう雨'. Precipitation without a sign is 並 (moderate)."""
     out = []
     for code in codes:
         parts = re.findall('..', code.lstrip('+-').removeprefix('VC'))
         words = ''.join(WEATHER.get(p, '') for p in parts).replace('しゅう雨性の雨', 'しゅう雨').replace('しゅう雨性の雪', 'しゅう雪').replace('雷雨', '雷を伴う雨').replace('雷雪', '雷を伴う雪')
         words = 'しゅう雨' if words == 'しゅう雨性の' else words
         if words:
-            out.append({'+': '強い', '-': '弱い'}.get(code[0], '') + words)
+            falls = not code.startswith('VC') and {'RA', 'SN', 'DZ', 'PL', 'SG'} & set(parts) and not {'BL', 'DR'} & set(parts)
+            grade = {'+': '強の', '-': '弱の'}.get(code[0], '並の' if falls else '')
+            thunder = '雷を伴う' if words.startswith('雷を伴う') else ''
+            out.append(thunder + grade + words.removeprefix(thunder))
     return '・'.join(dict.fromkeys(out))
 
 
@@ -288,6 +293,11 @@ def fill(text, values):
     return TOKEN.sub(lambda m: values[m[1]], text)
 
 
+def longest(chapter):
+    """How many characters the chapter may take: its share of the video, or what its data needs, since none of that may be left out."""
+    return max(round(chapter['seconds'] * CHARS_PER_SECOND), len(plain(chapter)))
+
+
 LOOSE = re.compile(r'[ねよ](?=[。？\s]|$)|！|!')  # endings of a chat, not of a briefing
 
 
@@ -303,14 +313,15 @@ def problems(texts, material):
         if unknown:
             tell('この章の材料にない名前です: ' + '、'.join(unknown))
         bare = TOKEN.sub('', text)
-        if re.search(r'[0-9０-９{}]', bare) or KANJI_FIGURE.search(bare):
-            tell('数字を直接書いています。材料の {{名前}} を使ってください。')
+        written = re.findall(r'[0-9０-９{}]+', bare) + [m[0] for m in KANJI_FIGURE.finditer(bare)]
+        if written:
+            tell(f"数字を直接書いています（{'、'.join(dict.fromkeys(written))}）。材料の {{{{名前}}}} を使ってください。")
         if LOOSE.search(bare):
             tell('文末に「ね」「よ」や感嘆符があります。「です」「ます」で言い切ってください。')
         if foreign_kanji(bare):
             tell('日本の字体ではない漢字があります: ' + '、'.join(foreign_kanji(bare)))
-        if not unknown and len(fill(text, values)) > chapter['seconds'] * CHARS_PER_SECOND * 1.4:
-            tell(f"長すぎます。{round(chapter['seconds'] * CHARS_PER_SECOND)}字までにしてください。")
+        if not unknown and len(fill(text, values)) > longest(chapter) * 1.4:
+            tell(f'長すぎます。{longest(chapter)}字までにしてください。')
     return out
 
 
@@ -331,6 +342,12 @@ def write(document, length, writer='none', checker='none', generate=providers.ge
     return listed, about
 
 
+def shorten(found):
+    """The first problems in a few words, for the screen."""
+    words = list(dict.fromkeys(i['problem'].strip().rstrip('。') for i in found))
+    return '／'.join(w if len(w) <= 60 else w[:59] + '…' for w in words[:2]) + (f' ほか{len(words) - 2}件' if len(words) > 2 else '')
+
+
 def _write(document, length, writer, checker, generate, guide):
     listed = chapters(document, length)
     for c in listed:
@@ -341,7 +358,7 @@ def _write(document, length, writer, checker, generate, guide):
     for c in (c for c in listed if not c.get('fixed')):
         sentences, notes, values = tokenised(c)
         material[c['id']] = (c, values)
-        sent.append({'id': c['id'], 'title': FIGURE.sub('', c['title']) if c['kind'] == 'point' else c['title'], 'max_chars': round(c['seconds'] * CHARS_PER_SECOND),
+        sent.append({'id': c['id'], 'title': FIGURE.sub('', c['title']) if c['kind'] == 'point' else c['title'], 'max_chars': longest(c),
                      'material': {'data': sentences, 'explanation': notes}, 'values': values})
     form = {'type': 'object', 'properties': {k: {'type': 'string'} for k in material}, 'required': list(material), 'additionalProperties': False}
     task, feedback, why, checked = json.dumps({'chapters': sent}, ensure_ascii=False), None, '', None
@@ -352,16 +369,24 @@ def _write(document, length, writer, checker, generate, guide):
             parts = ['材料:\n' + task] + (['前回の原稿と指摘です。指摘に当たる所を直し、全ての章を書き直してください。\n' + json.dumps(feedback, ensure_ascii=False)] if feedback else []) + ['章ごとの読み原稿を書いてください。']
             texts, model = generate(writer, SYSTEM + '\n\n' + tone(guide), parts, form, 'video_script', **({'model': draft} if draft else {}))
             found, checked = problems(texts, material), None
-            if not found and checker != 'none':
-                compare = [{'chapter': k, 'material': c['plain'] + c['notes'], 'script': fill(texts[k], values)} for k, (c, values) in material.items()]
+            wrong = {i['chapter'] for i in found}
+            # On the last try the chapters that are sound are kept, so they are compared even when another one is not.
+            if checker != 'none' and (not found or attempt and len(wrong) < len(material)):
+                compare = [{'chapter': k, 'material': c['plain'] + c['notes'], 'script': fill(texts[k], values)} for k, (c, values) in material.items() if k not in wrong]
                 answer, _ = generate(checker, CHECK, [json.dumps(compare, ensure_ascii=False)], CHECK_SCHEMA, 'video_check', **providers.checking(checker))
-                found, checked = [i for i in answer['issues'] if i['problem'].strip()][:10], providers.LABELS[checker]
-            if not found:
-                for k, (c, values) in material.items():
+                found, checked = found + [i for i in answer['issues'] if i['problem'].strip()], providers.LABELS[checker]
+                wrong = {i['chapter'] for i in found}
+            if found:
+                feedback, why = {'script': texts, 'issues': found[:10]}, '原稿の検査に2回とも通りませんでした。指摘: ' + shorten(found)
+                logging.warning('video script: %s', found)
+                if not attempt or not wrong < set(material):  # an issue of no known chapter could be about any of them
+                    continue
+            for k, (c, values) in material.items():
+                if k not in wrong:
                     c['text'] = units.house_style(re.sub(r'\s+', '', fill(texts[k], values)))
-                return listed, {'by': {'label': providers.LABELS[writer], 'model': model}, 'checked': checked, 'note': None}
-            feedback, why = {'script': texts, 'issues': found}, '原稿の検査に2回とも通りませんでした'
-            logging.warning('video script: %s', found)
+            titles = '、'.join(f"「{c['title']}」" for k, (c, _) in material.items() if k in wrong)
+            return listed, {'by': {'label': providers.LABELS[writer], 'model': model}, 'checked': checked,
+                            'note': f'{titles}の章だけ、AIの原稿が検査に通らなかったため、データから作った文を読んでいます（指摘: {shorten(found)}）。' if found else None}
     except Exception as exc:  # the data itself can still be read aloud
         logging.exception('video script failed')
         why = providers.explain(exc) or type(exc).__name__

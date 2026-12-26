@@ -243,8 +243,8 @@ function highsAndLows() {
   return el('section', {class: 'sheet stack', id: 'pressure'}, el('h2', {}, '地上の高気圧・低気圧'), !f.available ? el('p', {class: 'notice'}, f.note) : f.charts.map(c => el('div', {},
     el('h3', {}, `${c.forecast ? '予想図' : '実況図'}　${c.time_jst.replace(' JST', '')}`),
     c.systems.length ? el('div', {}, el('table', {}, el('thead', {}, el('tr', {}, ['種類', '気圧', !c.forecast && '移動', '位置'].filter(Boolean).map(t => el('th', {scope: 'col'}, t)))),
-      el('tbody', {}, c.systems.map(s => el('tr', {}, [el('b', {}, s.kind), s.pressure_hpa ? s.pressure_hpa + 'hPa' : '—', !c.forecast && (s.moving || '—'), [s.area, el('br'), el('span', {class: 'muted'}, s.where)]].filter(Boolean).map((v, i) => el('td', i ? {} : {style: 'white-space:nowrap'}, v))))))) : el('p', {}, 'この図に、中心の記載はありません。'))),
-    f.available && el('p', {class: 'muted'}, '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'));
+      el('tbody', {}, c.systems.map(s => el('tr', {}, [el('b', {}, s.kind), s.pressure_hpa ? s.pressure_hpa + 'hPa' : '—', !c.forecast && (s.moving || '—'), [s.area, el('br'), el('span', {class: 'muted'}, s.where, s.why && !s.why.startsWith('経路から') && s.why !== '経路のすぐ近く' && [el('br'), s.why])]].filter(Boolean).map((v, i) => el('td', i ? {} : {style: 'white-space:nowrap'}, v))))))) : el('p', {}, c.left_out === undefined ? 'この図に、中心の記載はありません。' : 'この飛行に影響する範囲に、中心はありません。'))),
+    f.available && el('p', {class: 'muted'}, (f.charts.some(c => c.left_out) ? '飛行する時刻に、中心が経路から500km以内（台風は800km以内）にあるか、1,000km以内で、中心を囲む等圧線か低気圧の前線が経路にかかるものだけを出しています。範囲はCAVOKの目安です。' : '') + '経路に近い順です。気圧は中心の値です。気象庁防災情報XML（地上実況図・地上予想図）から作成しました。予想図には、移動の記載がありません。位置は、経路のいちばん近い所から見た方角と距離です。'));
 }
 
 // What the upper-air charts and the figures say together. Documents made before this have neither.
