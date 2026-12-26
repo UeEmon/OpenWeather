@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import aloft, mapsvg, point, taf
+from . import aloft, mapsvg, point, sky, taf
 from .collector import USER_AGENT
 from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
@@ -145,14 +145,15 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
         surface = surface_map(now, middle, get)
     except (OSError, ValueError, KeyError):
         surface = []
-    chart('surface-now', '地上天気図（実況）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、今の位置',
-          'どの高・低気圧や前線が飛行に影響するかをつかみ、他の図を読む前提にします。', surface[:1], '今の気圧配置をつかむため', now, None)
+    chart('surface-now', '地上天気図（実況）', 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線、等圧線の、今の位置',
+          'どの高・低気圧や前線が飛行に影響するか、経路で等圧線が混んでいるかをつかみ、他の図を読む前提にします。', surface[:1], '今の気圧配置をつかむため', now, None)
     for ending, words, middle_of, _, _ in trips:
-        later = sorted(surface[1:], key=lambda c: abs(c[2] - middle_of))
-        if not later or abs(later[0][2] - middle_of) >= abs(surface[0][2] - middle_of):
+        later = sorted((c for c in surface[1:] if c[2] > surface[0][2]), key=lambda c: abs(c[2] - middle_of))
+        if not later:
             continue
-        chart('surface-forecast' + ending, '地上天気図（予想）' + words, 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線の、予想位置',
-              '実況の図と見比べ、前線や低気圧がどちらへどれだけ動くかを見ます。', later[:1], '飛行時刻には、実況より予想図のほうが近いため', middle_of, None)
+        nearer = abs(later[0][2] - middle_of) < abs(surface[0][2] - middle_of)
+        chart('surface-forecast' + ending, '地上天気図（予想）' + words, 'observe', 'standard', BOSAI + 'weather_map/', '高・低気圧と前線、等圧線の、予想位置',
+              '実況の図と見比べ、高・低気圧と前線がどちらへどれだけ動くか、等圧線の間隔が狭まるか広がるかを見ます。', later[:1], '飛行時刻には、実況より予想図のほうが近いため' if nearer else '実況の図と見比べ、これからの変化をつかむため', middle_of, None)
     chart('discussion', '短期予報解説資料', 'observe', 'standard', 'https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', '気象庁の予報官による、実況の着目点と予想の根拠',
           '低気圧・前線・上空の寒気の動きと、注意する時間帯を文章でつかみます。一般の天気予報向けの資料です。',
           [('https://www.data.jma.go.jp/yoho/data/jishin/kaisetsu_tanki_latest.pdf', None, None)], '図の読み方を、予報官の説明と合わせるため', now, 'text')
@@ -160,7 +161,7 @@ def plan(bundle, now, get=http_get, everything=False, extra=()):
                 'what': '雲の広がりと雲頂の高さ。濃淡は雲頂の温度を表す', 'how': '最も明るい所は高層の雲か積乱雲、次に明るい所は中層の雲、暗い所は低層の雲です。薄い高層の雲は中層の雲と間違えやすく、霧と層雲は赤外画像だけでは見つけにくいため、電文の雲の高さと比べます（気象庁「気象衛星画像の解析と利用」による見方）。',
                 'why': '経路にかかる雲域を見るため', 'target': now, 'tiles': 'satellite'})
     out.append({'id': 'chart:radar', 'name': 'レーダー 降水の強さ', 'group': 'observe', 'level': 'standard', 'page': BOSAI + 'nowc/',
-                'what': '今の降水の強さと場所', 'how': '経路と空港の周りの強い降水を、避ける範囲として確かめます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
+                'what': '今の降水の強さと場所、経路との位置', 'how': '経路と空港の周りの降水の強さと広がりを見て、1時間後の予想と比べ、飛行する時刻に経路へかかるか、離れるかを考えます。', 'why': '経路と空港の降水を見るため', 'target': now, 'tiles': 'radar'})
 
     # The upper air explains the rest, so these are read for every flight, whatever its altitude.
     reason = '谷・ジェット気流・寒気・前線帯の位置と動きを解析するため'
@@ -320,6 +321,11 @@ def tile_chart(chart, bundle, path, get):
             reading = point.read_radar(where, layers[-1][1], lambda url: get(url)[0])
         except (OSError, ValueError, subprocess.SubprocessError) as exc:  # the picture itself is good
             logging.warning('radar at %s failed: %s', chart['id'], type(exc).__name__)
+    elif not where:
+        try:
+            reading = sky.read(chart['tiles'], bundle, t, lambda url: get(url)[0], BOSAI)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            logging.warning('%s along the route failed: %s', chart['id'], type(exc).__name__)
     return valid, valid, mapsvg.GSI in used, reading
 
 

@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import unittest
@@ -100,6 +101,20 @@ class Charts(unittest.TestCase):
         self.assertTrue({'low-fbtk', 'low-fbsn'} <= set(low))
         self.assertTrue({'section', 'low-fbtk'} <= set(both))
         self.assertTrue({'surface-now', 'discussion', 'satellite', 'radar', 'sigwx', 'aerodrome-RJTT', 'aerodrome-RJSK'} <= set(high) & set(low))
+
+    def test_a_forecast_chart_always_stands_beside_the_analysis(self):
+        name = '{}_0_Z__C_010000_{}_MET_CHT_JCIspas.png'
+        listing = json.dumps({'near': {'now': [name.format('20261222023000', '20261222000000')], 'ft24': [name.format('20261221190000', '20261221120000')], 'ft48': [name.format('20261221200000', '20261221120000')]}}).encode()
+
+        def get(url):
+            if url.endswith('weather_map/data/list.json'):
+                return listing, None
+            raise OSError(url)
+        for hours, why in ((0, 'これからの変化'), (7, '予想図のほうが近い')):  # the forecast is for 12 UTC
+            with self.subTest(hours=hours):
+                found = {c['id']: c for c in charts.plan(bundle(etd=iso(22, 4 + hours, 50), eta=iso(22, 6 + hours)), at(22, 4), get)}
+                self.assertEqual(found['chart:surface-forecast']['candidates'][0][2], at(22, 12))
+                self.assertIn(why, found['chart:surface-forecast']['why'])
 
     def test_helicopter_without_an_altitude_gets_the_low_level_charts(self):
         ids = self.ids(altitude_ft=None, aircraft='helicopter')
