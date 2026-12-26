@@ -202,7 +202,7 @@ class Documents:
 
     def file(self, did, name):
         folder = self.folder(did)
-        path = folder / name if folder and (name == 'video.mp4' or FILE_NAME.match(name)) else None
+        path = folder / name if folder and (name in ('video.mp4', 'package.zip') or FILE_NAME.match(name)) else None
         return path if path and path.is_file() else None
 
     def enqueue(self, job):

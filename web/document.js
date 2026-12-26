@@ -1,6 +1,7 @@
 import {$, el, api, about, cost, forecast, usageRows, web, link, clock, level, failure, header, icao, passage, sound} from './common.js';
 import {rate, rated} from './rate.js';
 import {tafBox} from './taf.js';
+import {packer} from './paper.js';
 import {GUIDES, face, onDuty, signed} from './guides.js';
 
 header('/');
@@ -315,7 +316,7 @@ function spent(used) {
   if (!rows.length) return null;
   const again = rows.filter(([key]) => key.startsWith('briefing_document/')).reduce((sum, [, u]) => sum + u.calls, 0) - 1;
   const total = rows.reduce((sum, [, u]) => ({usd: sum.usd + u.usd, unknown: sum.unknown + u.unknown}), {usd: 0, unknown: 0});
-  return el('details', {}, el('summary', {}, `かかった費用　${cost(total, dollar)}`), again >= 0 && el('p', {}, again ? `指摘を受けた書き直し: ${again}回` : '指摘を受けた書き直し: なし'), usageRows(used, dollar),
+  return el('details', {class: 'spent'}, el('summary', {}, `かかった費用　${cost(total, dollar)}`), again >= 0 && el('p', {}, again ? `指摘を受けた書き直し: ${again}回` : '指摘を受けた書き直し: なし'), usageRows(used, dollar),
     el('p', {class: 'muted'}, `トークンは各社が返した数、金額は公表の単価から計算したものです（1ドル${dollar}円）。請求の額とは少し違うことがあります。`, el('a', {href: '/usage'}, '月ごとの費用を見る')));
 }
 
@@ -525,7 +526,7 @@ function render(status) {
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
       left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), trialBox(status.trial), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
-    status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・印刷・削除'), film(status.video),
+    status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・保存・印刷・削除'), film(status.video), packer(id, page),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
     highsAndLows(),
     el('section', {class: 'sheet', id: 'airports'}, el('h2', {style: 'margin-bottom:14px'}, '空港の実況と予報'), Object.keys(doc.airports).map(airport), el('p', {class: 'muted', style: 'margin-top:16px'}, american() ? 'この資料は、VMC・IMCの表示に直す前に作ったものです。VFR・MVFR・IFR・LIFRは米国FAAの区分で、日本のVMC・IMCの判定ではありません。'

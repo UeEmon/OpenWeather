@@ -1,0 +1,10 @@
+/* The printed document as a PDF: web/style.css in its print form, and what WeasyPrint needs beside it. */
+@page{size:A4;margin:14mm 13mm 16mm;@bottom-left{content:string(flight);font:8pt "Noto Sans CJK JP","IPAGothic";color:#4c626d}@bottom-right{content:counter(page) " / " counter(pages);font:8pt "Noto Sans CJK JP","IPAGothic";color:#4c626d}}
+body{font-size:10pt;line-height:1.65}
+.flight h1{font-size:20pt;string-set:flight content()}
+h2{border-bottom:1.5pt solid #0b5f73;padding-bottom:3pt;font-size:14pt}
+h2,h3,h4,.fold{break-after:avoid}
+.fold{font-weight:700;color:#0b5f73;margin-top:8pt}
+.raw,.passage blockquote{break-inside:auto}
+/* the charts large enough to read */
+#charts .charts{display:block}#charts .chart{margin-top:14pt}#charts .chart img{width:auto;height:auto;max-width:100%;max-height:165mm;margin:auto}
