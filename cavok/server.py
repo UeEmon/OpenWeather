@@ -193,10 +193,10 @@ def handler(app):
                 if pack and self.mine(pack[1]):
                     return self.pack(pack[1], body.get('html') if isinstance(body, dict) else None)
                 if path == '/api/estimate':
-                    plan, ai, film, fund, free = app.documents.wishes(body, self.user['id'], strict=False)
-                    with providers.paid_by(self.user['id'], fund and fund['sponsor']):
-                        guessed = app.documents.book.estimate(ai, plan, self.user['id'], film)
-                    return self.json(200, {**guessed, 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None})
+                    return self.json(200, app.documents.preview(body, self.user['id'], strict=False))
+                if path == '/api/preview':  # a whole plan, just before it is ordered
+                    planned = isinstance(body, dict) and 'brief_at' in body
+                    return self.json(200, (app.schedule if planned else app.documents).preview(body, self.user['id']))
                 if m := re.fullmatch(r'/api/sponsors/(claim|prove|forget|come|leave)', path):
                     {'claim': lambda: app.sponsors.claim(self.user['id'], body), 'prove': lambda: app.sponsors.prove(self.user['id']), 'forget': lambda: app.sponsors.forget(self.user['id']),
                      'come': lambda: app.sponsors.come(self.user['id']), 'leave': lambda: app.documents.leave(self.user['id'])}[m[1]]()
