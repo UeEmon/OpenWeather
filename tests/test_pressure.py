@@ -93,14 +93,14 @@ class Pressure(unittest.TestCase):
         self.assertEqual([c['forecast'] for c, _ in told], [False, True])
         said = [t for _, sentences in told for t in sentences]
         self.assertEqual(said, ['12/22 06:00 JSTの地上天気図では、日本海中部に、中心の気圧が1004hPaの低気圧があり、東へゆっくり進んでいます。',
-                                '12/22 21:00 JSTの予想図までの変化です。', '日本海中部の低気圧は、約15時間で東南東へ約700km進んで三陸沖に移る予想です。中心の気圧は、8hPa下がって996hPaになる予想です。'])
+                                '12/22 21:00 JSTの予想図までの変化です。', '日本海中部の低気圧は、約15時間で東南東へ約700km進んで三陸沖に移る見込みです。中心の気圧は、8hPa下がって996hPaになる見込みです。'])
         moving = '千島近海に、中心の気圧が972hPaの低気圧があり、北東へ30ktで進んでいます。'
         self.assertEqual(speech.spoken(moving), 'チシマ近海に、中心の気圧がキュウヒャクナナジュウニヘクトパスカルの低気圧があり、北東へサンジュウノットで進んでいます。')
         self.assertEqual(script.tokenised({'id': 'w', 'plain': [moving], 'notes': []})[0], ['千島近海に、中心の気圧が{{w_1}}の低気圧があり、北東へ{{w_2}}で進んでいます。'])
 
     def test_no_centre_that_matters_is_told(self):
         fact = pressure.fact([([(26.2, 127.6), (24.8, 125.3)], MORNING)], web)
-        self.assertEqual([s for _, s in pressure.told({'facts': [fact]})], [['12/22 06:00 JSTの地上天気図では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。'], ['12/22 21:00 JSTの予想図では、経路の近くに、高気圧と低気圧の中心と前線はありません。']])
+        self.assertEqual([s for _, s in pressure.told({'facts': [fact]})], [['12/22 06:00 JSTの地上天気図では、この飛行に影響する範囲に、高気圧と低気圧の中心はありません。'], ['12/22 21:00 JSTの予想図では、経路の近くに、高気圧と低気圧の中心と前線はない見込みです。']])
 
     def charts(self, now, ahead, at=EVENING, route=ROUTE):
         """The fact and the sentences for these parts of the analysis and of the chart 15 hours later."""
@@ -148,12 +148,12 @@ class Pressure(unittest.TestCase):
     def test_isobars_that_close_up_until_the_forecast_are_told(self):
         lines = lambda step: [drawn('等圧線', [(lat / 4, 130 + n * step) for lat in range(120, 180)], 1020 - 4 * n) for n in range(int(20 / step))]
         fact = self.charts(lines(4), lines(2))
-        self.assertTrue(all('狭まり、気圧の傾きが強まります' in g['text'] for g in fact['changes'][0]['gradient']), fact['changes'])
+        self.assertTrue(all('狭まり、気圧の傾きが強まる見込みです' in g['text'] for g in fact['changes'][0]['gradient']), fact['changes'])
         self.assertIn('等圧線の間隔は', ''.join(t for _, said in pressure.told({'facts': [fact]}, 1, 1) for t in said))
 
     def test_what_has_no_counterpart_is_not_called_the_same(self):
         fact = self.charts([system('高気圧', '+38.00+138.00', '', '', '', 1030)], [system('低気圧', '+38.00+138.00', '', '', '', 1000)])
-        self.assertEqual([c['text'] for c in fact['changes'][0]['systems']], ['日本海中部の高気圧（1030hPa）は、予想図に対応する中心がありません。', '予想図では、日本海中部に低気圧（1000hPa）があります。実況図に対応する中心はありません。'])
+        self.assertEqual([c['text'] for c in fact['changes'][0]['systems']], ['日本海中部の高気圧（1030hPa）は、予想図に対応する中心がありません。', '予想図では、日本海中部に低気圧（1000hPa）がある見込みです。実況図に対応する中心はありません。'])
 
     def test_the_passages_follow_the_fronts_near_the_route(self):
         class Library:

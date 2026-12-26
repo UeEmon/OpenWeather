@@ -344,7 +344,7 @@ function chart(c) {
   return el('figure', {class: 'chart', id: c.id.replace(':', '-')},
     c.available && el('button', {type: 'button', onclick: () => zoom(c), 'aria-label': c.name + 'を大きく見る'}, el('img', {src: base + c.file, alt: '', loading: 'lazy'})),
     el('figcaption', {}, el('h4', {}, c.name), c.available ? el('p', {class: 'time'}, shown(c), el('em', {}, gap(c))) : el('p', {class: 'muted'}, c.note),
-      read && [text(read.finding), el('p', {}, el('b', {}, 'この飛行では　'), read.impact), judge('chart-' + c.id)],
+      read && [text(read.finding), read.impact && el('p', {}, el('b', {}, 'この飛行では　'), read.impact), judge('chart-' + c.id)],
       read ? el('details', {}, el('summary', {}, '図の読み方'), el('p', {class: 'muted'}, `${c.what}。${c.how}`)) : [el('p', {}, c.what), el('p', {class: 'muted'}, c.how)],
       el('p', {class: 'credit'}, link(c.page, '提供元で見る'), `　${c.credit}`)));
 }
