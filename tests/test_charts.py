@@ -137,6 +137,37 @@ class Charts(unittest.TestCase):
         self.assertIsNone(charts.settle(chart, at(21, 3), at(22, 0), at(22, 6)))
         self.assertIsNone(charts.settle(chart, None, at(22, 0), at(22, 6)))
 
+    def test_the_ai_is_told_what_the_printed_dates_mean(self):
+        of = lambda cid, base, valid, **more: charts.printed({'id': 'chart:' + cid, 'issued': base, 'valid': valid, **more})
+        surface = of('surface-forecast', at(22, 0), at(23, 0))
+        self.assertIn('（23日09時）は日本時間', surface)
+        self.assertNotIn('UTC', surface)
+        self.assertIn('220600UTC＝日本時間 12/22 15:00', of('sigwx', at(22, 0) + 900, at(22, 6)))
+        for ahead, side, left, right in ((12, '左', '221200UTC＝日本時間 12/22 21:00', '230000UTC＝日本時間 12/23 09:00'), (24, '右', '221200UTC', '230000UTC'), (36, '左', '231200UTC', '240000UTC'), (48, '右', '231200UTC', '240000UTC')):
+            told = of('forecast-500-return', at(22, 0), at(22, 0) + ahead * 3600)
+            self.assertLess(told.index('左の列は'), told.index(left))
+            self.assertLess(told.index('右の列は'), told.index(right))
+            self.assertTrue(told.endswith(f'対象時刻の図は{side}の列。'))
+        for nothing in (of('radar', at(22, 0), at(22, 0)), of('discussion', at(22, 0), None), of('spot-stop1-low', at(22, 0), at(22, 6), spot={'lat': 35})):
+            self.assertEqual(nothing, '')
+
+    def test_a_document_is_dated_as_its_heading_says(self):
+        self.assertEqual(charts.told_issue('短期予報解説資料1 ２０２６年１２月２６日１５時４０分発表\n気象庁'), at(26, 6) + 2400)
+        self.assertEqual(charts.told_issue('２０２６年１２月２６日１６時発表'), at(26, 7))
+        self.assertIsNone(charts.told_issue('日付なし'))
+        self.assertIsNone(charts.told_issue('２０２６年１３月２６日１５時発表'))
+
+        def get(url):
+            return (b'%PDF' if 'kaisetsu' in url else png()), at(22, 7) + 60
+        b = bundle()
+        planned = [c for c in charts.plan(b, at(22, 8), offline) if c['id'] in ('chart:discussion', 'chart:aerodrome-RJTT')]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(charts, 'to_png'), mock.patch.object(charts, 'drawing'), \
+                mock.patch.object(charts, 'pdf_text', return_value='２０２６年１２月２２日１５時４０分発表'):
+            found = {c['id']: c for c in charts.collect(planned, b, Path(folder), get)}
+        self.assertEqual(charts.when(found['chart:discussion']), '発表 12/22 15:40 JST')
+        self.assertEqual(found['chart:discussion']['issued'], at(22, 7) + 60)  # compared with the file on the server later
+        self.assertEqual(charts.when(found['chart:aerodrome-RJTT']), '気象庁の更新 12/22 16:01 JST')
+
     def test_fetch_falls_back_and_says_what_is_missing(self):
         def get(url):
             if 'fxjp106_00' in url:

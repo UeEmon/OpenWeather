@@ -30,7 +30,7 @@ function zoom(chart) {
 $('[data-close]', viewer).onclick = () => viewer.close();
 $('[data-size]', viewer).onclick = event => { event.target.textContent = $('.view', viewer).classList.toggle('large') ? '全体' : '拡大'; };
 
-const shown = c => c.valid_jst ? `対象 ${c.valid_jst}` : c.issued_jst ? `発表 ${c.issued_jst}` : '';
+const shown = c => c.valid_jst ? `対象 ${c.valid_jst}` : c.issued_jst ? `${c.by_file ? '気象庁の更新' : '発表'} ${c.issued_jst}` : '';
 const gap = c => c.gap_hours === null || c.gap_hours === undefined || Math.abs(c.gap_hours) < 1 ? '' : `（飛行の時刻より${Math.abs(c.gap_hours)}時間${c.gap_hours < 0 ? '前' : '後'}）`;
 
 // The label of a source id, and what a tap on it opens. An id that is not in the data gives nothing.
