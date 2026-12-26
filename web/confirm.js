@@ -34,7 +34,17 @@ function ready(e) {
 }
 
 // Sentences that the person should read before ordering; none, and nothing is shown.
-const cautions = e => [
+const KINDS = {jet: 'ジェット機', turboprop: 'ターボプロップ機', piston: 'ピストン機'};
+// Without an altitude CAVOK recommends one, and along airways only, because it needs their MEA.
+function open(order) {
+  const ways = [['往路', order], ...(order.return ? [['復路', order.return]] : [])].filter(([, way]) => !way.altitude_ft);
+  if (!ways.length) return null;
+  const which = order.return ? ways.map(([name]) => name).join('と') + 'の' : '', kind = KINDS[order.performance];
+  return `${which}巡航高度が未入力です。${kind ? kind + 'として、' : ''}推奨の高度を選んで資料を作ります。`
+    + (ways.some(([, way]) => !way.waypoints?.some(p => p.via)) ? '航空路を使わない経路では、MEAが分からないため選べません。' : '');
+}
+const cautions = (e, order) => [
+  open(order),
   e.planned?.late && '予定時刻までの時間が短いため、資料が間に合わないことがあります。',
   !e.planned && e.time.wait[1] > 0 && 'ほかの資料か動画を作っているため、その待ち時間を含めています。'].filter(Boolean);
 
@@ -43,7 +53,7 @@ export async function confirmed(order) {
   const ask = () => api('preview', order), first = await ask();
   const none = order.ai.writer === 'none', cheap = Boolean(order.cheap), body = el('div', {class: 'stack'});
   const show = e => body.replaceChildren(el('dl', {}, line('費用見積もり', price(e, Boolean(order.video), cheap)), ready(e), briefer(order.guide)),
-    ...cautions(e).map(text => el('p', {class: 'notice'}, text)),
+    ...cautions(e, order).map(text => el('p', {class: 'notice'}, text)),
     ...basis(e, {none, twice: 'brief_at' in order && !cheap && !none, cheap}),
     el('p', {class: 'muted'}, e.planned ? (e.planned.late ? '完了予定は、今から作った場合の目安です。' : '完了予定は、ブリーフィングの5分前までにできるように作り始めるときの目安です。') : e.time.from ? `完了予定は、直近${e.time.from}件の作成時間から出した目安です。` : '完了予定は、作成時間の実績が少ないため、標準的な時間から出した目安です。'));
   const box = el('dialog', {class: 'order', 'aria-labelledby': 'order-title'}, el('div', {class: 'stack'},
