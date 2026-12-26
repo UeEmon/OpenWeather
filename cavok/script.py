@@ -13,7 +13,7 @@ from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
 from .guides import GREETINGS, tone
 
-LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（約4分）'}
+LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（4〜5分）'}
 CHARS_PER_SECOND = 6.5
 PLACES_SHOWN = 3  # on one slide
 NOTAMS_TOLD = {'short': 2, 'standard': 3}  # at one aerodrome
@@ -40,7 +40,7 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - 降水・乱気流・着氷の強さは、材料のとおり「弱」「並」「強」で言う（弱のしゅう雨、並の乱気流、強の着氷）。「弱い」「中程度」「強い」「激しい」と言い換えない。材料にない強さを足さない。
 - 天気図の章には、実況図と予想図が並んで映る。どちらの図のことかが分かるように、「実況図では」「予想図では」と、時刻を添えて言う。雲と降水の章では、衛星画像とレーダーを同じように言い分ける。画面に出ていない図を「この図」のように言わない。
 - 雲と降水の章では、今の雲と降水だけでなく、飛行ルートのどの区間にかかるか、出発から到着までにどう動くか、どの高度・どの段階で影響し得るかまで言う。材料の解説（notes）にある影響を省かない。
-- 上空の気圧配置と悪天の解析の章では、ジェット気流・気圧の谷・寒気が経路のどこにあり、どう動くか、乱気流・着氷・対流雲・霧がどの高度・どの区間・どの段階で起こり得るかを、材料の解説（notes）から選んで言う。初めて出る専門の言葉には、短い説明を添える。
+- 上空の気圧配置、湿った域と寒気、悪天の解析の章では、ジェット気流・気圧の谷と尾根・寒気・湿った域が経路のどこにあり、どう動くか、乱気流・着氷・対流雲・霧がどの高度・どの区間・どの段階で起こり得るかを、材料の解説（notes）から選んで言う。初めて出る専門の言葉には、短い説明を添える。
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
@@ -242,7 +242,7 @@ def chapters(document, length):
     notices = notams(document, NOTAMS_TOLD[length])
     warned = warnings(document, WARNINGS_TOLD[length])
     fuller = notices or warned  # one more chapter, so that the others are shorter
-    above, over = overhead.told(document), overhead.pictures(document)
+    above, (over, masses) = overhead.told(document), overhead.pictures(document)
     deep = above['hazards'] and not (short and fuller)  # a short video with notices has no room for a chapter of its own
     trim = lambda seconds, less: seconds - less if deep else seconds  # the chapters of the upper air take their time from the others
     add('overview', 'overview', '全体の見通し', (14 if fuller else 16) if short else 24,
@@ -261,11 +261,13 @@ def chapters(document, length):
         add('sky', 'weather', '雲と降水', ((10 if fuller else trim(12, 2)) if rain else 8 if fuller else 10) if short else trim(28 if fuller else 40, 4 if fuller else 10) if rain else 24, rain or [dated(c) for c in clouds], explained(clouds) + ([study['sky']['text']] if study.get('sky') else []), charts=clouds)
     kept = [t for t in (above['overview'], *([] if short else above['aloft'])) if t]
     if deep and not short and (above['aloft'] or above['overview']) and over:
-        add('aloft', 'weather', '上空の気圧配置', 26, [worded(t) for t in kept], [worded(t) for t in above['aloft_notes']], charts=over)
+        add('aloft', 'weather', '上空の気圧配置', 20, [worded(t) for t in kept], [worded(t) for t in above['aloft_notes']], charts=over)
+    if deep and not short and above['air'] and masses:
+        add('air', 'weather', '湿った域と寒気', 20, [worded(t) for t in above['air']], [worded(t) for t in above['air_notes']], charts=masses)
     if deep:
         first = [f"{overhead.HAZARDS[k]}については、{t}" for k, (t, _) in above['hazards'].items()]
         add('hazards', 'hazards', '上空と悪天' if short else '悪天の解析', 14 if short else 32, [worded(t) for t in ([above['overview'], *first] if short else [*first, above['sure']]) if t],
-            [worded(t) for t in ([*above['aloft_notes'], *above['hazard_notes']] if short else above['hazard_notes'])], parts={k: worded(t) for k, (_, t) in above['hazards'].items()}, chart=overhead.hazard_chart(document))
+            [worded(t) for t in ([*above['aloft_notes'], *above['air_notes'], *above['hazard_notes']] if short else above['hazard_notes'])], parts={k: worded(t) for k, (_, t) in above['hazards'].items()}, chart=overhead.hazard_chart(document))
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:

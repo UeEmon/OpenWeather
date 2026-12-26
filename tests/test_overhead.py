@@ -19,7 +19,7 @@ def profile(shear=8, rh=90, showalter=4):
 
 def pattern(trough=135, jet=36):
     return {'id': 'pattern', 'type': '', 'available': True, 'along': [{'t500_c': -30, 't500_change_12h': -1}, {'t500_c': -34, 't500_change_12h': -4.5}],
-            'times': [{'time_jst': '12/22 09:00 JST', 'troughs': [{'line': [[46, trough], [30, trough]], 'east_kt': 25}], 'ridges': [], 'jets': [{'line': [[jet, 130], [jet, 150]], 'max_kt': 130}]}]}
+            'times': [{'time_jst': '12/22 09:00 JST', 'troughs': [{'line': [[46, trough], [30, trough]], 'east_kt': 25}], 'ridges': [{'line': [[46, 150], [30, 150]], 'east_kt': 20}], 'cold': [{'level': 500, 'temp_c': -30, 'line': [[37, 130], [37, 150]]}, {'level': 850, 'temp_c': -6, 'line': [[33, 130], [33, 150]]}], 'jets': [{'line': [[jet, 130], [jet, 150]], 'max_kt': 130}]}]}
 
 
 def picture(cid, **more):
@@ -30,16 +30,25 @@ class Overhead(unittest.TestCase):
     def document(self, said=None, **more):
         made = bundle()
         facts = [f for f in made['facts'] if f['id'] not in ('upper', 'pattern', 'ground')] + [{'id': 'upper', 'type': '上空の予報', 'available': True, 'points': [profile(**more)]}, pattern()]
-        charts = [picture('chart:upper-300', near=[{'id': 'chart:upper-300/1', 'name': '300hPa', 'file': 'n.png', 'marked': 'm.png'}]), picture('chart:forecast-vorticity'), picture('chart:sigwx')]
+        charts = [picture('chart:upper-300', near=[{'id': 'chart:upper-300/1', 'name': '300hPa', 'file': 'n.png', 'marked': 'm.png'}]), picture('chart:forecast-vorticity'), picture('chart:forecast-500', near=[{'id': f'chart:forecast-500/{n}', 'name': 'x', 'file': f'{n}.png', 'marked': None} for n in (1, 2)]), picture('chart:sigwx')]
         return {**made, 'corners': AREA, 'facts': facts, 'charts': charts, 'collected_at': '2026-12-22T06:00:00+09:00', 'route_map': {'file': 'x.png', 'credit': ''}, 'result': {**written(made, []), 'study': said, 'by': None}}
 
     def test_the_pattern_is_told_from_the_forecast(self):
         said = ''.join(overhead.aloft(self.document()))
-        for part in ('12/22 09:00 JSTの数値予報', '最大約130ktで', '経路を横切ります', '東へ約25ktで進んでいます', '-34℃から-30℃', '最大4.5℃下がります'):
+        for part in ('12/22 09:00 JSTの数値予報', '最大約130ktで', '経路を横切ります', '気圧の谷は、日本海', '東へ約25ktで進んでいます', '気圧の尾根は、', '東へ約20ktで進んでいます'):
             self.assertIn(part, said)
         self.assertIn('経路の南側、約210NM', overhead.jet(pattern(jet=32)['times'][0]['jets'], AREA))
         self.assertIn('現れていません', overhead.trough(pattern(trough=170)['times'][0]['troughs'], AREA))
         self.assertIn('現れていません', overhead.jet([], AREA))
+
+    def test_the_cold_and_the_moist_air_are_told_from_the_forecast(self):
+        said = ''.join(overhead.air(self.document()))
+        for part in ('500hPaの-30℃の線は、', '経路を横切ります', '850hPaの-6℃の線は、経路の南側', '-34℃から-30℃', '最大4.5℃下がります'):
+            self.assertIn(part, said)
+        points = [{'fraction': f, 'levels': [LEVEL(9900, -8, rh)]} for f, rh in ((0, 40), (.25, 90), (.5, 95), (.75, 30), (1, 90))]
+        document = {**self.document(), 'distance_nm': 400}
+        document['facts'][-2]['points'] = points
+        self.assertEqual(overhead.moist(document), ['700hPaの湿った域（気温と露点の差が3℃未満）は、出発地から約100〜200NMの区間と出発地から約400NMの付近にかかります。'])
 
     def test_the_hazards_are_told_from_the_forecast(self):
         found = overhead.hazards(self.document(shear=14, showalter=-1))
@@ -54,6 +63,7 @@ class Overhead(unittest.TestCase):
     def test_the_study_comes_before_the_figures(self):
         listed = {c['id']: c for c in script.chapters(self.document(study('最初の文です。次の文です。')), 'standard')}
         self.assertEqual([c['file'] for c in listed['aloft']['charts']], ['m.png', 'x.png'])
+        self.assertEqual([c['file'] for c in listed['air']['charts']], ['1.png', '2.png'])
         self.assertIn('乱気流については、最初の文です。', listed['hazards']['plain'])
         self.assertEqual(listed['hazards']['parts']['icing'], '最初の文です。次の文です。')
         self.assertTrue(any('ジェット気流の軸' in n for n in listed['aloft']['notes']))
@@ -63,7 +73,7 @@ class Overhead(unittest.TestCase):
             for length, most in (('short', 120), ('standard', 300)):
                 listed = script.chapters(self.document(said, shear=14), length)
                 self.assertLessEqual(sum(c['seconds'] for c in listed), most)
-                self.assertEqual([c['id'] for c in listed if c['id'] in ('aloft', 'hazards')], ['hazards'] if length == 'short' else ['aloft', 'hazards'])
+                self.assertEqual([c['id'] for c in listed if c['id'] in ('aloft', 'air', 'hazards')], ['hazards'] if length == 'short' else ['aloft', 'air', 'hazards'])
                 self.assertFalse(any('鉛直シアー' in t for c in listed if c['kind'] == 'route' for t in c['plain']))
 
     def test_a_short_video_with_notices_tells_it_with_the_route(self):

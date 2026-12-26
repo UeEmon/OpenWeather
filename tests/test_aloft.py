@@ -64,6 +64,19 @@ class Pattern(unittest.TestCase):
         found = synoptic.pattern_fact([(35.5, 139.8), (39.6, 140.2)], at(22, 5), at(22, 7), flat)
         self.assertEqual([(t['troughs'], t['ridges'], t['jets']) for t in found['times']], [([], [], [])] * 3)
 
+    def test_the_edge_of_the_cold_air(self):
+        field = [[-20 - 1.5 * (lat - 30)] * len(synoptic.LONS) for lat in synoptic.LATS]
+        found = synoptic.isotherms(field, 500, [(35.5, 139.8), (39.6, 140.2)])
+        self.assertEqual([c['temp_c'] for c in found], [-30, -36])
+        self.assertTrue(all(abs(lat - (30 + 10 / 1.5)) < .1 for lat, _ in found[0]['line']), found[0])
+        self.assertEqual(synoptic.isotherms([[18] * len(synoptic.LONS)] * len(synoptic.LATS), 850, [(35, 139), (39, 140)]), [])
+
+    def test_the_lines_of_cold_air_belong_on_the_maps_of_that_level(self):
+        near = {'id': 'chart:forecast-500/1', 'level': None, 'name': '500hPaの気温と700hPaの湿り（T-Tdが3℃未満の域）の予想', 'size': [1000, 800], 'fit': [2740.563, 834.968, -779.818]}
+        facts = [{'id': 'pattern', 'available': True, 'times': [{'time': 5, 'jets': [], 'troughs': [], 'ridges': [], 'cold': [{'level': v, 'temp_c': t, 'line': [[38, 130], [38, 140]]} for v, t in ((500, -30), (850, -6))]}]}]
+        self.assertEqual([(k, t) for k, _, t in aloft.computed(near, {'valid': 5}, facts)], [('isotherm', '計算の-30℃線')])
+        self.assertEqual(aloft.computed({**near, 'name': '500hPaの高度と渦度の予想'}, {'valid': 5}, facts), [])
+
     def test_without_the_forecast_it_says_so(self):
         with self.assertLogs(level='WARNING'):
             self.assertFalse(synoptic.pattern_fact([(35, 139), (39, 140)], at(22, 5), at(22, 7), offline)['available'])

@@ -19,6 +19,8 @@ FIELDS = {'geopotential_height_500hPa': 'z', 'temperature_500hPa': 't5', 'temper
 BEND, JET_KT, REACH = 45, 80, 4  # metres over 10 + 10 degrees that make a trough; what JMA's guide calls a jet; grid steps of 2.5 degrees
 PART = 48  # points in one request; the service refuses longer addresses
 STEP_DEG, KEEP = 6, 3  # how far a line may move between two latitudes; lines of each kind
+ISOTHERM_C, ISOTHERMS = 6, 2  # degrees between the lines of cold air that are considered; how many are kept at a level
+MOIST_C = 3  # JMA's charts shade 700 hPa where the dew point is closer to the temperature than this
 GROUND = {'temperature_2m': 'temp_c', 'dew_point_2m': 'dew_c', 'wind_speed_10m': 'wind_kt', 'wind_gusts_10m': 'gust_kt', 'cape': 'cape', 'lifted_index': 'lifted_index'}
 FOG_SPREAD_C, FOG_WIND_KT = 2, 5  # FAA-H-8083-28B, chapter 18: rare with a larger spread; a stronger wind clears it
 
@@ -75,6 +77,25 @@ def jets(speed):
     return [{'line': [[round(lat, 1), LONS[p[0]]] for p, lat in zip(line, smooth(line))], 'max_kt': round(max(p[2] for p in line))} for line in found[:KEEP]]
 
 
+def isotherms(field, level, route):
+    """The edges of the cold air near the route, from west to east: [{level, temp_c, line}]. Only 0 degrees and colder; north of the line it is colder."""
+    here = [t for t in (inside(field, *p) for p in route) if t is not None]
+    if not here:
+        return []
+    mean, out = sum(here) / len(here), []
+    steps = [ISOTHERM_C * n for n in range(-12, 1)]
+    for wanted in sorted(steps, key=lambda t: abs(t - mean))[:ISOTHERMS]:
+        rows = []
+        for i in range(len(LONS)):
+            column = [row[i] for row in field]
+            at = next((k for k in range(len(LATS) - 1) if column[k] > wanted >= column[k + 1]), None)  # the first from the south
+            rows.append([] if at is None else [(LATS[at] + 4 * (column[at] - wanted) / (column[at] - column[at + 1]), 0)])
+        line = max(linked(rows, STEP_DEG), key=len, default=[])
+        if len(line) > 3 and abs(wanted - mean) <= 1.5 * ISOTHERM_C:
+            out.append({'level': level, 'temp_c': wanted, 'line': [[round(lat, 1), LONS[n]] for n, lat, _ in line]})
+    return out
+
+
 def inside(field, lat, lon):
     """The value at a position between the points of the grid, or None outside it."""
     y, x = (lat - LATS[0]) / 4, (lon - LONS[0]) / 2.5
@@ -109,7 +130,7 @@ def moved(before, after, hours):
 
 
 def pattern_fact(route, etd, eta, get=None, fid='pattern'):
-    """Troughs, ridges and jets at the chart time nearest to the flight and in the day before it, and how the temperature aloft changes along the route."""
+    """Troughs, ridges, jets and the edges of the cold air at the chart time nearest to the flight and in the day before it, and how the temperature aloft changes along the route."""
     fact = {'id': fid, 'type': '上空の気圧配置の計算', 'raw': None,
             'note': 'Open-Meteoの数値予報の格子（緯度4度・経度2.5度）からコードが計算した位置で、1度前後の誤差があります。観測値でも、気象庁の解析でもありません。'}
     last = round((etd + eta) / 2 / (12 * H)) * 12 * H
@@ -123,7 +144,9 @@ def pattern_fact(route, etd, eta, get=None, fid='pattern'):
     except Exception as exc:  # the briefing goes on without this fact and says so
         logging.warning('pattern aloft failed: %s', type(exc).__name__)
         return {**fact, 'available': False, 'note': '谷・尾根・ジェット気流の位置を計算する数値予報を、取得できていません。'}
-    found = [{'time': t, 'time_jst': taf.label(t), 'troughs': bends(grid[t]['z'], 1), 'ridges': bends(grid[t]['z'], -1), 'jets': jets(grid[t]['jet'])} for t in times]
+    way = [geo.along(route, f / 4) for f in range(5)]
+    found = [{'time': t, 'time_jst': taf.label(t), 'troughs': bends(grid[t]['z'], 1), 'ridges': bends(grid[t]['z'], -1), 'jets': jets(grid[t]['jet']),
+              'cold': [*isotherms(grid[t]['t5'], 500, way), *isotherms(grid[t]['t8'], 850, way)]} for t in times]
     for a, b in zip(found, found[1:]):
         moved(a['troughs'], b['troughs'], 12)
         moved(a['ridges'], b['ridges'], 12)

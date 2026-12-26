@@ -35,9 +35,11 @@ def quarter(right, low):
 
 KINDS = {  # what can be marked: (name, line, area or spot, colour)
     'trough': ('気圧の谷', 'line', '#d9480f'), 'ridge': ('気圧の尾根', 'line', '#7a7300'), 'jet': ('ジェット気流の軸', 'line', '#6d28d9'), 'front': ('前線帯', 'line', '#1d4ed8'),
+    'isotherm': ('寒気の等温線', 'line', '#0369a1'),
     'cold': ('寒気', 'spot', '#0369a1'), 'warm': ('暖気', 'spot', '#b91c1c'), 'vorticity': ('正の渦度の中心', 'spot', '#0f766e'), 'vortex': ('寒冷渦・低気圧の中心', 'spot', '#111827'),
     'moist': ('湿った域', 'area', '#15803d'), 'ascent': ('上昇流の域', 'area', '#a16207'), 'descent': ('下降流の域', 'area', '#475569'),
 }
+TEMPERATURE = re.compile(r'(500|850)hPaの(?:高度・)?気温')  # the maps that show the lines of equal temperature of a level
 LEAST = {'line': 2, 'area': 3, 'spot': 1}
 MOST_MARKS, LABEL = 16, 28
 
@@ -189,10 +191,12 @@ def computed(near, chart, facts):
     """[(kind, places, text)] of the lines worked out for this level and time."""
     out, seen = [], []
     for found in (t for f in facts if f['id'].startswith('pattern') and f['available'] for t in f['times']):
-        if near['level'] is None or found['time'] != chart.get('valid') or found in seen:
+        if found['time'] != chart.get('valid') or found in seen:
             continue
         seen.append(found)
-        lines = [('jet', j['line'], f"計算の軸 最大{j['max_kt']}kt") for j in found['jets']] if near['level'] == 300 else [(k, t['line'], text) for k, text in (('trough', '計算の谷'), ('ridge', '計算の尾根')) for t in found[k + 's']]
+        lines = [] if near['level'] is None else [('jet', j['line'], f"計算の軸 最大{j['max_kt']}kt") for j in found['jets']] if near['level'] == 300 else [(k, t['line'], text) for k, text in (('trough', '計算の谷'), ('ridge', '計算の尾根')) for t in found[k + 's']]
+        shows = TEMPERATURE.match(near['name'])
+        lines += [('isotherm', c['line'], f"計算の{c['temp_c']}℃線") for c in found.get('cold', []) if shows and c['level'] == int(shows[1])]
         for kind, line, text in lines:
             places = [spot(near, *p) for p in line if shown(near, *p)]
             if len(places) > 1:

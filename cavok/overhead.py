@@ -8,10 +8,10 @@ import re
 from . import geo, surface, synoptic, upper
 from .flight import feet
 
-ALOFT = ('jet', 'trough', 'thermal', 'moisture', 'change')  # the parts of a study that go with the pattern aloft
+ALOFT, AIR = ('jet', 'trough', 'change'), ('thermal', 'moisture')  # the parts of a study that go with the pattern aloft, and with the cold and the moist air
 HAZARDS = {'turbulence': '乱気流', 'icing': '着氷', 'convection': '対流雲・雷', 'low': '霧・低い雲・低層の風'}
 SHEAR_KT, ICING_C = 12, (-20, 0)  # kt per 1,000 ft that point to turbulence; where supercooled water is likely
-WEST, EAST = 25, 5  # degrees of longitude beside the route in which a trough still matters
+WEST, EAST = 25, 5  # degrees of longitude beside the route in which a trough still matters; a ridge does on both sides
 AXIS_DEG = 1  # how well the axis of a jet is known, in degrees of latitude
 
 
@@ -19,38 +19,70 @@ def fact(document, fid):
     return next((f for f in document['facts'] if f['id'] == fid and f['available']), None)
 
 
+def lies(line, route):
+    """(degrees of latitude, words): how a line from west to east lies to the route, or None when it does not reach there."""
+    across = [(-lon, lat) for lat, lon in line]  # lon_at() wants its first figure to fall
+    gaps = [(p[0] - lat, p) for p in route if (lat := synoptic.lon_at(across, -p[1])) is not None]
+    if not gaps:
+        return None
+    close, point = min(gaps, key=lambda g: abs(g[0]))
+    if min(g for g, _ in gaps) < 0 < max(g for g, _ in gaps):
+        return 0, f'{surface.place(*point)}で経路を横切ります'
+    return abs(close), '経路のほぼ真上にあります' if abs(close) <= AXIS_DEG else f"経路の{'南' if close > 0 else '北'}側、約{10 * round(abs(close) * 6)}NMにあります"
+
+
 def jet(axes, route):
     """How the nearest jet stream lies to the route."""
-    best = None
-    for axis in axes:
-        across = [(-lon, lat) for lat, lon in axis['line']]  # lon_at() wants its first figure to fall
-        gaps = [(p[0] - lat, p) for p in route if (lat := synoptic.lon_at(across, -p[1])) is not None]
-        if gaps and (best is None or min(abs(g) for g, _ in gaps) < min(abs(g) for g, _ in best[1])):
-            best = axis, gaps
-    if not best:
+    found = [(at, axis) for axis in axes if (at := lies(axis['line'], route))]
+    if not found:
         return '300hPaで80kt以上のジェット気流の軸は、経路の近くに現れていません。'
-    axis, gaps = best
-    close, point = min(gaps, key=lambda g: abs(g[0]))
-    crossed = min(g for g, _ in gaps) < 0 < max(g for g, _ in gaps)
-    where = '経路を横切ります' if crossed else '経路のほぼ真上にあります' if abs(close) <= AXIS_DEG else f"経路の{'南' if close > 0 else '北'}側、約{10 * round(abs(close) * 6)}NMにあります"
-    return f"300hPaのジェット気流の軸は、最大約{axis['max_kt']}ktで、{surface.place(*point) + 'で' if crossed else ''}{where}。"
+    (_, where), axis = min(found, key=lambda f: f[0][0])
+    return f"300hPaのジェット気流の軸は、最大約{axis['max_kt']}ktで、{where}。"
 
 
-def trough(lines, route):
-    """The trough nearest to the route, where it lies at the latitude of the route."""
+def cold(lines, route):
+    """Where the edge of the cold air lies at each level: the nearest line of equal temperature."""
+    out = []
+    for level in (500, 850):
+        found = [(at, c) for c in lines if c['level'] == level and (at := lies(c['line'], route))]
+        if found:
+            (_, where), c = min(found, key=lambda f: f[0][0])
+            out.append(f"{level}hPaの{c['temp_c']}℃の線は、{where}。")
+    return [*out, '線の北側ほど、冷たい空気です。'] if out else []
+
+
+def moist(document):
+    """The parts of the route under moist air at 700 hPa, where JMA's charts are shaded."""
+    profile = fact(document, 'upper')
+    seen = [(p['fraction'], l['temp_c'] - upper.dew_point(l['temp_c'], l['rh']) < synoptic.MOIST_C) for p in (profile or {}).get('points', []) for l in p['levels'] if l['hpa'] == 700]
+    if len(seen) < 2:
+        return []
+    spans, whole = [], document['distance_nm']
+    for i, (f, wet) in enumerate(seen):
+        if wet and i and seen[i - 1][1]:
+            spans[-1][1] = f
+        elif wet:
+            spans.append([f, f])
+    miles = lambda f: 10 * round(f * whole / 10)
+    where = ['経路の全体' if a == 0 and b == 1 else f'出発地から約{miles(a):,}NMの付近' if a == b else f'出発地から約{miles(a):,}〜{miles(b):,}NMの区間' for a, b in spans]
+    return [f'700hPaの湿った域（気温と露点の差が{synoptic.MOIST_C}℃未満）は、' + (f"{'と'.join(where)}にかかります。" if spans else '経路にかかっていません。')]
+
+
+def trough(lines, route, name='気圧の谷', east=EAST):
+    """The trough, or the ridge, nearest to the route, where it lies at the latitude of the route."""
     lats, lons = sorted(p[0] for p in route), [p[1] for p in route]
     found = []
     for t in lines:
         ends = t['line'][-1][0], t['line'][0][0]
         lat = max(ends[0], min(ends[1], lats[len(lats) // 2]))
         lon = synoptic.lon_at(t['line'], lat)
-        if lon is not None and min(lons) - WEST <= lon <= max(lons) + EAST:
+        if lon is not None and min(lons) - WEST <= lon <= max(lons) + east:
             found.append((max(0, min(lons) - lon, lon - max(lons)), lat, lon, t))
     if not found:
-        return '500hPaの気圧の谷は、経路の近くにはっきり現れていません。'
+        return f'500hPaの{name}は、経路の近くにはっきり現れていません。'
     _, lat, lon, t = min(found, key=lambda f: f[:3])
     speed = t.get('east_kt')
-    return f"500hPaの気圧の谷は、{surface.place(lat, lon)}を通り、" + ('あります。' if speed is None else f'東へ約{speed}ktで進んでいます。' if speed >= 3 else 'ほとんど動いていません。')
+    return f"500hPaの{name}は、{surface.place(lat, lon)}を通り、" + ('あります。' if speed is None else f'東へ約{speed}ktで進んでいます。' if speed >= 3 else 'ほとんど動いていません。')
 
 
 def aloft(document):
@@ -58,12 +90,20 @@ def aloft(document):
     pattern, route = fact(document, 'pattern'), geo.densify([tuple(p) for p in document['corners']], 50)
     if not pattern:
         return []
-    last, along = pattern['times'][-1], pattern['along']
-    out = [f"{last['time_jst']}の数値予報からの計算です。", jet(last['jets'], route), trough(last['troughs'], route)]
+    last = pattern['times'][-1]
+    return [f"{last['time_jst']}の数値予報からの計算です。", jet(last['jets'], route), trough(last['troughs'], route), trough(last['ridges'], route, '気圧の尾根', WEST)]
+
+
+def air(document):
+    """The cold and the moist air on the route from the numerical forecast, in sentences."""
+    pattern, route, out = fact(document, 'pattern'), geo.densify([tuple(p) for p in document['corners']], 50), []
+    along = pattern['along'] if pattern else []
+    if pattern:
+        out += cold(pattern['times'][-1].get('cold', []), route)
     if along:
         temps, change = sorted(p['t500_c'] for p in along), max((p['t500_change_12h'] for p in along), key=abs)
         out.append(f"経路の500hPaの気温は、{f'{temps[0]}℃' if temps[0] == temps[-1] else f'{temps[0]}℃から{temps[-1]}℃'}です。" + (f"12時間で、最大{abs(change):g}℃{'下がります' if change < 0 else '上がります'}。" if abs(change) >= 1 else ''))
-    return out
+    return out + moist(document)
 
 
 def turbulence(points):
@@ -111,25 +151,27 @@ def opening(text, most=1):
 
 
 def told(document):
-    """{'overview', 'aloft': [sentences], 'aloft_notes', 'hazards': {part: (opening, whole text)}, 'hazard_notes'}: what there is to tell of the two chapters."""
+    """{'overview', 'aloft': [sentences], 'aloft_notes', 'air', 'air_notes', 'hazards': {part: (opening, whole text)}, 'hazard_notes'}: what there is to tell of the two chapters."""
     study = document['result'].get('study') or {}
     text = lambda key: ((study.get(key) or {}).get('text') or '').strip()
-    computed, above = hazards(document), aloft(document)
+    computed, above, masses = hazards(document), aloft(document), air(document)
     parts = {k: (opening(text(k)), text(k)) if text(k) else (computed[k], computed[k]) for k in HAZARDS if text(k) or k in computed}
-    written = [text(k) for k in ALOFT if text(k)]
-    return {'overview': opening(study.get('overview') or '', 2), 'aloft': [opening(t) for t in written] or above, 'aloft_notes': written and written + above,
+    written, more = ([text(k) for k in keys if text(k)] for keys in (ALOFT, AIR))
+    first = [opening(text(k), 2 if k == 'trough' else 1) for k in ALOFT if text(k)]  # the ridge comes after the trough
+    return {'overview': opening(study.get('overview') or '', 2), 'aloft': first or above, 'aloft_notes': written and written + above, 'air': [opening(t) for t in more] or masses, 'air_notes': more and more + masses,
             'hazards': parts, 'hazard_notes': [f'{HAZARDS[k]}: {t}' for k, (_, t) in parts.items() if text(k)] + ([f"確からしさ: {text('agreement')}"] if text('agreement') else []),
             'sure': opening(text('agreement'))}
 
 
 def pictures(document):
-    """At most two charts of the pattern aloft: the close-ups of the jet stream and of the troughs, with the lines drawn on them."""
+    """(charts of the pattern aloft, charts of the cold and the moist air), at most two each: the close-ups, with the lines drawn on them."""
     charts = [c for c in document['charts'] if c['available']]
     close = {n['id']: {**c, 'name': n['name'], 'file': n.get('marked') or n['file']} for c in charts for n in c.get('near') or []}
     whole = {c['id']: c for c in charts}
     first = lambda *ids: next((found[i] for i in ids for found in (close, whole) if i in found), None)
-    pair = first('chart:upper-300/1', 'chart:upper-300'), first('chart:forecast-vorticity/1', 'chart:upper-300/2', 'chart:forecast-500/1', 'chart:forecast-vorticity', 'chart:forecast-500')
-    return [c for c in pair if c]
+    kept = lambda *found: [c for c in found if c]
+    return (kept(first('chart:upper-300/1', 'chart:upper-300'), first('chart:forecast-vorticity/1', 'chart:upper-300/2', 'chart:forecast-vorticity')),
+            kept(first('chart:forecast-500/1', 'chart:upper-850/1'), first('chart:forecast-500/2', 'chart:upper-850/2')) or kept(first('chart:forecast-500', 'chart:upper-850')))
 
 
 def hazard_chart(document):

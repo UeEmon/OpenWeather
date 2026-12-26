@@ -104,7 +104,7 @@ def alone():
     return {k: cost and [usd * YEN for usd in cost] for k, cost in costs.items()}
 
 
-FILM = {'short': (3000, 640, 120), 'standard': (5600, 1450, 260)}  # text sent, text written, seconds of speech
+FILM = {'short': (3000, 640, 120), 'standard': (6000, 1550, 280)}  # text sent, text written, seconds of speech
 FILM_THINKING, SPEECH_TOKENS = 2500, 25  # a second
 
 
