@@ -44,7 +44,7 @@ RUN_TOGETHER = re.compile(r'(?<![\d/])((?:1[0-2]|0?[1-9])/(?:3[01]|[12]\d|0?[1-9
 
 
 HOUR = r'(?<![\d.,/:A-Za-z])(2[0-4]|[01]?\d)'
-CLOCK = HOUR + r'(?:時(?!間)(?:([0-5]?\d)分|(半))?|:([0-5]\d)(?![\d:]))'
+CLOCK = HOUR + r'(?:時(?!間)(?:([0-5]?\d)分|(半))?|:([0-5]\d)(?!\d|:\d))'
 UNTIL = r'\s*(?:〜|～|から|-)\s*'
 AFTERNOON = re.compile(r'午(前|後) ?' + CLOCK + '(?:(' + UNTIL + ')' + CLOCK + ')?')
 
@@ -52,6 +52,8 @@ AFTERNOON = re.compile(r'午(前|後) ?' + CLOCK + '(?:(' + UNTIL + ')' + CLOCK 
 def full_clock(text):
     """Every time of day written with its hour and minutes, so that it is read in four digits: 12〜13時 -> 12:00から13:00."""
     text = re.sub(r'(?<=\d) (?=時(?!間))', '', re.sub(HOUR + r':([0-5]\d):00(?![\d:])', r'\1:\2', text))
+    text = re.sub(HOUR + r' ?[:∶] ?(?=[0-5]\d(?!\d))', r'\1:', text)
+    text = re.sub(r'(?<=夜)([6-9]|1[01])(?=時(?!間))', lambda m: str(int(m[1]) + 12), text)
     before = None
     while before != text:  # an hour that shares its 時 with the next one, also in a row such as 6、9、12時
         before, text = text, re.sub(HOUR + r'(?=\s*(?:〜|～|から|-|、|・)\s*(?:2[0-4]|[01]?\d)時(?!間))', r'\1時', text)
@@ -197,7 +199,7 @@ def spoken(text):
     text = re.sub(r'(?<![\d/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\d/]|以上|以下|程度|件)', r'\1月\2日', text)
     text = re.sub(r'(?<=\d日) ?[(（]([月火水木金土日])(?:曜日?)?[)）]', r'、\1曜日', text)
     # A full stop parts the date from the time. After a comma the voice ran on, as if both were one word.
-    text = re.sub(r'(?:(?<=日)(の?)[\s、,]*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: {None: '', '': '。', 'の': 'の、'}[m[1]] + clock(m[2], m[3]), text)
+    text = re.sub(r'(?:(?<=日)(の?)[\s、,]*)?(?<![\d:])(\d{1,2}):(\d{2})(?!\d|:\d)', lambda m: {None: '', '': '。', 'の': 'の、'}[m[1]] + clock(m[2], m[3]), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('[%％]', 'パーセント')):
