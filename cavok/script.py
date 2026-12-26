@@ -133,6 +133,8 @@ def route_words(document, ending='', sheared=True):
         if cruise:
             low, high = min(c['temp_c'] for c in cruise), max(c['temp_c'] for c in cruise)
             out.append(f"{words}計画高度{feet(altitude)}の風は、予報の最大で{round(max(c['wind_kt'] for c in cruise))}kt、気温は{f'{round(low)}℃' if round(low) == round(high) else f'{round(low)}℃から{round(high)}℃'}です。")
+        elif not altitude:
+            out.append(f'{words}巡航高度が未入力のため、飛ぶ高度の風と気温は示していません。')
         zero = [p['freezing_ft'] for p in upper['points'] if p['freezing_ft'] is not None]
         if zero:
             out.append(f'0℃の高さは、経路で最も低い所で約{feet(round(min(zero), -2))}です。')

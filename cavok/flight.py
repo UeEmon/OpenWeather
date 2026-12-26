@@ -7,6 +7,7 @@ from an AI, and never say whether the flight can go.
 """
 import datetime as dt
 import logging
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 
@@ -25,6 +26,7 @@ MAX_STAY = dt.timedelta(days=3)  # between the arrival and the way back; no fore
 # JMA's domestic SIGWX elements chart (FBJP112) marks 12 and 17 kt/1,000 ft. ICAO gives no number for vertical shear aloft.
 SHEAR_MODERATE, SHEAR_STRONG = 12, 17
 ICING_MIN_C, ICING_MAX_C, ICING_RH = -20, 0, 80  # the humidity limit is CAVOK's own guide for "likely in cloud"
+LOW_TOP_FT = 15000  # a helicopter without a planned altitude is looked at up to here, the top of the low-level charts
 AIRCRAFT = {'airplane': '飛行機', 'helicopter': 'ヘリコプター'}
 PLACED = {'departure': '出発', 'arrival': '到着', 'alternate': '代替'}  # those the plan names itself
 BACK = 'return_'  # the way back of a round trip has the same roles with this in front
@@ -305,7 +307,8 @@ def report_facts(data, route, altitude):
                     'wind_kt': item.get('wspd'), 'turbulence': item.get('tbInt1') or None, 'icing': item.get('icgInt1') or None})
         if len(out) == 8:
             break
-    return out or [{**empty, 'available': True, 'note': f'経路の約{units.miles(REPORT_KM, 10)}以内・計画高度の±{REPORT_FT:,}ftの報告は、過去8時間にありません。現象がないことの保証ではありません。'}]
+    heights = '全ての高度' if altitude is None else f'計画高度の±{REPORT_FT:,}ft'
+    return out or [{**empty, 'available': True, 'note': f'経路の約{units.miles(REPORT_KM, 10)}以内・{heights}の報告は、過去8時間にありません。現象がないことの保証ではありません。'}]
 
 
 def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
@@ -387,6 +390,37 @@ def icing(level):
     return level is not None and ICING_MIN_C <= level['temp_c'] <= ICING_MAX_C and level['rh'] >= ICING_RH
 
 
+def by_height(points, profile, words, place, top):
+    """Without a planned altitude nothing can be compared with it, so this says so, and at which heights shear and ice are forecast."""
+    levels = lambda p: [v for v in p['levels'] if v['ft'] <= top]
+    span = lambda base, high: feet(base) if base == high else f'{feet(base)}〜{feet(high)}'
+    why = 'どの高度を飛ぶか分からないので、警戒にはしていません。'
+    add(points, 'unknown', place, f'{words}巡航高度が未入力', '鉛直シアー・着氷・SIGMETを、飛ぶ高度と比べられません。' + ('予報に目立つ層があれば、高度帯ごとに注意点へ示します。' if profile['available'] else '')
+        + '高度が決まったら、入力して作り直してください。', [profile['id']], '巡航高度の入力なし')
+    if not profile['available']:
+        return
+    shear = {}
+    for layer in (layer for p in profile['points'] for layer in p['layers'] if layer['top_ft'] <= top):
+        band = layer['base_ft'], layer['top_ft']
+        shear[band] = max(shear.get(band, 0), layer['shear_kt'])
+    strong = sorted(sorted((b for b in shear if shear[b] >= SHEAR_MODERATE), key=shear.get, reverse=True)[:3])
+    if strong:
+        add(points, 'caution', place, f'{words}鉛直シアーの大きい高度帯（巡航高度が未入力）', '、'.join(f'{span(*b)}で最大{shear[b]:g}kt/1,000ft' for b in strong) + '。乱気流の可能性の目安です。' + why,
+            [profile['id']], '気象庁の図の12・17kt/1,000ft。ICAOの区分ではない。大きいほうから3つの高度帯まで')
+    icy, bands = {v['ft'] for p in profile['points'] for v in levels(p) if icing(v)}, []
+    for ft in sorted({v['ft'] for p in profile['points'] for v in levels(p)}):
+        if ft not in icy:
+            bands.append(None)
+        elif bands and bands[-1]:
+            bands[-1][1] = ft
+        else:
+            bands.append([ft, ft])
+    if icy:
+        count = sum(any(icing(v) for v in levels(p)) for p in profile['points'])
+        add(points, 'caution', place, f'{words}着氷しやすい気温と湿りの高度帯（巡航高度が未入力）', f"{'、'.join(span(*b) for b in bands if b)}。{count}/{len(profile['points'])}地点で0〜-20℃・湿度{ICING_RH}%以上。雲の中なら着氷の可能性があります。" + why,
+            [profile['id']], '気温は0〜-20℃、湿度の値はCAVOKの目安。予報の気圧面の高さで示す')
+
+
 def attention(facts, req, airports, extra=()):
     """Attention points, most serious first; extra ones come from the NOTAMs and the navigational warnings. Rules only; no judgement on whether to fly."""
     by_id, points, told, seen = {f['id']: f for f in facts}, [], set(), set()
@@ -444,6 +478,8 @@ def attention(facts, req, airports, extra=()):
         if profile['available'] and (over := [p for p in profile['points'] if p.get('cloud_base_ft') and (not altitude or p['cloud_base_ft'] <= altitude + 2000)]):
             add(points, 'caution', place, f'{words}経路に、中層雲の雲底で乱気流の起こりやすい層', f"{len(over)}/{len(profile['points'])}地点で、約{feet(over[0]['cloud_base_ft'])}に氷点下の湿った厚い層があり、その下が乾いています。鉛直シアーが小さくても揺れることがあります。",
                 [profile['id']], f'湿度{upper.CLOUD_RH}%以上の層の下が{upper.DRY_RH}%以下（湿度の値はCAVOKの目安。考え方は気象庁の羽田空港の解説）')
+        if not altitude:
+            by_height(points, profile, words, place, LOW_TOP_FT if req.get('aircraft') == 'helicopter' else math.inf)
         if not profile['available'] or not altitude:
             continue
         layers = [(layer['shear_kt'], p) for p in profile['points'] for layer in p['layers'] if layer['base_ft'] <= altitude <= layer['top_ft']]

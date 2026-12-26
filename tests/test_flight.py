@@ -112,6 +112,24 @@ class Gather(Bundles):
         self.assertIn('ICAOの区分ではない', found['rule'])
         self.assertFalse([p for p in self.bundle(air=upper_air(), altitude_ft=6000)['attention'] if '鉛直シアー' in p['title']])
 
+    def test_without_an_altitude_shear_and_ice_are_told_by_height(self):
+        b = self.bundle(air=upper_air(), altitude_ft=None)
+        found = {p['title']: p for p in b['attention'] if '未入力' in p['title']}
+        self.assertEqual([p['level'] for p in found.values()], ['caution', 'caution', 'unknown'])
+        self.assertIn('18.9kt/1,000ft', found['鉛直シアーの大きい高度帯（巡航高度が未入力）']['detail'])
+        self.assertIn('9/9地点', found['着氷しやすい気温と湿りの高度帯（巡航高度が未入力）']['detail'])
+        self.assertFalse([p for p in b['attention'] if '計画高度' in p['title'] + p['detail']])
+        self.assertIn('全ての高度', next(f['note'] for f in b['facts'] if f['id'] == 'aireport:none'))
+        self.assertFalse([p for p in self.bundle(air=upper_air())['attention'] if '未入力' in p['title']])
+
+    def test_without_an_altitude_a_helicopter_is_looked_at_low(self):
+        titles = [t for _, t in self.titles(self.bundle(air=upper_air(), altitude_ft=None, aircraft='helicopter'))]
+        self.assertIn('巡航高度が未入力', titles)
+        self.assertFalse([t for t in titles if '鉛直シアー' in t])  # it is above 20,000 ft
+
+    def test_without_an_altitude_and_forecast_only_the_gap_is_told(self):
+        self.assertEqual([p[1] for p in self.titles(self.bundle(altitude_ft=None)) if '未入力' in p[1]], ['巡航高度が未入力'])
+
     def test_low_level_wind_shear_report(self):
         data = datasets()['metar']
         data['latest']['RJTT']['rawOb'] = 'METAR RJTT 220400Z 13006KT 9999 FEW030 WS R34L'
