@@ -182,7 +182,7 @@ class Voice(unittest.TestCase):
         self.assertEqual(speech.spoken(text), 'ジュウニガツニジュウロクニチ。ヒトゴウマルマルの実況図では、セイコウトウテイです。')
 
     def test_a_five_of_the_minutes_is_short(self):
-        for written, read in (('21:50', 'フタヒトゴマル'), ('15:00', 'ヒトゴウマルマル'), ('15:50', 'ヒトゴウゴマル'), ('23:15', 'フタサンヒトゴ'), ('17:55', 'ヒトナナゴウゴウ')):
+        for written, read in (('21:50', 'フタヒトゴマル'), ('19:30', 'ヒトキュウサンマル'), ('12/2619:30JST', 'ジュウニガツニジュウロクニチ。ヒトキュウサンマル'), ('15:00', 'ヒトゴウマルマル'), ('15:50', 'ヒトゴウゴマル'), ('23:15', 'フタサンヒトゴ'), ('17:55', 'ヒトナナゴウゴウ')):
             self.assertEqual(speech.spoken(written), read)
 
     def test_the_date_and_the_time_are_parted(self):
