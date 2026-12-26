@@ -14,7 +14,7 @@ async function show(which) {
       el('ul', {class: 'stack'}, book.companies.map(c => el('li', {}, `${c.label}　${cost(c, book.yen)}`, el('div', {class: 'muted'}, tokens(c))))),
       el('p', {class: 'muted'}, `自分のAPIキーと、寄付の利用枠で使った分だけです。トークンは各社が返した数、金額は${book.checked}に調べた公表の単価から計算したものです（1ドル${book.yen}円、税や無料枠は入れていません）。請求の額は、AIの会社の画面で確かめてください。`));
     $('#list').replaceChildren(...book.documents.map(d => el('details', {}, el('summary', {}, `${d.flight}　${cost(d, book.yen)}`),
-      el('p', {class: 'muted'}, `${local(d.at * 1000)}　${tokens(d)}`), usageRows(d.usage, book.yen), kept.has(d.id) ? el('a', {href: 'document.html?id=' + d.id}, '資料を開く') : el('p', {class: 'muted'}, 'この資料は消えています。'))));
+      el('p', {class: 'muted'}, `${local(d.at * 1000)}　${tokens(d)}`), usageRows(d.usage, book.yen), d.id === 'voice' ? '' : kept.has(d.id) ? el('a', {href: 'document.html?id=' + d.id}, '資料を開く') : el('p', {class: 'muted'}, 'この資料は消えています。'))));
   } catch (error) { $('#total').replaceChildren(failure(error)); }
 }
 month.onchange = () => show(month.value);
