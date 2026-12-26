@@ -170,6 +170,8 @@ DIRECTION = re.compile(r'(?<![\d.,/緯経-])(?:(\d{1,3}) ?°(?! ?[NSEWC\d])|(\d{
 FIRST_OF_TWO = re.compile(r'(?<![\d.,/緯経-])(\d{3})°?(?=(?:〜|から|-)\d{3} ?[°度])')
 
 
+# 1万2千フィート, 3千ft: heights written with the units of the figures.
+THOUSANDS = re.compile(r'(?<![\d.,])(?=\d)(?:(\d{1,2})万)?(?:(\d)千)?(?<=[万千])(?= ?(?:ft|フィート|メートル))', re.I)
 PLACE_NAME = re.compile('|'.join(sorted(NAME_READINGS, key=len, reverse=True)))  # a name inside a longer one comes later
 HALF_WIDTH = {**str.maketrans('０１２３４５６７８９／：', '0123456789/:'), **{code: code - 0xFEE0 for code in (*range(0xFF21, 0xFF3B), *range(0xFF41, 0xFF5B))}}  # and the letters
 
@@ -182,6 +184,10 @@ def spoken(text):
     """How the abbreviations on the screen are read aloud."""
     text = PLACE_NAME.sub(lambda m: NAME_READINGS[m[0]], text.translate(HALF_WIDTH))
     text = RUN_TOGETHER.sub(r'\1 \2', text)
+    text = re.sub(r'(?<=\d)(?:(?<!\d\d\d)， ?(?=\d{3}(?!\d))|[，、,] ?(?=000(?!\d)))', ',', text)  # １，０００ and 1, 000
+    text = THOUSANDS.sub(lambda m: str(int(m[1] or 0) * 10000 + int(m[2] or 0) * 1000), text)
+    text = re.sub(r'(?<=\d) ?feet(?![A-Za-z])', 'ft', text, flags=re.I)
+    text = re.sub(r'(?<=\d)-(?=\d[\d,]* ?(?:ft|フィート))', 'から', text, flags=re.I)
     text = re.sub(r'(?<=\d) ?(kt|ft|km)s?(?![A-Za-z])', lambda m: m[1].lower(), text, flags=re.I)  # 20Kt and 20 KT as well
     text = re.sub(r'(?<=\d)～(?=\d)', '〜', text)
     text = GRADE.sub(lambda m: GRADE_READ[m[1]], text)
