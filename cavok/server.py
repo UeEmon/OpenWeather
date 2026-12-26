@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, places, providers, routes, spending, sponsors, swim, typed, users
+from . import documents, forecaster, laws, mail, mapsvg, places, providers, router, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -174,7 +174,9 @@ def handler(app):
                 body = json.loads(self.body(JSON_LIMIT))
                 if path == '/api/estimate':
                     plan, ai, film, fund, free = app.documents.wishes(body, self.user['id'], strict=False)
-                    return self.json(200, {**app.documents.book.estimate(ai, plan, self.user['id'], film), 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None})
+                    with providers.paid_by(self.user['id'], fund and fund['sponsor']):
+                        guessed = app.documents.book.estimate(ai, plan, self.user['id'], film)
+                    return self.json(200, {**guessed, 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None})
                 if m := re.fullmatch(r'/api/sponsors/(claim|prove|forget|come|leave)', path):
                     {'claim': lambda: app.sponsors.claim(self.user['id'], body), 'prove': lambda: app.sponsors.prove(self.user['id']), 'forget': lambda: app.sponsors.forget(self.user['id']),
                      'come': lambda: app.sponsors.come(self.user['id']), 'leave': lambda: app.documents.leave(self.user['id'])}[m[1]]()
@@ -239,6 +241,15 @@ def handler(app):
                         status = providers.save_keys({name: key})
                     logging.info('API keys changed by %s: %s', self.user['id'], name)
                     return self.json(200, {'keys': status, 'doubt': doubt})
+                if path == '/api/router/begin':
+                    scheme = 'https' if self.headers.get('X-Forwarded-Proto') == 'https' else 'http'
+                    return self.json(200, {'url': router.begin(self.user['id'], f"{scheme}://{self.headers.get('Host', '')}")})
+                if path == '/api/router/finish':
+                    key = router.finish(self.user['id'], body.get('code') if isinstance(body, dict) else None)
+                    with providers.paid_by(self.user['id']):
+                        status = providers.save_keys({router.NAME: key})
+                    logging.info('API keys changed by %s: %s', self.user['id'], router.NAME)
+                    return self.json(200, {'keys': status, 'unpaid': router.unpaid(key)})
                 if path == '/api/welcome':
                     app.users.guided(self.user['id'])
                     return self.json(200, {'guided': True})

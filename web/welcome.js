@@ -1,6 +1,6 @@
 import {$, el, api, about, link, failure} from './common.js';
 
-// The guide to an AI key: choose an AI, make its key and paste it, done. The address keeps the step (#gemini), because
+// The guide to the AIs: connect OpenRouter, or choose an AI, make its key and paste it. The address keeps the step (#gemini), because
 // a phone may load this screen again after the visit to the AI's own site.
 const box = $('#box');
 // What the companies' screens looked like in December 2026.
@@ -16,7 +16,8 @@ const AIS = {
     before: 'Claude Consoleにログインします。', bill: 'https://platform.claude.com/settings/billing',
     pay: 'Claudeの有料プランとは別に、APIの料金を前払いします（「Buy credits」）。残高がないと、キーがあっても動きません。'},
 };
-const STEPS = ['AIを選ぶ', 'キーを登録する', '完了'];
+const STEPS = ['方法を選ぶ', 'つなぐ', '完了'];
+const CREDITS = 'https://openrouter.ai/settings/credits';
 let known;
 
 function show(step, title, ...rest) {
@@ -41,17 +42,48 @@ function abilities(name) {
 }
 
 function choose() {
-  show(0, 'AIのAPIキーを登録する',
-    el('p', {}, 'キーを登録すると、AIが天気図を読んで資料に解説を付け、質問に答えます。1社分で始められます。'),
+  const r = known.keys.openrouter, cost = known.cost.openrouter;
+  show(0, 'AIを使えるようにする',
+    el('p', {}, 'AIが天気図を読んで資料に解説を付け、質問に答えるようになります。料金は自分で払います。'),
+    el('div', {class: 'ais'}, el('a', {class: 'route', href: '#openrouter'}, el('b', {}, 'OpenRouterでまとめて使う', el('span', {class: 'level info'}, r.set ? 'つながっています' : 'おすすめ')),
+      el('span', {}, '1つの登録と残高で、Claude・ChatGPT・Geminiの全てを使えます。キーの貼り付けは要りません。'), cost && el('span', {class: 'muted'}, `資料1件 ${about(cost)}（Claudeが書き、ChatGPTが確認する場合の目安）`))),
+    el('details', {open: Object.entries(known.keys).some(([k, v]) => k !== 'openrouter' && v.set)}, el('summary', {}, 'AIの会社のキーを直接登録する'), el('div', {class: 'stack'},
     el('div', {class: 'ais'}, Object.entries(AIS).map(([name, ai]) => {
       const k = known.keys[name], cost = known.cost[name];
       return el('a', {class: 'route', href: '#' + name}, el('b', {}, `${k.label}（${ai.company}）`, el('span', {class: 'level info'}, ai.trait), k.set && el('span', {class: 'level info'}, `登録済み ${k.hint}`)),
         el('span', {}, abilities(name)), cost && el('span', {class: 'muted'}, `資料1件 ${about(cost)}（このAIだけで作る場合の目安）`));
     })),
-    el('p', {class: 'muted'}, '料金は、選んだAIの会社から自分に請求されます。2社分を登録すると、解説を書いたAIとは別のAIが事実を確認します。'),
-    el('p', {class: 'muted'}, '資料にわざと入れた38か所の誤りを確認させた比較（2026年12月）では、ChatGPTが33か所、Geminiが25か所を見つけました。Claudeは比べていません。'),
+    el('p', {class: 'muted'}, '入金の手数料がかからず、予約の割安プラン（約半額）も使えます。1社分で始められ、2社分を登録すると、解説を書いたAIとは別のAIが事実を確認します。'),
+    el('p', {class: 'muted'}, '資料にわざと入れた38か所の誤りを確認させた比較（2026年12月）では、ChatGPTが33か所、Geminiが25か所を見つけました。Claudeは比べていません。'))),
     el('p', {class: 'muted'}, 'キーがなくても、気象図・電文・規則による注意点の資料は作れます。'),
     any() ? el('a', {class: 'button plain', href: '/'}, 'ブリーフィングの画面へ') : later());
+}
+
+function connect(error) {
+  const said = el('div', {'aria-live': 'polite'}, error && failure(error)), set = known.keys.openrouter.set;
+  const button = el('button', {type: 'button', class: 'button main', onclick: async () => {
+    button.disabled = true;
+    try { location.href = (await api('router/begin', {})).url; }
+    catch (failed) { said.replaceChildren(failure(failed)); button.disabled = false; }
+  }}, set ? 'OpenRouterにつなぎ直す' : 'OpenRouterにつなぐ');
+  addEventListener('pageshow', () => { button.disabled = false; });  // back from OpenRouter without an answer
+  show(1, 'OpenRouterにつなぐ',
+    el('p', {}, 'OpenRouterは、1つのアカウントで各社のAIを使えるサービスです。'),
+    el('ol', {class: 'how'},
+      el('li', {}, '下のボタンでOpenRouterの画面に移り、ログインします。はじめての方は、そこでアカウントを作ります。'),
+      el('li', {}, 'CAVOKに使うことを許可します。この画面に自動で戻り、キーも自動で届きます。'),
+      el('li', {}, link(CREDITS, 'OpenRouterの入金の画面'), 'で、カードなどで入金します。先に済ませてもかまいません。', el('div', {class: 'muted'}, '1回5ドルから。手数料は5.5%（最低0.80ドル）なので、10ドル以上をまとめて入れると割安です。使わない残高は、1年で失効することがあります。'))),
+    button, said,
+    el('p', {class: 'muted'}, '飛行計画と気象の資料は、OpenRouterを通ってAIの会社に届きます。CAVOKは、送った内容を学習などのために集めない会社だけを使うように指定します。不正利用を調べるために、一定の期間保存されることはあります。パスワードとカードの情報は、CAVOKには届きません。'),
+    el('div', {class: 'row'}, el('a', {class: 'button plain', href: '#'}, 'ほかの方法を選ぶ'), !any() && later()));
+}
+
+function connected(unpaid) {
+  show(2, 'OpenRouterにつながりました',
+    unpaid ? [el('p', {class: 'notice'}, 'まだ入金がないようです。残高がないとAIは動きません。'), el('a', {class: 'button main', href: CREDITS, target: '_blank', rel: 'noopener'}, 'OpenRouterで入金する')]
+      : el('p', {}, '次に作る資料から、AIの解説が付きます。残高が足りないときは、画面でお知らせします。'),
+    el('a', {class: 'button' + (unpaid ? '' : ' main'), href: '/'}, 'ブリーフィングを始める'),
+    el('p', {class: 'muted'}, 'CAVOKで使える上限額は、OpenRouterのキーの画面で決められます。接続は、', el('a', {href: '/settings'}, '設定'), 'で切れます。'));
 }
 
 function enter(name) {
@@ -77,11 +109,11 @@ function enter(name) {
       } catch (error) { said.replaceChildren(failure(error)); button.disabled = false; }
     }}, el('label', {}, `${label}のAPIキー`, set && `（登録済み ${hint}。入れると置き換わります）`, input), el('label', {class: 'check'}, seen, 'キーを表示する'), button, said),
     el('p', {class: 'muted'}, 'キーはCAVOKのサーバーに保存し、自分の資料・動画・質問だけに使います。ほかの利用者と管理者の画面には出ません。'),
-    el('div', {class: 'row'}, el('a', {class: 'button plain', href: '#'}, 'AIを選び直す'), !any() && later()));
+    el('div', {class: 'row'}, el('a', {class: 'button plain', href: '#'}, 'ほかの方法を選ぶ'), !any() && later()));
 }
 
 function done(name, doubt) {
-  const others = Object.keys(AIS).filter(k => !known.keys[k].set), {label, hint} = known.keys[name];
+  const others = known.keys.openrouter.set ? [] : Object.keys(AIS).filter(k => !known.keys[k].set), {label, hint} = known.keys[name];
   show(2, `${label}のキーを登録しました`,
     doubt ? el('p', {class: 'notice'}, `キー（${hint}）は保存しましたが、使えるかは確かめられませんでした。${doubt}`)
       : el('p', {}, `${label}がキー（${hint}）を受け付けました。残高は確かめていません。資料を作るときに残高が足りなければ、画面でお知らせします。`),
@@ -91,9 +123,18 @@ function done(name, doubt) {
     el('p', {class: 'muted'}, 'キーの変更と削除は、', el('a', {href: '/settings'}, '設定'), 'でできます。'));
 }
 
-const open = () => { const name = location.hash.slice(1); Object.hasOwn(AIS, name) ? enter(name) : choose(); };
+const open = () => { const name = location.hash.slice(1); name === 'openrouter' ? connect() : Object.hasOwn(AIS, name) ? enter(name) : choose(); };
 try {
   known = await api('welcome');
   addEventListener('hashchange', open);
-  open();
+  const code = new URLSearchParams(location.search).get('code');
+  if (code) {  // back from OpenRouter
+    history.replaceState(null, '', '/welcome#openrouter');
+    try {
+      const {keys, unpaid} = await api('router/finish', {code});
+      known.keys = keys;
+      history.replaceState(null, '', '/welcome');
+      connected(unpaid);
+    } catch (error) { connect(error); }
+  } else open();
 } catch (error) { box.replaceChildren(failure(error)); }

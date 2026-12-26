@@ -304,7 +304,7 @@ class Users:
                     db.execute('DELETE FROM session WHERE user=?', (uid,))
                     db.execute('DELETE FROM link WHERE email=?', (row['email'],))
         if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready():
-            mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。最初に、AIのAPIキーの登録を案内します。\n\n{mail.link("").rstrip("#")}')
+            mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。最初に、AIを使うための設定を案内します。\n\n{mail.link("").rstrip("#")}')
 
     def set_approval(self, data):
         if not isinstance(data, dict) or set(data) != {'approval'} or not isinstance(data['approval'], bool):

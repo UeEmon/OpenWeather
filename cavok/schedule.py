@@ -78,10 +78,13 @@ class Schedule:
         body = dict(body)
         wanted, cheap = body.pop('brief_at', None), body.pop('cheap', False)
         body, guide = documents.take_guide(body)
-        plan, ai, film, *_ = self.documents.wishes(body, owner)  # what pays is settled again when the document is made
+        plan, ai, film, fund, _ = self.documents.wishes(body, owner)  # what pays is settled again when the document is made
         req = flight.validate(plan)
         if not isinstance(cheap, bool) or cheap and ai['writer'] == 'none':
             raise RequestError('割安プランは、AIで解説を作るときに選べます。')
+        with providers.paid_by(owner, fund and fund['sponsor']):
+            if cheap and providers.routed(ai['writer']):
+                raise RequestError('割安プランは、AIの会社のキーを直接登録したときに選べます。OpenRouterでは使えません。')
         brief_at = briefing_time(wanted, req, now)
         if cheap:
             enough(brief_at, now)
@@ -138,7 +141,8 @@ class Schedule:
     def spares(plan):
         """Can one of its AIs answer more slowly for half the price?"""
         ai = plan['body']['ai']
-        return not plan.get('cheap') and ai['writer'] != 'none' and bool({ai['writer'], ai['checker']} & set(providers.FLEX))
+        with providers.paid_by(plan.get('owner')):
+            return not plan.get('cheap') and ai['writer'] != 'none' and any(k in providers.FLEX for k in (ai['writer'], ai['checker']))
 
     def starts(self):
         """{plan id: when its document has to be started}. One is made at a time, so briefings close together start earlier."""

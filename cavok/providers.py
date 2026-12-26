@@ -18,7 +18,7 @@ import time
 import wave
 from pathlib import Path
 
-from . import batches, guides
+from . import batches, guides, router
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
@@ -48,6 +48,7 @@ KEYS = {
     'gemini': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
 }
 LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
+NAMES = {**LABELS, router.NAME: router.LABEL}  # everything a person may have a key of
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
 TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
@@ -77,6 +78,13 @@ def explain(exc):
     """The reason an AI call failed, in words for the screen. The service's own message stays in the log: it can quote part of a key."""
     if isinstance(exc, ProviderError):
         return str(exc)
+    if isinstance(exc, router.Failed):
+        why = {401: 'つながりが切れています。設定画面でつなぎ直してください。', 402: '残高が足りません。OpenRouterの画面で入金してください。',
+               403: 'このキーでは使えません。OpenRouterの画面で、キーの上限額を確かめてください。', 404: '条件に合うAIが見つかりません。OpenRouterの画面で、プライバシーの設定を確かめてください。',
+               429: '混み合っています。数分待ってから、もう一度お試しください。'}.get(exc.code)
+        if exc.code is None:
+            return f'{router.LABEL}につながりませんでした。少し待ってから、もう一度お試しください。'
+        return f"{router.LABEL}: {why or ('AIの会社の側で障害か混雑が起きています。少し待ってから、もう一度お試しください。' if exc.code >= 500 else '頼み方が受け付けられませんでした。CAVOKの修正が必要です。')}（{exc.code}）"
     module = type(exc).__module__
     name = next((LABELS[k] for k, package in (('gemini', 'google.genai'), ('openai', 'openai'), ('claude', 'anthropic')) if module.startswith(package)), None)
     if not name:
@@ -152,7 +160,7 @@ def _saved():
         data = json.loads(keys_file().read_text(encoding='utf-8'))
     except (FileNotFoundError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if k in KEYS and isinstance(v, str) and v} if isinstance(data, dict) else {}
+    return {k: v for k, v in data.items() if k in NAMES and isinstance(v, str) and v} if isinstance(data, dict) else {}
 
 
 def api_key(name):
@@ -165,24 +173,29 @@ def api_key(name):
     return next((os.environ[k] for k in KEYS.get(name, ()) if os.environ.get(k)), None)
 
 
+def routed(name):
+    """Whether this AI is reached through OpenRouter: the person has connected it and has no key of the AI's own company."""
+    return name in KEYS and not api_key(name) and bool(api_key(router.NAME))
+
+
 def key_status():
-    """Where each AI's key comes from, with only its last 4 characters."""
+    """Where each key comes from, with only its last 4 characters."""
     saved = _saved()
     out = {}
-    for name in KEYS:
+    for name in NAMES:
         key = api_key(name)
-        out[name] = {'label': LABELS[name], 'set': bool(key), 'source': 'screen' if name in saved else ('env' if key else None),
+        out[name] = {'label': NAMES[name], 'set': bool(key), 'source': 'screen' if name in saved else ('env' if key else None),
                      'hint': ('…' + key[-4:]) if key else None}
     return out
 
 
 def save_keys(changes):
     """changes: {provider: key} to save, {provider: ''} to remove the screen's key (the environment's applies again)."""
-    if not isinstance(changes, dict) or not changes or set(changes) - set(KEYS):
-        raise ValueError('AIの指定が不正です（claude・openai・gemini）。')
+    if not isinstance(changes, dict) or not changes or set(changes) - set(NAMES):
+        raise ValueError('AIの指定が不正です（claude・openai・gemini・openrouter）。')
     for name, value in changes.items():
         if not isinstance(value, str) or value and not KEY_PATTERN.match(value.strip()):
-            raise ValueError(f'{LABELS[name]}のAPIキーの形式が不正です（空白を含まない10〜300文字）。')
+            raise ValueError(f'{NAMES[name]}のAPIキーの形式が不正です（空白を含まない10〜300文字）。')
     if _person.get() is None or _fund.get():
         raise ValueError('誰のキーかが分かりません。')
     with _keys_lock:
@@ -204,8 +217,8 @@ def save_keys(changes):
 
 
 TRY_SECONDS = 15
-# How the keys of each company begin. OpenAI's begin like Claude's, so the order matters.
-BEGINNINGS = (('claude', ('sk-ant-',)), ('openai', ('sk-',)), ('gemini', ('AIza', 'AQ.')))
+# How the keys of each company begin. OpenAI's begin like the others', so the order matters.
+BEGINNINGS = ((router.NAME, ('sk-or-',)), ('claude', ('sk-ant-',)), ('openai', ('sk-',)), ('gemini', ('AIza', 'AQ.')))
 
 
 def try_key(name, key):
@@ -218,7 +231,7 @@ def try_key(name, key):
     key = key.strip()
     whose = next((k for k, starts in BEGINNINGS if key.startswith(starts)), name)
     if whose != name:
-        raise ValueError(f'これは{LABELS[whose]}のAPIキーのようです。{LABELS[name]}のキーを貼り付けるか、前の画面で{LABELS[whose]}を選んでください。')
+        raise ValueError(f'これは{NAMES[whose]}のAPIキーのようです。{LABELS[name]}のキーを貼り付けるか、前の画面で{NAMES[whose]}を選んでください。')
     try:
         if name == 'claude':
             import anthropic
@@ -241,7 +254,7 @@ def try_key(name, key):
 
 
 def configured(name):
-    return bool(api_key(name))
+    return bool(api_key(name)) or routed(name)
 
 
 def available():
@@ -255,8 +268,8 @@ def voiced(day=None):
 
 
 def speakers(day=None):
-    """Those of them that can be used with the keys that are set."""
-    return [k for k in voiced(day) if configured(k)]
+    """Those of them that can be used with the keys that are set. Through OpenRouter it is Gemini, which also takes the manner of each guide."""
+    return [k for k in voiced(day) if configured(k) and (k == 'gemini' or not routed(k))]
 
 
 def need(provider):
@@ -461,6 +474,20 @@ def read_json(provider, answer, name, model, batch=False):
     return json.loads(answer.text), model
 
 
+def ask_router(provider, system, parts, effort, model, name, schema=None, flex=None):
+    """Yield the answer that comes through OpenRouter piece by piece. An answer that did not finish raises at the end."""
+    def done(usage, ended, tier):
+        tell = _meter.get()
+        if tell and usage:
+            details = usage.prompt_tokens_details
+            tell({'step': name, 'provider': provider, 'model': model, 'input': usage.prompt_tokens, 'cached': getattr(details, 'cached_tokens', None) or 0, 'written': getattr(details, 'cache_write_tokens', None) or 0,
+                  'output': usage.completion_tokens, 'batch': tier == 'flex', 'usd': getattr(usage, 'cost', None)})  # what OpenRouter really took
+        if ended != 'stop':
+            raise ProviderError(LABELS[provider] + {'content_filter': 'が応答を辞退しました。', 'length': 'の出力が上限で切れました。'}.get(ended, 'の応答が完了しませんでした。'))
+    listed = [('image', encoded(p)) if isinstance(p, Path) else ('repeated' if isinstance(p, Repeated) and p.fresh() else 'text', str(p)) for p in parts]
+    yield from router.stream(api_key(router.NAME), router.request_of(provider, system, listed, effort, model, schema, name), done, flex)
+
+
 def generate_json(provider, system, parts, schema, name='briefing', effort='medium', model=None):
     """(dict that matches schema, model), using the provider's structured-output mode. model: another one than usual.
 
@@ -469,7 +496,7 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
     """
     need(provider)
     model, patience = model or MODELS[provider], _patience.get()
-    if patience and patience.open():
+    if patience and not routed(provider) and patience.open():
         request = request_of(provider, system, [str(p) if isinstance(p, Repeated) else p for p in parts], schema, name, effort, model)  # a marked beginning would be forgotten before it is read
         try:
             answer = batches.ask(provider, api_key(provider), {k: v for k, v in request.items() if k not in ('betas', 'fallbacks')}, patience)
@@ -479,23 +506,30 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
                 raise
         except Exception as exc:  # refused, or something the batch service cannot do: the ordinary call can
             logging.warning('batch failed, asking in the ordinary way: %s %s', type(exc).__name__, exc if isinstance(exc, RuntimeError) else '')
-    request, spare = request_of(provider, system, parts, schema, name, effort, model), _spare.get()
+    request, spare = None if routed(provider) else request_of(provider, system, parts, schema, name, effort, model), _spare.get()
+
+    def through_router(flex=None):
+        return json.loads(''.join(ask_router(provider, system, parts, effort, model, name, schema, flex))), model
     if spare and provider in FLEX and spare.left() >= FLEX_LEAST:
         began = time.time()
         try:
+            if request is None:
+                return through_router(spare.left())
             answer = call_now(provider, request, flex=spare.left())
             return read_json(provider, answer, name, model, batch=at_half(provider, answer))
         except Exception as exc:  # busy, too slow, or a model without it
             logging.warning('flex failed, asking in the ordinary way: %s', type(exc).__name__)
         finally:
             spare.waited += max(0, time.time() - began - FLEX_USUAL)
-    return read_json(provider, call_now(provider, request), name, model)
+    return through_router() if request is None else read_json(provider, call_now(provider, request), name, model)
 
 
 def stream_text(provider, system, parts, effort='medium', name='answer'):
     """Yield the answer piece by piece. An answer that did not finish raises at the end."""
     need(provider)
-    if provider == 'claude':
+    if routed(provider):
+        yield from ask_router(provider, system, parts, effort, MODELS[provider], name)
+    elif provider == 'claude':
         import anthropic
         with anthropic.Anthropic(api_key=api_key('claude')).beta.messages.stream(**claude_request(system, parts, effort)) as stream:
             yield from stream.text_stream
@@ -542,6 +576,13 @@ def speak(provider, text, guide='hiyori'):
     """Return WAV bytes of synthetic speech for text, in the voice and manner of this guide."""
     need(provider)
     voice, instructions = guides.VOICES[guide][provider], TTS_INSTRUCTIONS.format(manner=guides.MANNERS[guide])
+    if routed(provider):
+        pcm, rate = router.speak(api_key(router.NAME), provider, TTS_MODELS[provider], text, voice, instructions)
+        if not pcm:
+            raise ProviderError(f'{LABELS[provider]}が音声を返しませんでした。もう一度お試しください。')
+        if tell := _meter.get():  # nothing is reported with the sound, so the tokens are worked out: 25 for a second of it
+            tell({'step': 'speech', 'provider': provider, 'model': TTS_MODELS[provider], 'input': len(text) + len(instructions), 'cached': 0, 'written': 0, 'output': round(len(pcm) / 2 / rate * 25)})
+        return wav_bytes(pcm, rate)
     if provider == 'openai':
         import openai
         response = openai.OpenAI(api_key=api_key('openai')).audio.speech.create(

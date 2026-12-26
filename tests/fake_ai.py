@@ -1,6 +1,8 @@
 """A local stand-in for the three AI services, so the real SDKs can be exercised without keys or fees."""
 import base64
+import hashlib
 import json
+import urllib.parse
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -23,6 +25,7 @@ WAV = providers.wav_bytes(b'\1\0' * 24000, 24000)  # one second
 class FakeAI:
     def __init__(self, reply=lambda schema: sample(schema), pieces=('一つ目、', '二つ目。')):
         self.requests, self.failures, outer = [], [], self
+        self.challenge, self.ended, self.unpaid = None, 'stop', False  # OpenRouter's: the one that was sent to its screen, how an answer ends, whether nothing was paid in
         self.batched, self.stuck, self.deleted = {}, False, []  # {provider: the request in the batch}; stuck: no batch is ever done
 
         class Handler(BaseHTTPRequestHandler):
@@ -33,6 +36,8 @@ class FakeAI:
                     return self.told({'id': 'file-in', 'object': 'file', 'bytes': 1, 'created_at': 0, 'filename': 'x', 'purpose': 'batch', 'status': 'processed'})
                 body = json.loads(raw or b'{}')
                 outer.requests.append((self.path, body))
+                if self.path.startswith('/api/v1/'):
+                    return self.router(body)
                 if 'atch' in self.path:
                     return self.batch(body)
                 if '/messages' in self.path:
@@ -47,7 +52,32 @@ class FakeAI:
                     schema = body['generationConfig'].get('responseJsonSchema') if 'generationConfig' in body else None
                     self.gemini([json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces)
 
+            def router(self, body):
+                """OpenRouter, for all three AIs."""
+                if outer.failures:
+                    code, message = outer.failures.pop(0)
+                    return self.answer(json.dumps({'error': {'code': code, 'message': message}}).encode(), code=code)
+                if self.path.endswith('/auth/keys'):
+                    right = base64.urlsafe_b64encode(hashlib.sha256(body['code_verifier'].encode()).digest()).decode().rstrip('=') == outer.challenge
+                    return self.told({'key': 'sk-or-v1-secret-7777', 'user_id': 'u'}) if right else self.answer(b'{"error": {"code": 403, "message": "Invalid code"}}', code=403)
+                if self.path.endswith('/audio/speech'):
+                    return self.answer(b'\1\0' * 24000, 'audio/pcm;rate=24000')
+                schema = (body.get('response_format') or {}).get('json_schema', {}).get('schema')
+                texts = [json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces
+                chunk = lambda choices, **more: {'id': 'c', 'object': 'chat.completion.chunk', 'created': 0, 'model': body['model'], 'choices': choices, **more}
+                items = [*(chunk([{'index': 0, 'delta': {'role': 'assistant', 'content': t}, 'finish_reason': None}]) for t in texts), chunk([{'index': 0, 'delta': {}, 'finish_reason': outer.ended}]),
+                         chunk([], **({'service_tier': body['service_tier']} if 'service_tier' in body else {}), usage={'prompt_tokens': 321, 'completion_tokens': 2, 'total_tokens': 323, 'cost': 0.0123, 'prompt_tokens_details': {'cached_tokens': 20, 'cache_write_tokens': 40}})]
+                self.answer((': OPENROUTER PROCESSING\n\n' + ''.join(f'data: {json.dumps(i, ensure_ascii=False)}\n\n' for i in items) + 'data: [DONE]\n\n').encode(), 'text/event-stream')
+
             def do_GET(self):
+                if self.path.startswith('/auth?'):  # a person who allows it at once
+                    asked = {k: v[0] for k, v in urllib.parse.parse_qs(self.path.split('?', 1)[1]).items()}
+                    outer.challenge = asked['code_challenge']
+                    self.send_response(302)
+                    self.send_header('Location', asked['callback_url'] + '?code=once')
+                    return self.end_headers()
+                if self.path == '/api/v1/key':
+                    return self.told({'data': {'is_free_tier': outer.unpaid}})
                 if '/models/' in self.path:
                     outer.requests.append((self.path, {}))
                     if outer.failures:

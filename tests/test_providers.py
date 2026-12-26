@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import batches, guides, providers, speech
+from cavok import batches, guides, providers, router, speech
 from tests.fake_ai import WAV, FakeAI
 
 SCHEMA = {'type': 'object', 'properties': {'ok': {'type': 'boolean'}, 'note': {'type': 'string'}}, 'required': ['ok', 'note'], 'additionalProperties': False}
@@ -240,6 +240,63 @@ class Requests(unittest.TestCase):
             self.assertNotIn('secret', told)
         self.assertIsNone(providers.explain(KeyError('x')))
 
+    def test_openrouter_reaches_all_three(self):
+        calls = []
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': '', 'OPENAI_API_KEY': '', 'GEMINI_API_KEY': '', 'OPENROUTER_URL': self.fake.url}):
+            self.assertEqual(providers.available(), [])
+            providers.save_keys({'openrouter': 'sk-or-v1-secret-1'})
+            self.assertEqual((providers.available(), providers.speakers('2026-12-01')), (['claude', 'openai', 'gemini'], ['gemini']))
+            for name, model in (('claude', 'anthropic/claude-opus-5.6'), ('openai', 'openai/gpt-6.1-sol'), ('gemini', 'google/gemini-3.8-flash')):
+                self.fake.requests.clear()
+                with providers.metered(calls.append), providers.patient(batches.Patience(time.time() + 99)):  # no batch on this way
+                    found, used = providers.generate_json(name, 'system', [self.picture, providers.Repeated('data'), 'x'], SCHEMA)
+                    self.assertEqual((found, used), ({'ok': True, 'note': 'てすと'}, providers.MODELS[name]))
+                    self.assertEqual(''.join(providers.stream_text(name, 'system', ['x'])), '一つ目、二つ目。')
+                (path, body), (_, talk) = self.fake.requests
+                self.assertEqual((path, body['model'], body['provider']), ('/api/v1/chat/completions', model, {'data_collection': 'deny', 'require_parameters': True}))
+                self.assertEqual(body['response_format']['json_schema']['schema'], SCHEMA)
+                picture, data, last = body['messages'][1]['content']
+                self.assertTrue(picture['image_url']['url'].startswith('data:image/png;base64,'))
+                self.assertEqual(('cache_control' in data, 'cache_control' in last), (True, False))
+                self.assertEqual(talk['provider']['data_collection'], 'deny')
+            self.assertEqual({k: calls[0][k] for k in ('model', 'input', 'cached', 'written', 'output', 'usd', 'batch')},
+                             {'model': 'claude-opus-5-6', 'input': 321, 'cached': 20, 'written': 40, 'output': 2, 'usd': 0.0123, 'batch': False})
+            with providers.metered(calls.append):
+                self.assertEqual(providers.speak('gemini', 'あ'), WAV)
+            self.assertEqual((self.fake.requests[-1][1]['model'], self.fake.requests[-1][1]['voice'], calls[-1]['output']), ('google/gemini-3.8-flash-tts', 'Zephyr', 25))
+            calls.clear()
+            for name, tiers in (('claude', [None]), ('openai', ['flex']), ('gemini', ['flex'])):  # half the price where there is time
+                self.fake.requests.clear()
+                with providers.metered(calls.append), providers.unhurried(providers.Spare(time.time() + 999)):
+                    providers.generate_json(name, 'system', ['x'], SCHEMA)
+                self.assertEqual([b.get('service_tier') for _, b in self.fake.requests], tiers)
+            self.assertEqual([c['batch'] for c in calls], [False, True, True])
+            self.fake.requests.clear()
+            self.fake.failures = [(429, 'busy')]  # then the ordinary service, without asking the slow one again
+            with providers.unhurried(providers.Spare(time.time() + 999)):
+                providers.generate_json('openai', 'system', ['x'], SCHEMA)
+            self.assertEqual([b.get('service_tier') for _, b in self.fake.requests], ['flex', None])
+            providers.save_keys({'openai': 'sk-own-key-1'})  # the own key goes first
+            self.assertEqual((providers.routed('openai'), providers.routed('claude')), (False, True))
+
+    def test_openrouter_tells_why(self):
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': '', 'OPENROUTER_URL': self.fake.url}):
+            providers.save_keys({'openrouter': 'sk-or-v1-secret-1'})
+            for code, expected in ((401, 'つなぎ直して'), (402, '残高'), (404, '条件に合うAI'), (400, '修正が必要')):
+                self.fake.failures = [(code, 'secret')]
+                with self.assertRaises(router.Failed) as caught:
+                    providers.generate_json('claude', '', ['x'], SCHEMA)
+                self.assertIn(expected, providers.explain(caught.exception))
+                self.assertNotIn('secret', providers.explain(caught.exception))
+            for ended, expected in (('length', '上限'), ('content_filter', '辞退'), (None, '完了')):
+                self.fake.ended = ended
+                with self.assertRaisesRegex(providers.ProviderError, expected):
+                    providers.generate_json('claude', '', ['x'], SCHEMA)
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': '', 'OPENROUTER_URL': 'http://127.0.0.1:9'}), mock.patch.object(router, 'client', lambda key, flex: __import__('openai').OpenAI(api_key=key, base_url='http://127.0.0.1:9', max_retries=0)):
+            with self.assertRaises(router.Failed) as caught:
+                providers.generate_json('claude', '', ['x'], SCHEMA)
+            self.assertIn('つながりませんでした', providers.explain(caught.exception))
+
     def test_a_key_is_tried_before_it_is_kept(self):
         good = {'claude': 'sk-ant-secret-1', 'openai': 'sk-proj-secret-1', 'gemini': 'AQ.secret-12345'}
         for name, key in good.items():
@@ -258,7 +315,7 @@ class Requests(unittest.TestCase):
                 self.assertNotIn('secret', told)
 
     def test_a_key_of_another_company_is_not_sent(self):
-        for name, key, whose in (('openai', 'sk-ant-secret-1', 'Claude'), ('claude', 'sk-proj-secret-1', 'ChatGPT'), ('claude', 'AIzaSecret123', 'Gemini')):
+        for name, key, whose in (('openai', 'sk-or-v1-secret-1', 'OpenRouter'), ('openai', 'sk-ant-secret-1', 'Claude'), ('claude', 'sk-proj-secret-1', 'ChatGPT'), ('claude', 'AIzaSecret123', 'Gemini')):
             with self.assertRaisesRegex(ValueError, whose):
                 providers.try_key(name, key)
         for name, key in (('claude', 'has space in it'), ('claude', None), ('other', 'x' * 20)):
