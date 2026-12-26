@@ -4,14 +4,15 @@ import {$, el, api, about, link, failure} from './common.js';
 // a phone may load this screen again after the visit to the AI's own site.
 const box = $('#box');
 // What the companies' screens looked like in December 2026.
+// trait: only what is known, no overall advice. The errors found: 33 of 38 by ChatGPT, 25 by Gemini, Claude not measured (README, trial.py).
 const AIS = {
-  gemini: {company: 'Google', keys: 'https://aistudio.google.com/apikey', make: 'キーを作るボタン（Create API key）を押し、できたキーをコピーします。',
+  gemini: {company: 'Google', trait: '費用が最も安い', keys: 'https://aistudio.google.com/apikey', make: 'キーを作るボタン（Create API key）を押し、できたキーをコピーします。',
     before: 'Googleアカウントでログインし、利用規約に同意します。',
     pay: '無料枠のままでも試せますが、使える回数が少なく、送った内容（飛行計画を含む）をGoogleが製品の改善に使います。使わせたくないときは、同じ画面の「Set up billing」（支払いの設定）で有料枠にします。前払いで、最低額はふつう5ドルです。'},
-  openai: {company: 'OpenAI', keys: 'https://platform.openai.com/api-keys', make: '「Create new secret key」を押し、権限（Permissions）を選ぶ欄があれば「All」にして作り、キーをコピーします。',
+  openai: {company: 'OpenAI', trait: '誤りを見つける力が高い', keys: 'https://platform.openai.com/api-keys', make: '「Create new secret key」を押し、権限（Permissions）を選ぶ欄があれば「All」にして作り、キーをコピーします。',
     before: 'OpenAIのアカウントでログインします。', bill: 'https://platform.openai.com/settings/organization/billing/overview',
     pay: 'ChatGPTの有料プランとは別に、APIの料金を前払いします。最低額は5ドルです。残高がないと、キーがあっても動きません。'},
-  claude: {company: 'Anthropic', keys: 'https://platform.claude.com/settings/keys', make: '「Create Key」を押し、名前（例 CAVOK）を付けて作り、キーをコピーします。',
+  claude: {company: 'Anthropic', trait: '解説の既定のAI', keys: 'https://platform.claude.com/settings/keys', make: '「Create Key」を押し、名前（例 CAVOK）を付けて作り、キーをコピーします。',
     before: 'Claude Consoleにログインします。', bill: 'https://platform.claude.com/settings/billing',
     pay: 'Claudeの有料プランとは別に、APIの料金を前払いします（「Buy credits」）。残高がないと、キーがあっても動きません。'},
 };
@@ -44,10 +45,11 @@ function choose() {
     el('p', {}, 'キーを登録すると、AIが天気図を読んで資料に解説を付け、質問に答えます。1社分で始められます。'),
     el('div', {class: 'ais'}, Object.entries(AIS).map(([name, ai]) => {
       const k = known.keys[name], cost = known.cost[name];
-      return el('a', {class: 'route', href: '#' + name}, el('b', {}, `${k.label}（${ai.company}）`, name === 'gemini' && !any() && el('span', {class: 'level info'}, '迷ったらこれ'), k.set && el('span', {class: 'level info'}, `登録済み ${k.hint}`)),
+      return el('a', {class: 'route', href: '#' + name}, el('b', {}, `${k.label}（${ai.company}）`, el('span', {class: 'level info'}, ai.trait), k.set && el('span', {class: 'level info'}, `登録済み ${k.hint}`)),
         el('span', {}, abilities(name)), cost && el('span', {class: 'muted'}, `資料1件 ${about(cost)}（このAIだけで作る場合の目安）`));
     })),
     el('p', {class: 'muted'}, '料金は、選んだAIの会社から自分に請求されます。2社分を登録すると、解説を書いたAIとは別のAIが事実を確認します。'),
+    el('p', {class: 'muted'}, '資料にわざと入れた38か所の誤りを確認させた比較（2026年12月）では、ChatGPTが33か所、Geminiが25か所を見つけました。Claudeは比べていません。'),
     el('p', {class: 'muted'}, 'キーがなくても、気象図・電文・規則による注意点の資料は作れます。'),
     any() ? el('a', {class: 'button plain', href: '/'}, 'ブリーフィングの画面へ') : later());
 }
