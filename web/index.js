@@ -158,10 +158,10 @@ form.addEventListener('change', event => {
 // ---- quality, video and what it will cost ----
 const NOTES = {high: 'AIがより長く考えて書き、指摘があれば2回まで直します。', standard: 'これまでと同じ作り方です。',
   light: '解説は安いモデル（ClaudeはSonnet）か短い考察で書き、ChatGPTのキーがなくGeminiが使えれば、事実確認をGeminiに替えます。渡す図と数値、書く項目、確認する内容は標準と同じですが、図の読み取りの細かさに差が出ることがあります。'};
-let checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
+let cheaper = [], checkers, picked = false;  // the usual checking AI, and whether the person chose one by hand
 function checking() {
-  const f = form.elements, cheaper = checkers?.of_quality[f.quality.value];
-  if (checkers && !picked) f.checker.value = cheaper && cheaper !== f.writer.value ? cheaper : checkers.default;
+  const f = form.elements, saving = checkers?.of_quality[f.quality.value];
+  if (checkers && !picked) f.checker.value = saving && saving !== f.writer.value ? saving : checkers.default;
 }
 const wishes = () => {
   const f = form.elements;
@@ -169,8 +169,10 @@ const wishes = () => {
 };
 let asked = 0, asking;
 function estimate() {
-  const f = form.elements, box = $('#estimate'), cheap = f.start.value === 'later' && f.cheap.value === 'yes';
+  const f = form.elements, box = $('#estimate'), halved = () => f.start.value === 'later' && f.cheap.value === 'yes';
   if (!f.writer) return;  // the choices are still loading
+  if ($('#cheap').hidden = !cheaper.includes(f.writer.value)) f.cheap.value = 'no';  // only with the own key of the AI's company
+  const cheap = halved();
   $('#film').hidden = f.film.value !== 'yes';
   $('#cheap-note').hidden = f.cheap.value !== 'yes';
   $('#quality-note').textContent = f.writer.value === 'none' ? 'AIを使わないため、質の選択は使いません。' : NOTES[f.quality.value];
@@ -253,10 +255,11 @@ try {
   $('#film').append(pick('length_of_film', '長さ', Object.entries(ai.length.choices), ai.length.default), el('p', {class: 'muted wide'}, sound(ai)));
   form.elements.film.value = last.film || 'no';
   checkers = ai.checker;
+  cheaper = ai.cheap;
   checking();
-  if (ai.writer.choices.length === 1) $('#quality').hidden = $('#cheap').hidden = true;
+  if (ai.writer.choices.length === 1) $('#quality').hidden = true;
   estimate();
   routes.changed();
-  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/settings'}, '設定でキーを入れる')));
+  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/welcome'}, 'AIを使えるようにする')));
 } catch (error) { $('#message').replaceChildren(failure(error)); }
 refresh();
