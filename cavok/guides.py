@@ -12,7 +12,7 @@ VOICES = {
     'nagisa': {'gemini': 'Leda', 'openai': 'marin'},  # youthful, higher; calm by the manner below
     'akane': {'gemini': 'Laomedeia', 'openai': 'nova'},  # upbeat, higher
     'hayate': {'gemini': 'Puck', 'openai': 'ash'},  # upbeat, middle
-    'asahi': {'gemini': 'Achird', 'openai': 'onyx'},  # friendly, lower middle
+    'asahi': {'gemini': 'Iapetus', 'openai': 'onyx'},  # clear, lower middle
     'aoto': {'gemini': 'Schedar', 'openai': 'cedar'},  # even, lower middle
 }
 # How each words an answer and the script of the video. The endings are the same for all: a briefing states things.
