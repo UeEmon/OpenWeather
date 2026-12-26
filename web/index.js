@@ -87,6 +87,7 @@ const groups = () => Object.entries(known.kinds).filter(([kind]) => helicopter()
 
 function choices(role) {
   $('#permit').hidden = !helicopter();
+  $('#performance').hidden = helicopter();
   const select = form.elements[role], before = select.value;
   select.replaceChildren(...(role === 'alternate' ? [el('option', {value: ''}, 'なし')] : []), ...(helicopter() ? [el('option', {value: SITE}, '場外離着陸場')] : []),
     ...groups());
@@ -102,12 +103,12 @@ function choose(role, code) {
 
 const place = role => form.elements[role].value === SITE ? sites[role].read() : form.elements[role].value;
 function flight() {
-  const f = form.elements, body = {aircraft: f.aircraft.value, departure: place('departure'), arrival: place('arrival'), etd: f.etd.value, eta: f.eta.value, waypoints: stops.read()};
+  const f = form.elements, body = {aircraft: f.aircraft.value, departure: place('departure'), arrival: place('arrival'), etd: f.etd.value, eta: f.eta.value, waypoints: stops.read(), ...(!helicopter() && {performance: f.performance.value})};
   return f.altitude.value ? {...body, altitude_ft: Math.round(+f.altitude.value)} : body;
 }
 function flightBack() {
   const f = form.elements, there = flight(), body = {aircraft: there.aircraft, departure: there.arrival, arrival: there.departure, etd: f.back_etd.value, eta: f.back_eta.value, waypoints: backStops.read()};
-  const altitude = f.back_altitude.value || f.altitude.value;
+  const altitude = f.back_altitude.value;
   return altitude ? {...body, altitude_ft: Math.round(+altitude)} : body;
 }
 const spot = role => { const p = place(role); return typeof p === 'string' ? known.places[p] : {...p, name: p.name || ROLES[role]}; };
@@ -135,7 +136,7 @@ function round() {
 }
 // The route depends on these fields only; the ones inside the route part and the AI choices must not start a new search.
 form.addEventListener('change', event => {
-  const {name} = event.target, places = ['aircraft', 'departure', 'arrival', 'altitude'].includes(name) || event.target.closest('.site');
+  const {name} = event.target, places = ['aircraft', 'performance', 'departure', 'arrival', 'altitude'].includes(name) || event.target.closest('.site');
   if (name === 'round') round();
   if (places || name === 'round' || name === 'alternate') tafs.want(wanted());
   if (places || ['etd', 'eta'].includes(name)) routes.changed();
@@ -237,6 +238,8 @@ try {
   }
   for (const radio of form.elements.aircraft) radio.onchange = () => { Object.keys(ROLES).forEach(choices); stops.refresh(); backStops.refresh(); };
   form.elements.altitude.value = last.altitude || '';
+  form.elements.performance.value = recall('cavok-performance') || 'jet';
+  form.elements.performance.addEventListener('change', event => store('cavok-performance', event.target.value));
   form.elements.etd.value = when(120);
   form.elements.eta.value = when(210);
   form.elements.back_altitude.value = last.back_altitude || '';

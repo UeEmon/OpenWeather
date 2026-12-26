@@ -356,7 +356,7 @@ class Documents:
         notams, warned, forecasts = read('notam'), read('navwarn'), (read('taf') or {}).get('forecasts') or {}
         bundle = flight.gather(read, status['request'])
         routes.refresh(self.root.parent / 'airways')
-        for ending, words, way in flight.ways(status['request']):
+        for ending, words, way in flight.ways(bundle['request']):
             (bundle['back'] if ending else bundle)['detour'] = found = detour.find(bundle, way, read, ending=ending)
             if found:
                 bundle['facts'].append(detour.fact(found, ending, words))
