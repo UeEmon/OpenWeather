@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, spending, spots, trial, typed, video
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, sky, spending, spots, trial, typed, video
 from .flight import RequestError
 from .taf import JST
 
@@ -352,7 +352,7 @@ class Documents:
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
         points = point.facts(bundle, found)
-        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points
+        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in [sky.fact(bundle, found)] if f]
         bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle), warnings=bundle['navwarns'])
         mapsvg.to_png(svg, folder / 'route.png')

@@ -185,7 +185,8 @@ def spoken(text):
     text = re.sub(r'(?<![\d/-])(\d{4})([/-])(\d{1,2})\2(\d{1,2})(?![\d/-])', r'\1年\3月\4日', text)
     text = re.sub(r'(?<![\d/])(1[0-2]|0?[1-9])/(3[01]|[12]\d|0?[1-9])(?![\d/]|以上|以下|程度|件)', r'\1月\2日', text)
     text = re.sub(r'(?<=\d日) ?[(（]([月火水木金土日])(?:曜日?)?[)）]', r'、\1曜日', text)
-    text = re.sub(r'((?<=日)\s*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: ('' if m[1] is None else '、') + clock(m[2], m[3]), text)
+    # A full stop parts the date from the time. After a comma the voice ran on, as if both were one word.
+    text = re.sub(r'(?:(?<=日)(の?)[\s、,]*)?(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])', lambda m: {None: '', '': '。', 'の': 'の、'}[m[1]] + clock(m[2], m[3]), text)
     text = re.sub(r'(?<=[A-Za-z])-(?=\d)', '', text)  # a hyphen inside a name is not a minus
     text = re.sub(r'(?<![\d.])-(?=\d)', 'マイナス', text)
     for unit, read in (('kt', 'ノット'), ('ft', 'フィート'), ('km', 'キロ'), ('mm/h', 'ミリ毎時'), ('mm', 'ミリ'), ('m', 'メートル'), ('NM', '海里'), ('[%％]', 'パーセント')):
@@ -226,7 +227,7 @@ def keeping(folder, synth=None, readings=None, guide='hiyori'):
         if engine == 'none':
             return synth(engine, text)
         text = spots.read_aloud(text, readings)
-        chosen = (engine, providers.TTS_MODELS.get(engine), VOICES[guide].get(engine), MANNERS[guide], text)
+        chosen = (engine, providers.TTS_MODELS.get(engine), VOICES[guide].get(engine), MANNERS[guide], providers.TTS_INSTRUCTIONS, spoken(text))
         kept = folder / (hashlib.sha256(repr(chosen).encode()).hexdigest()[:32] + '.pcm')
         if not kept.exists():
             folder.mkdir(exist_ok=True)

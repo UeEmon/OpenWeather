@@ -49,9 +49,18 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - sourceに「利用者が手で入力した電文」とあるTAFとTAF判定を使うときは、手入力の予報であることを一度書く。
 - type「上空の気圧配置の計算」のtroughs・ridges・jetsは、数値予報の格子からコードが計算した位置（lineは[緯度, 経度]の並び、east_ktは東へ動く速さ、strength_mは谷・尾根のはっきりさ）。
   alongは経路の気温と高度の12時間の変化。気象庁の解析ではないので、「数値予報の計算では」と書く。
-- type「地上天気図の高気圧・低気圧」は、気象庁が地上天気図の元データとして発表した値で、図から読み取った値より優先する。pressure_hpaは中心の気圧、towardは移動方向、speed_ktは速度、movingは移動の言葉、areaは海域・地域の名前、kmは経路からの距離、whyは飛行に影響すると選んだ理由。
-  地上天気図の解説で挙げる高気圧・低気圧・台風の中心は、このfactのsystemsにあるものだけにする。ほかの中心は飛行に影響しない遠方のものなので、図に見えても、短期予報解説資料などの文章にあっても、headline・summary・points・charts・routeなどのどこにも書かない。systemsが空なら「この飛行に影響する範囲に中心はない」と書き、気圧の傾きや風など、経路の状況だけを解説する。このfactがavailable=falseのときは、経路の近くの中心だけを書く。ただし、質問で遠方の中心を尋ねられたときは、図から分かる範囲で答えてよい。
-  高気圧・低気圧を挙げるときは、場所・中心の気圧・移動方向・速度をそろえて書く（例: 千島近海の低気圧972hPaは、北東へ30ktで進んでいる）。forecastがtrueの予想図には移動の記載がないので、「記載がない」とし、向きや速さを推測して値のように書かない。
+- type「地上天気図の解析」は、気象庁が地上天気図の元データとして発表した高気圧・低気圧・前線・等圧線の値と、その線からのコードの計算で、図から読み取った値より優先する。systemsのpressure_hpaは中心の気圧、towardは移動方向、speed_ktは速度、movingは移動の言葉、areaは海域・地域の名前、kmは経路からの距離、whyは飛行に影響すると選んだ理由。
+  地上天気図の解説で挙げる高気圧・低気圧・台風の中心は、このfactのsystemsとchangesにあるものだけにする。ほかの中心は飛行に影響しない遠方のものなので、図に見えても、短期予報解説資料などの文章にあっても、headline・summary・points・charts・routeなどのどこにも書かない。systemsが空なら「この飛行に影響する範囲に中心はない」と書き、前線・等圧線の間隔・変化を解説する。このfactがavailable=falseのときは、経路の近くの中心だけを書く。ただし、質問で遠方の中心を尋ねられたときは、図から分かる範囲で答えてよい。
+  高気圧・低気圧を挙げるときは、場所・中心の気圧・移動方向・速度をそろえて書く（例: 千島近海の低気圧972hPaは、北東へ30ktで進んでいる）。forecastがtrueの予想図には移動の記載がないので、「記載がない」とし、図から向きや速さを推測して値のように書かない。実況からの動きはchangesの計算を使い、「実況図からの計算では」と書く。
+  地上天気図は、中心だけでなく、前線・等圧線・変化を必ず合わせて解析する。
+  frontsは経路から500km以内の前線で、whereは経路との位置、lowはその前線が伸びる元の低気圧（「遠方の低気圧」とあるものは、値や場所を書かずにそのまま「遠方の低気圧」と書く）。前線ごとに、経路のどこを、いつごろ横切るか近づくかと、その種類に応じた天気を書く。温暖前線は前方に広がる層状の雲・持続する降水・視程の低下と霧、寒冷前線は前線付近の狭い帯の対流雲・しゅう雨や雷雨と、通過に伴う風向の急変・突風・気温の低下、停滞前線は長く続く雲と降水、閉塞前線は両方の性質が混ざる雲と降水、埋もれた対流雲を考える。前線の近くでは、前線面を挟む風の違いによる低層ウインドシアーも考える。これらは一般的な性質なので、雲・レーダー・METAR・TAF・上空の図で今回もそうかを確かめて書き、確かめられないときはそう書く。frontsが空なら「経路から500km以内に前線はない」と書く。
+  gradientは経路の各地点の等圧線の傾き、narrowestは経路で等圧線の間隔が最も狭い所。interval_kmは4hPaごとの等圧線の間隔で、狭いほど気圧の傾きが大きく、風が強い。lowerは気圧の低い側の方角、geostrophic_ktとwind_fromは、その傾きに見合う、地面の摩擦が効かない高さの風（地衡風）の目安である。地上の風として書かない。地上の風は摩擦で弱まり、低圧側へ向きを変える。低気圧の周りで等圧線の曲がりが強い所では、実際の風は地衡風より弱い。METAR・TAF・上空の予報の風と比べ、違うときは地形・摩擦・時刻の差などを考える。間隔の「狭い」「広い」は経路の中での比較や実況と予想の比較として、数値を添えて書く。
+  changesは、実況図から予想図（to_jst、hours時間後）までの変化で、systemsは中心、frontsは前線（passesは通過する所）、gradientは等圧線の間隔の変化。textは計算の結果を書いた文である。実況図と予想図の中心や前線の対応はコードの推定で、気象庁の発表ではないので、「対応する中心がない」を「消える」「発生する」と言い切らない。2枚の図の間に飛行時刻があるときは、飛行時刻がその間のどのあたりかをふまえ、途中の位置は目安として書く。changesのsystemsとfrontsにある中心は、挙げてよい。
+  西高東低（冬型）・南高北低・気圧の谷・帯状の高気圧などの気圧配置の型は、図の等圧線と前線の並びから判断して書く。遠方の中心の値や場所は書かない。
+- type「衛星・レーダーと経路」は、ひまわりの赤外画像とレーダーの色を、コードが経路に沿って読み取った値である。radarのsectionsは降水のある区間（on_routeがtrueなら経路にかかり、falseなら経路の50km以内にある）、strongestは最大の強さ、share_percentは経路のうち降水のかかる割合。「1時間後の予想」は気象庁の降水ナウキャストである。
+  satelliteのalongは、経路の各地点の赤外画像の明るさ（0〜100。雲頂が高く冷たいほど大きい）で、雲頂の温度や高さの値ではない。地点どうしと1時間前との比較、図の読み取りの確かめにだけ使い、この数値は文章に書かない。
+  赤外画像とレーダーは、今の雲と降水を述べるだけで終わらせず、必ず飛行ルートへの影響を書く。経路のどの区間（出発地からの距離か、近くの地名・海域）に、どの層の雲やどの強さの降水がかかるか。雲域と降水域がどちらへ動いているか（1時間前・1時間後との比較と、上空の風）。出発時刻と各区間を通る時刻に、かかり続けるか、離れるか、上流から新しく近づくか。巡航高度は雲頂より上か、雲の中か、雲の下か。上昇・巡航・降下のそれぞれで、視程の低下、着氷、乱気流、積乱雲を避ける必要が起こり得るか。
+  赤外画像の明るい雲とレーダーの降水が重なる所は、発達した対流雲か厚い雨雲の可能性として、雷の情報・SIGMET・安定度の指数と照らし合わせる。雲があって降水のない所、レーダーに写りにくい遠い海上や山の陰は、そう書き分ける。実況は今の状態なので、飛行まで時間が離れるほど予想図と数値予報に重きを置き、その差の時間を書く。
 - 降水・乱気流・着氷の強さは「弱」「並」「強」の3つの名称で書く（弱のしゅう雨、並の乱気流、強の着氷）。電文の「-」とFBL・LGTは弱、符号のない降水とMODは並、「+」とSEVは強である。「弱い」「中程度」「強い」と書かない。強さの記載がないものに強さを付けない。
 - 気象衛星の赤外画像は、画像の濃淡から雲頂の高さを判断し、「低層の雲」「中層の雲」「高層の雲」と、その広がる場所で書く。「白い雲」「灰色の雲」「明るい」「暗い」のような、画像の色や明るさの言い方で済ませない。
   濃淡と雲の対応は気象庁の資料（気象衛星センター「気象衛星画像の解析と利用」の雲型判別）に従う。温度の低い所が明るく写り、広がった雲では高層の雲が最も明るく、次いで中層の雲、低層の雲の順になる。塊の雲では、発達した積乱雲が最も明るく、次いで雄大積雲で、発達の弱い積雲は暗い。形では、筋状や羽毛状は高層の雲、塊状は対流性の雲である。
@@ -70,13 +79,15 @@ TASK = """上のデータと図から、この飛行のブリーフィング資�
 - points: 注意点を重い順に最大8件。numberは1からの通し番号。attentionの番号（attention_ids）をまとめてよい。warningのattentionは必ずどれかのpointに入れる。
   analysisには「なぜそうなるか」を、天気図の気圧配置・前線・上空の寒気や風と、電文を結び付けて書く。impactには、飛行のどの段階に何が起こり得るかを書く。
   whenは時間帯、checkは出発までに見直すもの。facts・charts・docsには根拠のidを入れる。
-- charts: 渡した図ごとに、findingに図から読み取れること、impactにこの飛行への意味を書く。地上天気図のfindingには、factのsystemsにある高気圧・低気圧の中心の気圧、移動方向、速度を必ず書く。対象時刻と飛行時刻の差も考える。
+- charts: 渡した図ごとに、findingに図から読み取れること、impactにこの飛行への意味を書く。地上天気図のfindingには、type「地上天気図の解析」のfactにある、高気圧・低気圧の中心の気圧・移動方向・速度、前線の種類と経路との位置、経路の等圧線の間隔を必ず書く。予想図のfindingには、実況図からの変化も書く。赤外画像とレーダーのfindingには、経路にかかる雲域・降水域の区間と動き、impactには、出発から到着までのどの区間・高度・時間帯に、どんな影響があるかを必ず書く。影響がないと読めるときも、何を見てそう読んだかを書く。対象時刻と飛行時刻の差も考える。
 - airports: 空港ごとに、実況から予定時刻までの変化を解説する。
 - places: 滞空地点の解析がある地点ごとに、滞空する時間の天気を図から解析する。項目は、wind（海面・地面付近の風向と風速）、precipitation（降水の種類と強さ、雷・積乱雲、着氷・乱気流などの現象）、
   visibility（視程と、霧・もやの可能性）、cloud_low・cloud_mid・cloud_high（下層・中層・高層の雲量と、読めるときは雲底・雲頂）。
   その地点の切り抜き図を必ず見て、印の位置で読む。風は印に近い矢羽の向きと羽根から読む。複数の図と数値予報が食い違うときは、両方を書く。
   chartsには、読むのに使った図だけを入れる。どの図からも分からない項目は、推測せずに「図からは読み取れません」と書く。overviewは、その地点の天気のまとめを2〜3文で書く。
-- study: 天気図・数値・実況を突き合わせた、上空と悪天の解析。項目ごとに2〜4文。まず切り抜きを自分で読み、次に全体の図で上流（西側）を見て、最後に「上空の気圧配置の計算」と経路の数値で確かめる。
+- study: 天気図・数値・実況を突き合わせた、地上・上空と悪天の解析。項目ごとに2〜4文（surfaceとskyは5〜8文）。上空の項目は、まず切り抜きを自分で読み、次に全体の図で上流（西側）を見て、最後に「上空の気圧配置の計算」と経路の数値で確かめる。
+  surface（地上天気図の実況と予想を見比べた解析。気圧配置の型、飛行に影響する高気圧・低気圧、低気圧から伸びる前線の位置と経路への影響、経路の等圧線の間隔と風、実況図から予想図までに中心・前線・等圧線がどう変わり、飛行時刻に経路の天気がどうなるかの順に書く。chartsには見比べた実況図と予想図を入れる）、
+  sky（赤外画像とレーダーを重ねて読んだ、飛行ルートへの影響。5〜8文。経路の区間ごとの雲の層と降水の強さ、雲域と降水域の動き、飛行時刻に経路へかかるかどうか、巡航高度と雲頂の関係、上昇・巡航・降下で起こり得ることの順に書く。chartsには赤外画像とレーダーを入れる）、
   jet（300hPaの等風速線と風から、ジェット気流の軸の位置・風速と、経路がその北側・南側・直下のどこを通るか）、
   trough（500hPaの等高線の南への張り出しと正の渦度から、気圧の谷・尾根の位置、深まり具合、東へ動く速さ、経路を通る時刻の見込みと、地上の低気圧・前線とのつながり）、
   thermal（500hPaの寒気と850hPaの等温線の混んだ所から、寒気・暖気の流れ込みと前線帯。12時間の気温の変化も使う）、moisture（700hPaの湿数3℃未満の域と上昇流・下降流から、雲の広がりと厚さ）、
@@ -125,6 +136,8 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実�
 - 上空と悪天の解析（study）の、谷・ジェット気流・寒気・前線帯・湿った域の位置、値、動く向きと速さが、図とも「上空の気圧配置の計算」とも合わない
 - 「AIの読み取りを描いた図」の実線・範囲・丸（study.marks）が、その図の等高線・等風速線・等温線・渦度から見て、明らかにずれた所にある（谷の線が等高線の曲がりを外れているなど、おおむね2度以上）。
   指摘には印のnumberと、正しい位置の緯度・経度を書く。破線の「計算の谷」「計算の軸」などはコードが数値予報から描いたもので、指摘の対象ではない
+- 地上天気図の前線の種類・位置・元の低気圧、等圧線の間隔、実況から予想への変化が、type「地上天気図の解析」とも図とも合わない。地衡風の目安を地上の風として書いている。経路から500km以内にある前線や、大きな変化に触れていない
+- 赤外画像とレーダーの解説が、経路の区間・降水の強さ・動きについて、図ともtype「衛星・レーダーと経路」とも合わない。今の雲と降水を述べるだけで、飛行ルートへの影響を書いていない
 - 気象衛星の赤外画像の雲の層（低層・中層・高層）が、画像の濃淡とも、電文や予想図の雲の高さとも合わない。薄い高層の雲、低層の雲、霧を、赤外画像だけで言い切っている
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
 - 運航の可否を断定している、または気象庁の発表と異なる独自の予報をしている
@@ -141,7 +154,7 @@ CHECK_SCHEMA = {
     },
     'required': ['ok', 'issues'], 'additionalProperties': False,
 }
-STUDY = {'jet': 'ジェット気流（300hPa）', 'trough': '気圧の谷・尾根と渦度（500hPa）', 'thermal': '寒気・暖気と前線帯（500・850hPa）', 'moisture': '湿りと上昇流（700hPa）', 'change': '飛行時刻までの変化',
+STUDY = {'surface': '地上の気圧配置・前線・等圧線', 'sky': '雲と降水の飛行ルートへの影響', 'jet': 'ジェット気流（300hPa）', 'trough': '気圧の谷・尾根と渦度（500hPa）', 'thermal': '寒気・暖気と前線帯（500・850hPa）', 'moisture': '湿りと上昇流（700hPa）', 'change': '飛行時刻までの変化',
          'convection': '大気の安定度と対流雲', 'turbulence': '乱気流', 'icing': '着氷', 'low': '霧・低い雲・低層ウインドシアー', 'agreement': '実況との答え合わせと確からしさ'}
 TOPICS = {  # search words that lead to the explanatory passages, not only to code tables
     '霧と低い雲': ['霧の発生と種類 放射霧 移流霧', 'fog formation low clouds hazards to pilots'],
@@ -155,6 +168,14 @@ TOPICS = {  # search words that lead to the explanatory passages, not only to co
     '台風': ['台風 風 構造', 'tropical cyclone'],
     '黄砂': ['黄砂 視程'],
 }
+# Passages every reading of the surface chart rests on: {topic: [(source, headings)]}. Fronts near the route add what is written about their kind.
+SURFACE = {
+    '前線と気圧配置': [('term-front', ['前線に関する用語', '気圧配置、天気図に関する用語'])],
+    '等圧線の間隔と風': [('faa-weather', ['10.3.1 Pressure Gradient Force (PGF)', '10.3.3 Friction Force'])],
+}
+SURFACE_SEARCH = {'前線と気圧配置': ['低気圧の一生 前線 閉塞', 'wave cyclone model stage mature low fronts'], '等圧線の間隔と風': ['等圧線の間隔が狭い 気圧傾度力 風']}
+FRONTS = {'温暖前線': ('11.3.1 Warm Front', 'warm front weather'), '寒冷前線': ('11.3.2 Cold Front', 'cold front showers gusty wind shift'),
+          '停滞前線': ('11.3.3 Stationary Front', 'stationary front weather'), '閉塞前線': ('11.3.4 Occluded Front', 'occluded front weather')}
 RULES = ['航空法 第73条の2', '航空法施行規則 第164条の15', '航空法施行規則 第5条']  # the check before departure, and the visual meteorological conditions
 WEATHER_TOPICS = {'FG': '霧と低い雲', 'SN': '降雪と視程', 'TS': '積乱雲と雷', 'GR': '積乱雲と雷', 'SQ': '積乱雲と雷', 'FZ': '着氷', 'VA': '火山灰', 'DU': '黄砂'}
 HAZARD_TOPICS = {'TURB': '乱気流', 'ICE': '着氷', 'TS': '積乱雲と雷', 'TSGR': '積乱雲と雷', 'VA': '火山灰', 'TC': '台風', 'MTW': '山岳波'}
@@ -207,14 +228,28 @@ def climatology(library, bundle):
     return out
 
 
+def on_surface(library, bundle):
+    """[(topic, passage)] that explain the surface chart: the isobars and the wind, and the kinds of front near the route."""
+    fact = next((f for f in bundle['facts'] if f['id'] == 'pressure' and f['available']), None)
+    if not fact:
+        return []
+    out = [(topic, p) for topic, held in SURFACE.items() for sid, headings in held for p in library.headed(sid, headings)]
+    out += [(topic, p) for topic, queries in SURFACE_SEARCH.items() for p in library.search(queries, 2, rules=False)]
+    near = {f['kind'] for part in (*fact['charts'], *fact['changes']) for f in part['fronts']}
+    for kind, (heading, words) in FRONTS.items():
+        if kind in near:
+            out += [(kind, p) for p in (*library.headed('faa-weather', [heading]), *library.search([f'{kind} 天気 特徴', words], 3, rules=False))]
+    return out
+
+
 def ground(library, bundle, charts):
     """Passages of the reference library for this flight, each with the topic it answers."""
     out, seen = [], set()
-    for topic, queries in topics(bundle, charts).items():
-        for p in library.search(queries, 3, rules=False):
-            if p['id'] not in seen:
-                seen.add(p['id'])
-                out.append({**p, 'topic': topic})
+    looked = ((topic, p) for topic, queries in topics(bundle, charts).items() for p in library.search(queries, 3, rules=False))
+    for topic, p in (*on_surface(library, bundle), *looked):
+        if p['id'] not in seen:
+            seen.add(p['id'])
+            out.append({**p, 'topic': topic})
     return out + [{**p, 'topic': '関係する規則'} for p in library.articles(RULES)]
 
 
@@ -397,7 +432,7 @@ LIVE = ('chart:satellite', 'chart:radar')  # these change every few minutes
 def carried(before, bundle, charts, library_passages):
     """(the text of an earlier document of this flight, ready to be brought up to date, and what is new since), or None when all of it has to be written."""
     old = before.get('result') or {}
-    if not old.get('by') or not old.get('study') or before.get('checks') and not before['checks'][-1]['ok']:
+    if not old.get('by') or not old.get('study') or any(k not in old['study'] for k in STUDY) or before.get('checks') and not before['checks'][-1]['ok']:
         return None
     issue, then = lambda c: (c['available'], c.get('issued'), c.get('valid')), {c['id']: c for c in before['charts']}
     shown = {c['id']: c for c in charts if c['available']}

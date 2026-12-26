@@ -8,6 +8,7 @@ from . import geo, places
 
 GSI = 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'
 FONT = "'Noto Sans CJK JP','Noto Sans JP','IPAexGothic','IPAGothic','Hiragino Sans'"  # Japanese glyphs only: no generic fallback, which may be a Chinese font
+NOWCAST = 'jmatile/data/nowc/'
 JAPAN = (20.0, 122.0, 46.0, 154.0)  # where the tiles exist (south, west, north, east)
 
 
@@ -48,19 +49,21 @@ class View:
 
 
 def tiles(view, mime, template, get):
-    out, n = [], 2 ** view.z
-    for ty in range(max(0, int(view.oy // 256)), min(n - 1, int((view.oy + view.h) // 256)) + 1):
-        for tx in range(int(view.ox // 256), int((view.ox + view.w) // 256) + 1):
-            px, py = tx * 256 - view.ox, ty * 256 - view.oy
-            south, west = view.lat_lon(px, py + 256)
-            north, east = view.lat_lon(px + 256, py)
+    # JMA's nowcast has tiles at even zooms only: at an odd one the server answers with an empty picture, which looks like no rain at all.
+    z = view.z + view.z % 2 if NOWCAST in template else view.z
+    out, n, size = [], 2 ** z, 256 * 2 ** (view.z - z)
+    for ty in range(max(0, int(view.oy // size)), min(n - 1, int((view.oy + view.h) // size)) + 1):
+        for tx in range(int(view.ox // size), int((view.ox + view.w) // size) + 1):
+            px, py = tx * size - view.ox, ty * size - view.oy
+            south, west = view.lat_lon(px, py + size)
+            north, east = view.lat_lon(px + size, py)
             if east < JAPAN[1] or west > JAPAN[3] or north < JAPAN[0] or south > JAPAN[2]:
                 continue
             try:
-                raw = get(template.format(z=view.z, x=tx % n, y=ty))
+                raw = get(template.format(z=z, x=tx % n, y=ty))
             except OSError:
                 continue
-            out.append(f'<image x="{px:.1f}" y="{py:.1f}" width="256.5" height="256.5" href="data:{mime};base64,{base64.b64encode(raw).decode()}"/>')
+            out.append(f'<image x="{px:.1f}" y="{py:.1f}" width="{size + .5}" height="{size + .5}" href="data:{mime};base64,{base64.b64encode(raw).decode()}"/>')
     return ''.join(out)
 
 

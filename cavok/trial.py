@@ -34,7 +34,7 @@ def places(result):
     """(name, holder, key) of the texts that may get an error, one part of the document after the other."""
     study = result['study']
     yield from ((f"図 {c['id']}", c, 'finding') for c in result['charts'])
-    yield from ((analysis.STUDY[k], study[k], 'text') for k in analysis.STUDY)
+    yield from ((analysis.STUDY[k], study[k], 'text') for k in analysis.STUDY if k in study)
     yield from ((a['role'], a, 'explanation') for a in result['airports'])
     yield '経路', result['route'], 'explanation'
 

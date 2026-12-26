@@ -8,7 +8,7 @@ import json
 import logging
 import re
 
-from . import notam, point, pressure, taf, providers, units
+from . import notam, point, pressure, sky, taf, providers, units
 from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
 from .guides import GREETINGS, tone
@@ -36,8 +36,10 @@ SYSTEM = """あなたは航空機の乗員に向けた、航空気象ブリー�
 - {{名前}} は、その章の材料にあるものだけを、材料と同じ意味で使う。どの場所・時刻・実況・予報の値かを取り違えない。値には単位が含まれているので、単位を書き足さない。
 - 材料にない現象・原因・予報を足さない。「参考」とある空港の値は、離れた最寄りの空港の値だと分かるように言う。
 - 高気圧・低気圧は、場所、中心の気圧、移動方向、速度をそろえて言い、材料にある値を省かない。海域と地域の名前は、材料のとおりに言う。材料の文（plain）にない遠方の高気圧・低気圧の中心は、解説の要点（notes）にあっても言わない。
+- 前線は、種類、伸びる元の低気圧、経路との位置を言う。等圧線の間隔は、狭いほど風が強いことを添えて言う。気圧の傾きに見合う上空の風を、地上の風と言わない。実況図から予想図への変化は、何がどう変わるかが分かるように、材料の順に言う。
 - 降水・乱気流・着氷の強さは、材料のとおり「弱」「並」「強」で言う（弱のしゅう雨、並の乱気流、強の着氷）。「弱い」「中程度」「強い」「激しい」と言い換えない。材料にない強さを足さない。
 - 天気図の章には、実況図と予想図が並んで映る。どちらの図のことかが分かるように、「実況図では」「予想図では」と、時刻を添えて言う。雲と降水の章では、衛星画像とレーダーを同じように言い分ける。画面に出ていない図を「この図」のように言わない。
+- 雲と降水の章では、今の雲と降水だけでなく、飛行ルートのどの区間にかかるか、出発から到着までにどう動くか、どの高度・どの段階で影響し得るかまで言う。材料の解説（notes）にある影響を省かない。
 - 衛星画像の雲は、「白い」「灰色の」のような色や明るさではなく、材料にある低層・中層・高層の雲で言う。
 - 実況と予報を区別する。一時的な変化は「一時的に」と言う。データがないものは「ありません」と言い、「問題ない」と言い換えない。
 - NOTAMは、材料の場所・内容・期間を言う。原文（original）は内容を分かりやすくするためだけに使い、略語は日本語に直し、滑走路は「滑走路」のすぐ後に番号を書く。原文の時刻は世界時なので言わない。原文にない理由や影響を足さない。
@@ -245,12 +247,13 @@ def chapters(document, length):
     together = lambda *ids: [pictures[i] for i in ids if i in pictures]
     dated = lambda c: f"{c['name']}は、{c['valid_jst'] or c['issued_jst']}のものです。" + ('' if short else f"{c['what'].split('。')[0]}を示しています。")
     explained = lambda charts: [f"{c['name']}: {reading[c['id']]['finding']} {reading[c['id']]['impact']}" for c in charts if c['id'] in reading]
-    systems = [t for _, sentences in pressure.told(document, *((2, 1) if short else ())) for t in sentences]
-    maps, sky = together('chart:surface-now', 'chart:surface-forecast', 'chart:surface-forecast-return'), together('chart:satellite', 'chart:radar')
+    systems = [t for _, sentences in pressure.told(document, *((1, 1) if short else ())) for t in sentences]
+    maps, above, study = together('chart:surface-now', 'chart:surface-forecast', 'chart:surface-forecast-return'), together('chart:satellite', 'chart:radar'), result.get('study') or {}
     if maps:
-        add('weather', 'weather', '今と予想の気圧配置' if len(maps) > 1 else '気圧配置', (14 if fuller else 18) if short else 42 if systems else 14 * len(maps), systems or [dated(c) for c in maps], [] if short else explained(maps), charts=maps)
-    if sky:
-        add('sky', 'weather', '雲と降水', (8 if fuller else 10) if short else 24, [dated(c) for c in sky], explained(sky), charts=sky)
+        add('weather', 'weather', '今と予想の気圧配置' if len(maps) > 1 else '気圧配置', (17 if fuller else 20) if short else (44 if fuller else 64) if systems else 14 * len(maps), systems or [dated(c) for c in maps], ([] if short else explained(maps)) + ([study['surface']['text']] if study.get('surface') else []), charts=maps)
+    if above:
+        rain = sky.told(document, 1 if short else 2)
+        add('sky', 'weather', '雲と降水', ((10 if fuller else 12) if rain else 8 if fuller else 10) if short else (28 if fuller else 40) if rain else 24, rain or [dated(c) for c in above], explained(above) + ([study['sky']['text']] if study.get('sky') else []), charts=above)
     points = result['points'][:3]
     whole = lambda p: worded('。'.join(t.rstrip('。') for t in (p['title'], p['analysis']) if t) + '。')
     if short or not points:
