@@ -12,7 +12,7 @@ import re
 import subprocess
 from xml.sax.saxutils import escape
 
-from . import charts, providers, script, speech, voicevox
+from . import charts, overhead, providers, script, speech, voicevox
 from .flight import ROLES, feet, jst, ways, when_of
 from .guides import GREETINGS, GUIDES
 from .mapsvg import FONT
@@ -206,6 +206,22 @@ def point(s, document, chapter):
             y = s.text(x, y, body, size, em=em / size, rows=max(1, int((BOTTOM - y) / (size * 1.45)) + 1)) + 12
 
 
+def hazards(s, document, chapter):
+    """The chart of the hazards beside what was found of each."""
+    chart, parts = chapter['chart'], chapter['parts']
+    x = LEFT + 576 if chart else LEFT
+    if chart:
+        s.picture(chart['file'], LEFT, TOP, 560, BOTTOM - TOP, shown(chart), chart['credit'])
+    h, em = (BOTTOM - TOP - 12 * (len(parts) - 1)) / len(parts), RIGHT - x - 36
+    # One size for all the cards, as large as the longest text allows.
+    size = next((n for n in range(20, 12, -1) if all(len(wrap(t, em / n, 999)) * n * 1.45 <= h - 44 for t in parts.values())), 13)
+    for i, (key, text) in enumerate(parts.items()):
+        y = TOP + i * (h + 12)
+        s.rect(x, y, RIGHT - x, h, CARD, 8)
+        s.text(x + 18, y + 27, overhead.HAZARDS[key], 17, ACCENT, bold=True)
+        s.text(x + 18, y + 36 + size, text, size, em=em / size, rows=max(1, int((h - 40) / (size * 1.45))))
+
+
 def points(s, document, chapter):
     listed = chapter['points']
     if not listed:
@@ -369,7 +385,7 @@ def route(s, document, chapter):
 
 def summary(s, document, chapter):
     y = TOP + 16
-    checks = ['NOTAMと航行警報（この動画では全てを伝えていません）', '最新のMETAR・TAF・SIGMET', *(p['check'] for p in document['result']['points'] if p['check']),
+    checks = ['NOTAMと航行警報（この動画では全てを伝えていません）', *(['上空の気圧配置（資料の「上空と悪天の解析」）'] if chapter.get('left') else []), '最新のMETAR・TAF・SIGMET', *(p['check'] for p in document['result']['points'] if p['check']),
               *(f"{p['place']}: {p['title']}" for p in document['attention'] if p['level'] == 'unknown')]
     checks = checks[:5]
     tall = lambda size: sum(len(wrap(t, 1150 / size, 9)) * size * 1.45 + 27 for t in checks)
@@ -392,7 +408,7 @@ def summary(s, document, chapter):
         y = s.text(LEFT + 690, y, t, 13, em=482 / 13, rows=2)
 
 
-DRAW = {'overview': overview, 'weather': weather, 'point': point, 'points': points, 'airports': airports, 'notams': notams, 'route': route, 'summary': summary}
+DRAW = {'overview': overview, 'weather': weather, 'point': point, 'points': points, 'airports': airports, 'notams': notams, 'hazards': hazards, 'route': route, 'summary': summary}
 
 
 def slide(document, listed, index, folder):

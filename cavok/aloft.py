@@ -35,9 +35,14 @@ def quarter(right, low):
 
 KINDS = {  # what can be marked: (name, line, area or spot, colour)
     'trough': ('気圧の谷', 'line', '#d9480f'), 'ridge': ('気圧の尾根', 'line', '#7a7300'), 'jet': ('ジェット気流の軸', 'line', '#6d28d9'), 'front': ('前線帯', 'line', '#1d4ed8'),
+    'isotherm': ('寒気の等温線', 'line', '#0369a1'),
     'cold': ('寒気', 'spot', '#0369a1'), 'warm': ('暖気', 'spot', '#b91c1c'), 'vorticity': ('正の渦度の中心', 'spot', '#0f766e'), 'vortex': ('寒冷渦・低気圧の中心', 'spot', '#111827'),
     'moist': ('湿った域', 'area', '#15803d'), 'ascent': ('上昇流の域', 'area', '#a16207'), 'descent': ('下降流の域', 'area', '#475569'),
 }
+TEMPERATURE = re.compile(r'(500|850)hPaの(?:高度・)?気温')  # the maps that show the lines of equal temperature of a level
+# On paper without colours the lines differ in their dashes: none, long, dots, dash and dot.
+DASHES = {'ridge': '22 12', 'isotherm': '2 13', 'front': '26 10 3 10', 'moist': '10 8', 'descent': '3 9'}
+LETTERS, FADED = 25, .55  # pixels of a label, to be read at half the width of a page; how dark the chart stays under the lines
 LEAST = {'line': 2, 'area': 3, 'spot': 1}
 MOST_MARKS, LABEL = 16, 28
 
@@ -71,10 +76,10 @@ def window(route, frame, fit):
     return x, y, w, h
 
 
-def picture(png, size, shapes, path):
-    """The PNG with shapes laid over it."""
+def picture(png, size, shapes, path, strength=1):
+    """The PNG with shapes laid over it. strength: how dark the PNG stays, so that the shapes stand out."""
     mapsvg.to_png(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{size[0]}" height="{size[1]}" viewBox="0 0 {size[0]} {size[1]}" font-family="{mapsvg.FONT}">'
-                  f'<image width="{size[0]}" height="{size[1]}" xlink:href="data:image/png;base64,{base64.b64encode(png).decode()}"/>' + ''.join(shapes) + '</svg>', path)
+                  f'<rect width="{size[0]}" height="{size[1]}" fill="#fff"/><image opacity="{strength}" width="{size[0]}" height="{size[1]}" xlink:href="data:image/png;base64,{base64.b64encode(png).decode()}"/>' + ''.join(shapes) + '</svg>', path)
 
 
 def graticule(at, size):
@@ -105,13 +110,17 @@ def cut(raw, box, fit, bundle, path):
     fit = fit[0] * zoom, complex((fit[1].real - x) * zoom, (fit[1].imag - y) * zoom)
     at = lambda lat, lon: point.spot(fit, lat, lon)
     shapes = graticule(at, size)
-    for way in [bundle['route'], *([bundle['back']['route']] if bundle.get('back') else [])]:
+    for way in ways(bundle):
         shapes.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="3" stroke-opacity=".75"/>' % (' '.join('%.1f,%.1f' % at(*p) for p in way), MARK))
     for role in ('departure', 'arrival'):
         px, py = at(bundle['airports'][role]['lat'], bundle['airports'][role]['lon'])
         shapes.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="none" stroke="{MARK}" stroke-width="3"/>')
     picture(done.stdout, size, shapes, path)
     return {'size': list(size), 'fit': [round(v, 3) for v in (fit[0].real, fit[1].real, fit[1].imag)]}
+
+
+def ways(bundle):
+    return [bundle['route'], *([bundle['back']['route']] if bundle.get('back') else [])]
 
 
 def close_ups(raw, url, ahead, bundle, path, cid):
@@ -165,34 +174,50 @@ def curve(places, closed=False):
     return ''.join(out)
 
 
-def shape(kind, places, text, size, computed=False):
+def shape(kind, places, text, computed=False):
+    """(the shape, its label as (x, y, text, colour))"""
     _, form, colour = KINDS[kind]
     x, y = places[len(places) // 2] if form == 'line' and not computed else places[-1] if form == 'line' else (sum(p[i] for p in places) / len(places) for i in (0, 1))
-    style = f'stroke="{colour}" stroke-width="{4 if computed else 6}" stroke-opacity="{.8 if computed else .75}"' + (' stroke-dasharray="14 9"' if computed or kind == 'ridge' else '')
+    dash = '14 9' if computed else DASHES.get(kind)
+    style = f'stroke="{colour}" stroke-width="{4 if computed else 7}" stroke-linecap="{"butt" if computed else "round"}"' + (f' stroke-dasharray="{dash}"' if dash else '')
+    edge = lambda path: f'<path d="{path}" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="{9 if computed else 13}"/>'
     if form == 'line':
-        drawn = f'<path d="{curve(places)}" fill="none" stroke-linecap="round" {style}/>'
+        drawn = edge(curve(places)) + f'<path d="{curve(places)}" fill="none" {style}/>'
         if kind == 'jet':  # the wind blows towards the east end
             (ax, ay), (bx, by) = places[-2:]
             turn = math.degrees(math.atan2(by - ay, bx - ax))
             drawn += f'<path d="M0,-11 L20,0 L0,11 Z" fill="{colour}" transform="translate({bx:.1f} {by:.1f}) rotate({turn:.0f})"/>'
     elif form == 'area':
-        drawn = f'<path d="{curve(places, True)}" fill="{colour}" fill-opacity=".16" {style}/>'
+        drawn = edge(curve(places, True)) + f'<path d="{curve(places, True)}" fill="{colour}" fill-opacity=".2" {style}/>'
     else:
-        drawn = f'<circle cx="{x:.1f}" cy="{y:.1f}" r="15" fill="{colour}" fill-opacity=".2" stroke="{colour}" stroke-width="5"/>'
-        y -= 26
-    wide = sum(1 if ord(c) >= 0x2E80 else .62 for c in text) * 17 / 2 + 8
-    x, y = min(max(x, wide), size[0] - wide), min(max(y, 26), size[1] - 10)
-    return drawn, mapsvg.tag(x, y, text, 17).replace('#0d2233', colour)
+        drawn = f'<circle cx="{x:.1f}" cy="{y:.1f}" r="17" fill="#fff" fill-opacity=".8" stroke="{colour}" stroke-width="7"/>'
+        y -= 34
+    return drawn, (x, y, text, colour)
+
+
+def labels(wanted, size):
+    """The labels as shapes, moved up or down where one would cover another."""
+    out, taken, high = [], [], LETTERS + 14
+    for x, y, text, colour in wanted:
+        wide = sum(1 if ord(c) >= 0x2E80 else .62 for c in text) * LETTERS / 2 + 10
+        x, y = min(max(x, wide), size[0] - wide), min(max(y, 36), size[1] - 14)
+        clear = lambda at: 36 <= at <= size[1] - 14 and all(abs(x - a) >= wide + w or abs(at - b) >= high for a, b, w in taken)
+        y = next((at for n in range(9) for at in (y - n * high, y + n * high) if clear(at)), y)
+        taken.append((x, y, wide))
+        out.append(mapsvg.tag(x, y, text, LETTERS).replace('#0d2233', colour))
+    return out
 
 
 def computed(near, chart, facts):
     """[(kind, places, text)] of the lines worked out for this level and time."""
     out, seen = [], []
     for found in (t for f in facts if f['id'].startswith('pattern') and f['available'] for t in f['times']):
-        if near['level'] is None or found['time'] != chart.get('valid') or found in seen:
+        if found['time'] != chart.get('valid') or found in seen:
             continue
         seen.append(found)
-        lines = [('jet', j['line'], f"計算の軸 最大{j['max_kt']}kt") for j in found['jets']] if near['level'] == 300 else [(k, t['line'], text) for k, text in (('trough', '計算の谷'), ('ridge', '計算の尾根')) for t in found[k + 's']]
+        lines = [] if near['level'] is None else [('jet', j['line'], f"計算の軸 最大{j['max_kt']}kt") for j in found['jets']] if near['level'] == 300 else [(k, t['line'], text) for k, text in (('trough', '計算の谷'), ('ridge', '計算の尾根')) for t in found[k + 's']]
+        shows = TEMPERATURE.match(near['name'])
+        lines += [('isotherm', c['line'], f"計算の{c['temp_c']}℃線") for c in found.get('cold', []) if shows and c['level'] == int(shows[1])]
         for kind, line, text in lines:
             places = [spot(near, *p) for p in line if shown(near, *p)]
             if len(places) > 1:
@@ -200,16 +225,17 @@ def computed(near, chart, facts):
     return out
 
 
-def draw(charts, facts, marks, folder, target=None, ending='marked'):
-    """Draw the marks over their close-ups. Returns {id of the close-up: file name}; a close-up with nothing to draw is not in it."""
+def draw(charts, facts, marks, folder, target=None, ending='marked', routes=()):
+    """Draw the marks over their close-ups, and the routes again, since the chart under them is made lighter. Returns {id of the close-up: file name}; a close-up with nothing to draw is not in it."""
     out = {}
     for c in charts:
         for near in c.get('near') or []:
-            lines = [shape(kind, places, text, near['size'], True) for kind, places, text in computed(near, c, facts)]
-            lines += [shape(m['kind'], [spot(near, p['lat'], p['lon']) for p in m['points']], m['label'] or KINDS[m['kind']][0], near['size']) for m in marks if m['chart'] == near['id']]
+            lines = [shape(kind, places, text, True) for kind, places, text in computed(near, c, facts)]
+            lines += [shape(m['kind'], [spot(near, p['lat'], p['lon']) for p in m['points']], m['label'] or KINDS[m['kind']][0]) for m in marks if m['chart'] == near['id']]
             if not lines:
                 continue
+            lined = ['<polyline points="%s" fill="none" stroke="%s" stroke-width="5"/>' % (' '.join('%.1f,%.1f' % spot(near, *p) for p in way), MARK) for way in routes]
             name = near['file'].replace('.png', f'-{ending}.png')
-            picture((folder / near['file']).read_bytes(), near['size'], [s for s, _ in lines] + [t for _, t in lines], (target or folder) / name)
+            picture((folder / near['file']).read_bytes(), near['size'], [*lined, *(s for s, _ in lines), *labels([t for _, t in lines], near['size'])], (target or folder) / name, FADED)
             out[near['id']] = name
     return out
