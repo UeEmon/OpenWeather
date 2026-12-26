@@ -232,7 +232,7 @@ function recommended(f) {
   if (!f.available) return el('div', {id: f.id}, el('h3', {}, f.type), el('p', {class: 'notice'}, f.note));
   const [low, high] = f.band_ft;
   return el('div', {class: 'stack', id: f.id}, el('h3', {}, `${f.type}　${level(f.altitude_ft)}`), low !== high && el('p', {}, `同じくらいの条件の高度帯は、${level(low)}〜${level(high)}です。`), el('ul', {}, f.why.map(w => el('li', {}, w))),
-    table(['高度', '燃料', '風', 'シアー', '着氷', 'SIGMET'], f.compared.map(c => [el('b', {}, level(c.altitude_ft), c.altitude_ft === f.altitude_ft && ' 推奨'), `+${c.fuel_percent}%`, `${c.tailwind_kt < 0 ? '−' : '+'}${Math.abs(c.tailwind_kt)}kt`, c.shear_kt, `${c.icing}/${c.points}`, c.sigmets.length ? [...new Set(c.sigmets)].join('・') : 'なし'])), el('p', {class: 'muted'}, f.note));
+    table(['高度', '燃料', '風', 'シアー', '着氷', 'SIGMET'], f.compared.map(c => [el('b', {}, level(c.altitude_ft), c.altitude_ft === f.altitude_ft && ' 推奨'), `+${c.fuel_percent}%`, `${c.tailwind_kt < 0 ? '−' : '+'}${Math.abs(c.tailwind_kt)}kt`, c.shear_kt, `${c.icing}/${c.points}`, c.sigmets.length ? [...new Set(c.sigmets)].join('・') : 'なし'])), el('p', {class: 'muted'}, '燃料は、比べた中で最も少ない高度との差。風は経路の平均で、+が追い風、−が向かい風。シアーは最大の値（kt/1,000ft）。着氷は、着氷しやすい気温と湿りの地点の数。'), el('p', {class: 'muted'}, f.note));
 }
 
 function route() {
