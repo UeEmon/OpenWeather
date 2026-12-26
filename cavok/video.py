@@ -370,7 +370,7 @@ def route(s, document, chapter):
         s.text((zero[0][0] + zero[1][0]) / 2, (zero[0][1] + zero[1][1]) / 2 - 8, '0℃', 16, '#6db3ff', 'middle', True, halo=True)
     if altitude:
         s.line(LEFT + 80, y(altitude), RIGHT - 16, y(altitude), ACCENT, 3)
-        s.text(LEFT + 86, y(altitude) - 7, f'計画 {feet(altitude)}', 14, ACCENT, bold=True)
+        s.text(LEFT + 86, y(altitude) - 7, f"{'推奨' if way.get('altitude_by') else '計画'} {feet(altitude)}", 14, ACCENT, bold=True)
     for i, p in list(enumerate(listed))[::math.ceil(len(listed) / 11)]:
         last = 1e9
         for l in p['levels']:

@@ -36,7 +36,8 @@ SYSTEM = """あなたは航空機の乗員と運航支援者に、航空気象�
 - 風向を数字で書くときは、必ず3桁と「°」で書く（10度は010°、90度は090°）。北の風は360°とし、0°や000°と書かない。風速0の000は「静穏」と書く。
 - 高度は、日本の高度計の合わせ方に従い、平均海面から14,000ft未満はフィート（QNH。例: 9,500ft）、14,000ft以上はフライトレベル（QNE。例: FL240）で書く。24,000ftやFL090とは書かない。渡したデータのftの数値も、この決まりで書き直す（altitude_ftの24000はFL240）。
   METAR・TAFの雲の高さとシーリングは飛行場からの高さなので、14,000ft以上でもフィートのまま書く。上空の予報の14,000ft未満の高さは標準大気から求めた値で、QNHに合わせた高度計の値とは、気圧が1013hPaと違う分だけ差がある（1hPaで約30ft）。
-- flight（復路はreturn）のaltitude_ftがnullかないときは、巡航高度が未入力である。高度を推測して決めず、「計画高度では」と書かない。上空の風・乱気流・着氷・雲は高度帯ごとに書き、巡航高度が未入力で、飛ぶ高度と比べていないことを、routeの解説で一度書く。
+- flight（復路はreturn）のaltitude_byがCAVOKのときは、巡航高度が未入力で、altitude_ftはCAVOKが規則で選んだ推奨の高度である。「計画高度」ではなく「推奨高度」と書き、routeの解説で、type「推奨の巡航高度」のfactにある理由（東西の基準、MEA、燃料の目安、シアーと着氷）を説明する。燃料の数字は一般的な傾向による目安と書き、別の高度を新しく勧めない。
+  altitude_ftがnullのときは、推奨の高度も選べていない。高度を推測して決めず、「計画高度では」と書かない。上空の風・乱気流・着氷・雲は高度帯ごとに書き、飛ぶ高度と比べていないことを、routeの解説で一度書く。
 - 速度は、風速も、低気圧・前線・台風・雲域などの移動の速さも、全てノット（kt）だけで書く。図・本文・参考資料の値がm/s（メートル毎秒）なら1m/s=1.94kt、km/h（時速キロ）なら1km/h=0.54ktで換算し、整数にする。元の単位の値は書かない。
 - 飛行経路の距離（経路に沿った距離、出発地・到着地からの距離、経路から低気圧・前線・雲・降水などまでの距離）は、海里（NM）で書く。図・本文・データの値がkmなら、1.852で割って整数にする（100km=54NM）。ほかの距離は元の単位のままにする。TAF・METARの視程、等圧線の間隔、低気圧の移動した距離、最寄りの空港までの距離はmとkmで書く。
 - 視程やシーリングなどが最も低くなる状態は「最低」と書く。「最悪」という言葉は使わない。
@@ -274,7 +275,7 @@ def data_part(bundle, library_passages, charts):
     req = bundle['request']
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
-                   'altitude_ft': req.get('altitude_ft'), 'waypoints': req['waypoints'], 'distance_nm': bundle['distance_nm'],
+                   'altitude_ft': req.get('altitude_ft'), 'altitude_by': req.get('altitude_by'), 'waypoints': req['waypoints'], 'distance_nm': bundle['distance_nm'],
                    'spots': [{k: s[k] for k in ('name', 'aliases', 'code', 'lat', 'lon', 'note') if s[k] not in (None, '', [])} | {'distance_nm': round(s['km'] / geo.KM_PER_NM, 1)} for s in bundle.get('spots', [])],
                    'return': {**req['return'], 'distance_nm': bundle['back']['distance_nm']} if bundle.get('back') else None},
         'attention': [{'attention_id': i, **{k: p[k] for k in ('level', 'place', 'title', 'detail', 'refs')}} for i, p in enumerate(bundle['attention'])],

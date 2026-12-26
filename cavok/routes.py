@@ -260,6 +260,8 @@ def answer(body, read, get=None):
     req = flight.validate(body, unfinished=True)
     sigmets = read('sigmet')
     kept, altitude, limit = req['waypoints'], req.get('altitude_ft'), flight.MAX_WAYPOINTS
+    from . import cruise  # here, because it builds on this module
+    ceiling = altitude or ('performance' in req and cruise.KINDS[req['performance']][2]) or None  # without an altitude, only airways this kind of airplane can reach
     start, end = ({k: flight.place_of(req, role)[k] for k in ('name', 'lat', 'lon')} for role in ('departure', 'arrival'))
     everything, notes, straight = [start, *kept, end], [], None
     named = lambda points: [p for p in points if 'hold_min' in p]  # the plan itself asks for these
@@ -277,10 +279,10 @@ def answer(body, read, get=None):
         first, last = section
         found = []
         fixed = [everything[first], *named(everything[first + 1:last]), everything[last]]
-        ways = paths(fixed, altitude)
+        ways = paths(fixed, ceiling)
         hazards = [f for points, _ in ways for f in sigmet_hits(sigmets, [at(p) for p in (everything[first], *points, everything[last])], req, altitude)] if sigmets else []
         if hazards:  # some candidate runs into a SIGMET, so look for ways around as well
-            ways += [w for w in paths(fixed, altitude, [f['coords'] for f in hazards])[:AROUND] if w not in ways]
+            ways += [w for w in paths(fixed, ceiling, [f['coords'] for f in hazards])[:AROUND] if w not in ways]
         for points, via in [*ways, ([{**p, 'via': ''} for p in fixed[1:-1]], '')]:
             after = [{**everything[last], 'via': via}, *everything[last + 1:-1]] if last < len(everything) - 1 else []
             route = [*everything[1:first + 1], *points, *after]
@@ -290,8 +292,8 @@ def answer(body, read, get=None):
         if kept:
             found = [r for r in found if r != kept]
         if not any(route != straight for route in found):
-            higher = altitude is not None and paths(fixed, None)
-            notes.append('この巡航高度で使える航空路が、データに見つかりません。高度を上げると見つかります。' if higher else '使える航空路が、データに見つかりません。')
+            higher = ceiling is not None and paths(fixed, None)
+            notes.append(('この巡航高度' if altitude else 'この区分の飛行機') + 'で使える航空路が、データに見つかりません。' + ('高度を上げると見つかります。' if altitude else '') if higher else '使える航空路が、データに見つかりません。')
     tas = speed(req)
     listed, areas = assess(found, req, sigmets, tas, get)
     for item in listed:
