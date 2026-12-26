@@ -121,6 +121,22 @@ def everyday(n):
     return whole(n).replace('ヒト', 'イチ').replace('フタ', 'ニ')
 
 
+LENGTH = re.compile(r'(?<![\d.,A-Za-z])(?:(\d{1,3})( ?(?:から|、|・) ?))?(\d{1,3})(?:\.(\d+))? ?(時間|分)')
+
+
+def length(match):
+    """A length of time the everyday way: 1時間 -> イチジカン, 2時間 -> ニジカン, 4時間 -> ヨジカン, 20分 -> ニジュウ分."""
+    first, joint, n, part, unit = match.groups()
+    said = everyday(int(n))
+    if part:
+        said = ('イッ' if n == '1' else said) + 'テン' + ''.join(everyday(int(d)) for d in part)
+    if unit == '時間':  # only the last digit changes before ジカン: ヨジカン and クジカン
+        said = re.sub('ヨン$', 'ヨ', re.sub('キュウ$', 'ク', said)) + 'ジカン'
+    else:
+        said += unit
+    return (everyday(int(first)) + joint if first else '') + said
+
+
 def aircraft(match):
     """An aircraft type the everyday way: C-130 -> シーヒャクサンジュウ, F-15 -> エフジュウゴ, and one digit in English: C-2 -> シーツー."""
     names = lambda letters: ''.join(LETTER_NAMES[c] for c in letters)
@@ -178,7 +194,7 @@ def spoken(text):
     text = re.sub(r'(?<![\d.,])(3[01]|[12]\d|0?[1-9])日', lambda m: DAYS[int(m[1]) - 1], text)
     for unit, read in (('時(?!間)', 'ジ'), ('°', '度')):  # beside katakana these could be read in another way
         text = re.sub(rf'(?<=\d){unit}', read, text)
-    text = FIGURE.sub(figure, text)
+    text = FIGURE.sub(figure, LENGTH.sub(length, text))
     return re.sub(r'(?<![A-Za-z])[A-Z](?![A-Za-z])', lambda m: LETTERS[m[0]], text)  # a letter alone, as in 候補A or Y10
 
 
