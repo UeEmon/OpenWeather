@@ -91,6 +91,8 @@ class Users:
             # AUTOINCREMENT: a number is never used again, because documents carry it as their owner.
             db.execute('CREATE TABLE IF NOT EXISTS user(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, role TEXT NOT NULL, '
                        "state TEXT NOT NULL CHECK(state IN ('pending','active','stopped')), password BLOB NOT NULL, created REAL NOT NULL, seen REAL)")
+            if 'guided' not in [r['name'] for r in db.execute('PRAGMA table_info(user)')]:  # when the person left the guide to the AI keys
+                db.execute('ALTER TABLE user ADD COLUMN guided REAL')
             db.execute('CREATE TABLE IF NOT EXISTS session(token BLOB PRIMARY KEY, user INTEGER NOT NULL, seen REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS link(token BLOB PRIMARY KEY, kind TEXT NOT NULL, email TEXT NOT NULL, created REAL NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value INTEGER NOT NULL)')
@@ -232,6 +234,15 @@ class Users:
         with self.connect() as db:
             return uid is None or bool(db.execute("SELECT 1 FROM user WHERE id=? AND state='active'", (uid,)).fetchone())
 
+    def unguided(self, uid):
+        """Whether this person has not yet left the guide to the AI keys (web/welcome.js)."""
+        with self.connect() as db:
+            return bool(db.execute('SELECT 1 FROM user WHERE id=? AND guided IS NULL', (uid,)).fetchone())
+
+    def guided(self, uid):
+        with self.connect() as db:
+            db.execute('UPDATE user SET guided=? WHERE id=?', (time.time(), uid))
+
     def logout(self, token):
         with self.connect() as db:
             db.execute('DELETE FROM session WHERE token=?', (digest(token or ''),))
@@ -293,7 +304,7 @@ class Users:
                     db.execute('DELETE FROM session WHERE user=?', (uid,))
                     db.execute('DELETE FROM link WHERE email=?', (row['email'],))
         if data.get('state') == 'active' and row['state'] == 'pending' and mail.ready():
-            mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。\n\n{mail.link("").rstrip("#")}')
+            mail.send(row['email'], 'CAVOKを使えるようになりました', f'管理者が利用を承認しました。登録したメールアドレスとパスワードでログインしてください。最初に、AIのAPIキーの登録を案内します。\n\n{mail.link("").rstrip("#")}')
 
     def set_approval(self, data):
         if not isinstance(data, dict) or set(data) != {'approval'} or not isinstance(data['approval'], bool):

@@ -240,6 +240,32 @@ class Requests(unittest.TestCase):
             self.assertNotIn('secret', told)
         self.assertIsNone(providers.explain(KeyError('x')))
 
+    def test_a_key_is_tried_before_it_is_kept(self):
+        good = {'claude': 'sk-ant-secret-1', 'openai': 'sk-proj-secret-1', 'gemini': 'AQ.secret-12345'}
+        for name, key in good.items():
+            self.fake.requests.clear()
+            self.assertIsNone(providers.try_key(name, f' {key} '))
+            self.assertIn(providers.MODELS[name], self.fake.requests[0][0])
+            for code, message in ((401, 'secret'), (400, 'API_KEY_INVALID secret')):
+                self.fake.failures = [(code, message)]
+                with self.assertRaises(ValueError) as caught:
+                    providers.try_key(name, key)
+                self.assertNotIn('secret', str(caught.exception))
+            for code in (403, 404, 429, 500):  # not the key's fault for certain
+                self.fake.failures = [(code, 'secret')]
+                told = providers.try_key(name, key)
+                self.assertIn(providers.LABELS[name], told)
+                self.assertNotIn('secret', told)
+
+    def test_a_key_of_another_company_is_not_sent(self):
+        for name, key, whose in (('openai', 'sk-ant-secret-1', 'Claude'), ('claude', 'sk-proj-secret-1', 'ChatGPT'), ('claude', 'AIzaSecret123', 'Gemini')):
+            with self.assertRaisesRegex(ValueError, whose):
+                providers.try_key(name, key)
+        for name, key in (('claude', 'has space in it'), ('claude', None), ('other', 'x' * 20)):
+            with self.assertRaises(ValueError):
+                providers.try_key(name, key)
+        self.assertEqual(self.fake.requests, [])
+
     def test_finished_speech_is_kept_for_another_try(self):
         asked = []
 

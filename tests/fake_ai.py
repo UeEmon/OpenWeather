@@ -48,6 +48,12 @@ class FakeAI:
                     self.gemini([json.dumps(reply(schema), ensure_ascii=False)] if schema else pieces)
 
             def do_GET(self):
+                if '/models/' in self.path:
+                    outer.requests.append((self.path, {}))
+                    if outer.failures:
+                        code, message = outer.failures.pop(0)
+                        return self.answer(json.dumps({'error': {'code': code, 'message': message, 'status': 'X', 'type': 'x'}}).encode(), code=code)
+                    return self.told({'id': 'x', 'type': 'model', 'object': 'model', 'display_name': 'x', 'created_at': '2026-01-01T00:00:00Z' if 'claude' in self.path else 0, 'created': 0, 'owned_by': 'x', 'name': 'models/x'})
                 self.batch(None)
 
             def do_DELETE(self):

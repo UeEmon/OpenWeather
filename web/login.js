@@ -66,7 +66,8 @@ function finish(kind, token) {
   show(kind === 'register' ? 'パスワードを決める' : '新しいパスワードを決める', form([fresh()], kind === 'register' ? '登録する' : '変更する', '保存しています', async data => {
     const {state} = await post('/api/finish', {...data, token});
     if (state === 'ok') return enter();
-    show(kind === 'register' ? '登録しました' : 'パスワードを変更しました', el('p', {}, '管理者が承認すると使えるようになります。承認されたら、メールでお知らせします。'), other('ログインに戻る', login));
+    show(kind === 'register' ? '登録しました' : 'パスワードを変更しました', el('p', {}, '管理者が承認すると使えるようになります。承認されたら、メールでお知らせします。'),
+      kind === 'register' && el('p', {class: 'muted'}, '最初のログインのあとに、AIのAPIキーの登録を案内します。'), other('ログインに戻る', login));
   }), other('ログインに戻る', login));
 }
 

@@ -203,6 +203,43 @@ def save_keys(changes):
     return key_status()
 
 
+TRY_SECONDS = 15
+# How the keys of each company begin. OpenAI's begin like Claude's, so the order matters.
+BEGINNINGS = (('claude', ('sk-ant-',)), ('openai', ('sk-',)), ('gemini', ('AIza', 'AQ.')))
+
+
+def try_key(name, key):
+    """Asks the company about the usual model with this key, which costs nothing. Raises ValueError for a key that is certainly wrong.
+
+    Returns None when all is well, or in words what could not be made sure of: a key may be good although its company is out of reach.
+    """
+    if name not in KEYS or not isinstance(key, str) or not KEY_PATTERN.match(key.strip()):
+        raise ValueError('APIキーの形が違います。前後の文字が欠けたり、ほかの文字が混ざったりしていないか、確かめてください。')
+    key = key.strip()
+    whose = next((k for k, starts in BEGINNINGS if key.startswith(starts)), name)
+    if whose != name:
+        raise ValueError(f'これは{LABELS[whose]}のAPIキーのようです。{LABELS[name]}のキーを貼り付けるか、前の画面で{LABELS[whose]}を選んでください。')
+    try:
+        if name == 'claude':
+            import anthropic
+            anthropic.Anthropic(api_key=key, timeout=TRY_SECONDS, max_retries=0).models.retrieve(MODELS[name])
+        elif name == 'openai':
+            import openai
+            openai.OpenAI(api_key=key, timeout=TRY_SECONDS, max_retries=0).models.retrieve(MODELS[name])
+        else:
+            from google import genai
+            from google.genai import types
+            client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=TRY_SECONDS * 1000))
+            client.models.get(model=MODELS[name])
+    except Exception as exc:
+        code = getattr(exc, 'code', None) if name == 'gemini' else getattr(exc, 'status_code', None)
+        if code == 401 or 'API_KEY_INVALID' in str(exc):
+            raise ValueError(f'{LABELS[name]}がこのAPIキーを受け付けませんでした。全体をコピーし直して、もう一度貼り付けてください。') from None
+        logging.warning('a new key could not be tried: %s %s', name, type(exc).__name__)
+        return explain(exc) or f'{LABELS[name]}につながりませんでした。'
+    return None
+
+
 def configured(name):
     return bool(api_key(name))
 
@@ -211,10 +248,15 @@ def available():
     return [name for name in KEYS if configured(name)]
 
 
-def speakers(day=None):
-    """The AIs that can speak with the keys that are set, the usual one first."""
+def voiced(day=None):
+    """The AIs whose service can speak, the usual one first."""
     day = day or time.strftime('%Y-%m-%d', time.gmtime())
-    return [k for k in ('gemini', 'openai') if configured(k) and day < TTS_ENDS.get(TTS_MODELS[k], '9999')]
+    return [k for k in ('gemini', 'openai') if day < TTS_ENDS.get(TTS_MODELS[k], '9999')]
+
+
+def speakers(day=None):
+    """Those of them that can be used with the keys that are set."""
+    return [k for k in voiced(day) if configured(k)]
 
 
 def need(provider):

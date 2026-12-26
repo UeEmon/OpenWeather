@@ -23,7 +23,7 @@ from .spots import MAX_CSV
 WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
-PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/login': 'login.html', '/setup': 'login.html'}
+PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
 ADMIN = re.compile(r'/api/(users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
@@ -81,6 +81,9 @@ def handler(app):
             if path == '/api/keys':
                 with providers.paid_by(self.user['id']):
                     return self.json(200, providers.key_status())
+            if path == '/api/welcome':
+                with providers.paid_by(self.user['id']):
+                    return self.json(200, {'keys': providers.key_status(), 'speaks': providers.voiced(), 'until': {k: providers.TTS_ENDS.get(m) for k, m in providers.TTS_MODELS.items()}, 'cost': spending.alone()})
             if path == '/api/library':
                 return self.json(200, {'sources': app.library.status(), 'topics': CHOICES})
             if path == '/api/laws':
@@ -140,6 +143,8 @@ def handler(app):
             if target.suffix == '.html' and not self.user and path not in ('/login', '/setup'):
                 to = '/setup' if app.users.empty() else '/login?next=' + urllib.parse.quote(self.path, safe='')
                 return self.start(303, 'text/plain', 'no-store', 0, Location=to)
+            if path == '/' and self.newcomer():
+                return self.start(303, 'text/plain', 'no-store', 0, Location='/welcome')
             return self.file(target, 'no-cache')
 
         def do_POST(self):
@@ -224,6 +229,19 @@ def handler(app):
                         status = providers.save_keys(body)
                     logging.info('API keys changed by %s: %s', self.user['id'], ', '.join(sorted(body)))
                     return self.json(200, status)
+                if path == '/api/keys/try':  # saved only when its company does not refuse it
+                    name, key = (body.get(k) if isinstance(body, dict) else None for k in ('provider', 'key'))
+                    app.users.limits.take([(('key', self.user['id']), 20, 600)], 'キーを確かめた回数が多いため、止めています。10分ほど待ってから、もう一度お試しください。')
+                    if not isinstance(name, str):
+                        raise ValueError('AIの指定が不正です。')
+                    doubt = providers.try_key(name, key)
+                    with providers.paid_by(self.user['id']):
+                        status = providers.save_keys({name: key})
+                    logging.info('API keys changed by %s: %s', self.user['id'], name)
+                    return self.json(200, {'keys': status, 'doubt': doubt})
+                if path == '/api/welcome':
+                    app.users.guided(self.user['id'])
+                    return self.json(200, {'guided': True})
                 if m := re.fullmatch(r'/api/sources/([a-z]+)', path):
                     app.store.change(m[1], body)
                     return self.json(200, app.store.status())
@@ -294,6 +312,11 @@ def handler(app):
 
         def me(self):
             return {'state': 'ok' if self.user else 'setup' if app.users.empty() else 'login', 'user': self.user}
+
+        def newcomer(self):
+            """Somebody without any AI key who has not yet been shown how to get one."""
+            with providers.paid_by(self.user['id']):
+                return not providers.available() and app.users.unguided(self.user['id'])
 
         def stranger(self):
             return self.json(401, {'error': 'ログインしてください。'})

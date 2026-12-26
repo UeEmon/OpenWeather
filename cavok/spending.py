@@ -95,6 +95,12 @@ def guess(ai, body, batch, flex=False):
     return sum(first), sum(first) + sum(again) * providers.QUALITY[quality].get('revisions', 1)
 
 
+def alone():
+    """{AI: yen, from and to, for the text of one usual document when only this AI is used}, None without a known price."""
+    costs = {k: guess({'writer': k, 'checker': k}, {}, False) for k in providers.KEYS}
+    return {k: cost and [usd * YEN for usd in cost] for k, cost in costs.items()}
+
+
 FILM = {'short': (3000, 640, 120), 'standard': (4200, 1230, 220)}  # text sent, text written, seconds of speech
 FILM_THINKING, SPEECH_TOKENS = 2500, 25  # a second
 

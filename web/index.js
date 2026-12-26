@@ -257,6 +257,6 @@ try {
   if (ai.writer.choices.length === 1) $('#quality').hidden = $('#cheap').hidden = true;
   estimate();
   routes.changed();
-  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/settings'}, '設定でキーを入れる')));
+  if (ai.writer.choices.length === 1) $('#message').append(el('p', {class: 'muted'}, 'AIのAPIキーがないため、図・電文・規則による注意点だけの資料になります。', el('a', {href: '/welcome'}, '案内を見ながらキーを登録する')));
 } catch (error) { $('#message').replaceChildren(failure(error)); }
 refresh();
