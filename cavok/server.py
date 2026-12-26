@@ -14,7 +14,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import documents, forecaster, laws, mail, mapsvg, places, providers, router, routes, spending, sponsors, swim, typed, users
+from . import documents, forecaster, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -133,7 +133,8 @@ def handler(app):
                 return self.json(200, {**found, 'yen': spending.YEN}) if found else self.missing()
             if m := re.fullmatch(r'/api/documents/([^/]+)/([^/]+)', path):
                 target = app.documents.file(m[1], m[2]) if self.mine(m[1]) else None
-                return self.file(target, 'private, max-age=86400' if target.suffix == '.png' else 'no-store') if target else self.missing()
+                more = {'Content-Disposition': f'attachment; filename="cavok-{m[1]}.zip"'} if m[2] == 'package.zip' else {}
+                return self.file(target, 'private, max-age=86400' if target.suffix == '.png' else 'no-store', **more) if target else self.missing()
             if path.startswith('/api/'):
                 return self.missing()
             name = PAGES.get(path, path[1:])
@@ -171,7 +172,10 @@ def handler(app):
                     return self.swim()
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                     return self.json(415, {'error': 'JSONで送ってください。'})
-                body = json.loads(self.body(JSON_LIMIT))
+                pack = re.fullmatch(r'/api/documents/([^/]+)/package', path)
+                body = json.loads(self.body(package.HTML_LIMIT if pack else JSON_LIMIT))
+                if pack and self.mine(pack[1]):
+                    return self.pack(pack[1], body.get('html') if isinstance(body, dict) else None)
                 if path == '/api/estimate':
                     plan, ai, film, fund, free = app.documents.wishes(body, self.user['id'], strict=False)
                     with providers.paid_by(self.user['id'], fund and fund['sponsor']):
@@ -406,6 +410,13 @@ def handler(app):
                 raise ValueError(f'送れる大きさは{limit // 1024:,}KBまでです。')
             return self.rfile.read(size)
 
+        def pack(self, did, html):
+            try:
+                return self.json(200, package.make(app.documents, did, html))
+            except (OSError, RuntimeError) as exc:
+                logging.error('package failed %s: %s', did, exc)
+                return self.json(500, {'error': 'ZIPを作れませんでした。時間をおいて、もう一度お試しください。'})
+
         def upload(self):
             name, topic = (urllib.parse.unquote(self.headers.get(k, '')) for k in ('X-Name', 'X-Topic'))
             app.library.upload(name, self.body(min(LIMIT, 64 * 1024 * 1024)), topic or CHOICES[-1], self.headers.get('X-Replace'))
@@ -451,8 +462,8 @@ def handler(app):
                     except OSError:
                         here = False
 
-        def file(self, target, cache):
-            size, start, more, code = target.stat().st_size, 0, {'Accept-Ranges': 'bytes'}, 200
+        def file(self, target, cache, **more):
+            size, start, more, code = target.stat().st_size, 0, {'Accept-Ranges': 'bytes', **more}, 200
             end = size - 1
             if (m := re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', ''))) and (m[1] or m[2]):
                 start, end = (int(m[1]), min(end, int(m[2] or end))) if m[1] else (max(0, size - int(m[2])), end)

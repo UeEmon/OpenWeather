@@ -63,6 +63,11 @@ AIの費用は、利用者がそれぞれ自分で払います。OpenRouterに�
    - 声は、資料の担当ごとに決まっています（`guides.py` の `VOICES`）。声の種類は画面では選べません。声を作るAIは、Gemini、ChatGPTの順に、キーのあるものを使います（`CAVOK_VOICE` で変えられます）。どちらのキーもなければ、字幕だけの動画です。ChatGPTの音声 `gpt-4o-mini-tts` は2027年1月6日に提供が終わるため、その日から使いません（`TTS_ENDS`）。
    - できたMP4は、最後まで読み直して検査してから表示します。
 
+8. **一式のZIP**（`package.py`、`paper.py`、`web/paper.js`）は、完成した資料の画面の「一式をZIPで保存」で作ります。AIは使わず、費用はかかりません。
+   - 入るもの：印刷用のPDF（質問と回答を含む）、動画と読み原稿（作ってあるとき）、電文の原文、気象図（全体、経路の周りの拡大、線を重ねた解析の図）、質問で使った図、収集データと解析結果（JSON）。中身の一覧は `はじめに.txt` にあります。
+   - PDFは、開いている資料の画面をブラウザが送り、サーバーがWeasyPrintで組みます。画面に加えた項目は、そのままPDFにも入ります。折りたたんだ部分は開き、気象図は大きく載せます。画面の中の画像は、その資料のものと `web/` のものだけを読みます。
+   - PDFは1つずつ別のプロセスで作り、300MBほどのメモリを使います。ZIPは資料と同じ場所に置き、1時間より古いものは次に作るときに消します。
+
 ### 上空と悪天の解析
 
 - **拡大図**（`aloft.py`）：高層天気図と数値予報天気図は東アジア全体の図で、そのままでは日本付近の数字が潰れます。元のPDFから経路の周り（西へ20度、東へ8度、南へ7度、北へ11度）を描き直し、5度ごとの緯線・経線と経路を重ねて、全体の図とは別にAIへ渡します。
@@ -343,7 +348,7 @@ Claudeの既定のモデル（Claude Opus 5.6）は、Anthropicに30日のデー
 ## 検証
 
 ```sh
-pip install -r requirements.txt   # ffmpeg、poppler-utils、poppler-dataも必要
+pip install -r requirements.txt   # ffmpeg、poppler-utils、poppler-data、libpango-1.0-0、libpangoft2-1.0-0、libharfbuzz-subset0も必要
 python -m unittest discover -s tests -t .
 ```
 

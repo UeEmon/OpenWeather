@@ -1,9 +1,9 @@
 # One small image for a shared 1 OCPU VM: no browser and no local speech engine.
-# ffmpeg (Debian's build, with librsvg) draws the slides and maps; poppler reads the PDF charts and books (poppler-data: Japanese ones that do not carry their character tables).
+# ffmpeg (Debian's build, with librsvg) draws the slides and maps; poppler reads the PDF charts and books (poppler-data: Japanese ones that do not carry their character tables); pango sets the text of the PDF in the ZIP.
 FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 XDG_CACHE_HOME=/tmp/cache HOME=/tmp CAVOK_DATA=/data
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg poppler-utils poppler-data fonts-noto-cjk fonts-dejavu-core \
+ && apt-get install -y --no-install-recommends ffmpeg poppler-utils poppler-data libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-noto-cjk fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt ./
