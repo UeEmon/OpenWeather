@@ -393,6 +393,7 @@ function film(video) {
     const player = el('video', {controls: true, playsInline: true, preload: 'metadata', src: `${base}video.mp4?${encodeURIComponent(video.created_at)}`}), list = video.chapters || [];
     const time = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     box.append(player);
+    if (video.voice_by) box.append(el('p', {class: 'credit'}, video.voice_by));
     if (video.note) box.append(el('p', {class: 'muted'}, video.note));
     if (list.length) box.append(el('ol', {class: 'chapters'}, list.map(c => el('li', {}, el('button', {type: 'button', onclick: () => { player.currentTime = c.start + 0.05; player.play(); }}, el('span', {}, time(c.start)), c.title)))),
       el('details', {}, el('summary', {}, '読み原稿を見る'), list.map(c => [el('h4', {}, c.title), el('p', {}, c.text)]), el('p', {class: 'muted'}, `原稿: ${video.script_by}`)));

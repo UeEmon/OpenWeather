@@ -12,6 +12,12 @@ docker compose up -d --build   # http://localhost:3000
 
 最初に開くと、管理者を登録する画面（`/setup`）が出ます。公開するサーバーでは、`/setup` だけをプロキシのパスワードの内側に置き、知らない人が先に管理者にならないようにします（[oracle-cloud-deploy](https://github.com/UeEmon/oracle-cloud-deploy) のCaddyが行います）。ほかの画面とデータは、CAVOKのログインで守ります。
 
+自分の機械で動かすとき（オンプレ）は、動画の予備の音声にVOICEVOXを使えます。今のサーバー（Oracle Cloud）では使わない方針で、設定しなければ何も変わりません。`.env` に `CAVOK_VOICEVOX_URL=http://voicevox:50021` を書き、次で起動します。ディスクが約4.5GB、メモリが最大1.2GB要ります。VOICEVOXと同じAPIのエンジンなら、このアドレスで差し替えられますが、声の番号とクレジット（`voicevox.py` の `STYLE` と `CREDIT`）も合わせて変えます。
+
+```sh
+docker compose --profile voice up -d --build
+```
+
 AIの費用は、利用者がそれぞれ自分で払います。OpenRouterにつなぐ（1つの残高で3社のAIを使える）か、AIの会社（Claude・ChatGPT・Gemini）のキーを入れます。キーのない人が最初にログインすると、登録の案内（`/welcome`）が出ます。キーがなくても、図・電文・規則による注意点・参考資料だけの資料と、字幕だけの動画は作れます。
 
 ## 利用者（`users.py`、`guard.py`、`mail.py`）
@@ -60,7 +66,7 @@ AIの費用は、利用者がそれぞれ自分で払います。OpenRouterに�
    - 風速も移動の速さも、速度は全てノットで書きます。m/sやkm/hの気象図や資料は、AIの解説でノットに換算し、残ったものは `units.py` が直します。気象図の画像と電文の原文は変えません。
    - 読み違えやすい飛行場の名前の読みは、`places.py` の `NAME_READINGS` にあります（新田原は「にゅうたばる」）。「地点の呼称」に登録した読みが優先です。
    - 音声は章ごとに頼み、字幕は声の長さに合わせて1文ずつ出します。回数の上限などで止まったときは、原稿とできた音声を残し、作り直すと続きから頼みます。
-   - 声は、資料の担当ごとに決まっています（`guides.py` の `VOICES`）。声の種類は画面では選べません。声を作るAIは、Gemini、ChatGPTの順に、キーのあるものを使います（`CAVOK_VOICE` で変えられます）。どちらのキーもなければ、字幕だけの動画です。ChatGPTの音声 `gpt-4o-mini-tts` は2027年1月6日に提供が終わるため、その日から使いません（`TTS_ENDS`）。
+   - 声は、資料の担当ごとに決まっています（`guides.py` の `VOICES`）。声の種類は画面では選べません。声を作るAIは、Gemini、ChatGPTの順に、キーのあるものを使います（`CAVOK_VOICE` で変えられます）。どちらのキーもないときと、頼んだ音声が失敗したときは、予備のBOT音声（VOICEVOX:四国めたん、`voicevox.py`）が全体を読みます。6名の担当とは別の声で、あいさつでも担当を名乗りません。1本の動画に2つの声は混ぜません。失敗して代わったときは、できていた分の音声を残し、作り直すと元のAIに続きから頼みます。VOICEVOXは別のコンテナで動き、`CAVOK_VOICEVOX_URL` が空なら使いません。それも使えなければ、字幕だけの動画です（頼んだ音声が失敗したときは、動画の作成を止めて理由を示します）。VOICEVOXが読み違える語は `voicevox.py` の `WORDS` に足します。声のクレジットは、動画の最後の章と画面に出します。ChatGPTの音声 `gpt-4o-mini-tts` は2027年1月6日に提供が終わるため、その日から使いません（`TTS_ENDS`）。
    - できたMP4は、最後まで読み直して検査してから表示します。
 
 8. **一式のZIP**（`package.py`、`paper.py`、`web/paper.js`）は、完成した資料の画面の「一式をZIPで保存」で作ります。AIは使わず、費用はかかりません。
@@ -333,6 +339,7 @@ GitHub Sponsorsの寄付額の一部を、寄付した本人のAI利用枠とし
 |---|---|
 | `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`GEMINI_API_KEY` | 最初の管理者だけが使うAIのキー。「設定」画面の値が優先 |
 | `OPENROUTER_URL` | OpenRouterの場所。空なら `https://openrouter.ai`（試験用） |
+| `CAVOK_VOICEVOX_URL` | 予備のBOT音声を作るVOICEVOXエンジンのアドレス。空なら使わない |
 | `CAVOK_WRITER`、`CAVOK_CHECKER`、`CAVOK_VOICE` | 既定のAI（`claude`・`openai`・`gemini`・`none`）。空なら、キーのあるものから選ぶ |
 | `CLAUDE_SCRIPT_MODEL` | 動画の最初の原稿を書くClaudeのモデル。空なら `claude-sonnet-5-6`。`claude-opus-5-6` にすると、最初からいつものモデルが書く |
 | `CLAUDE_LIGHT_MODEL` | 質「節約」の解説を書くClaudeのモデル。空なら `claude-sonnet-5-6` |

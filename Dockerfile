@@ -1,4 +1,4 @@
-# One small image for a shared 1 OCPU VM: no browser and no local speech engine.
+# One small image for a shared 1 OCPU VM: no browser. The spare voice (VOICEVOX) is a container of its own.
 # ffmpeg (Debian's build, with librsvg) draws the slides and maps; poppler reads the PDF charts and books (poppler-data: Japanese ones that do not carry their character tables); pango sets the text of the PDF in the ZIP.
 FROM python:3.12-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 XDG_CACHE_HOME=/tmp/cache HOME=/tmp CAVOK_DATA=/data

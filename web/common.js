@@ -56,8 +56,9 @@ export function usageRows(usage, rate) {
 }
 // How the video will sound: the voice belongs to who briefs, so there is nothing to choose.
 export function sound(ai, name) {
-  const {default: usual, until} = ai.voice, whose = name ? `${name}の声` : '担当の声';
-  return usual === 'none' ? '音声を作れるAIのキーがないため、字幕だけの動画になります。' : `音声は、${whose}です（${ai.labels[usual]}の合成音声）。` + (until[usual] ? `${ai.labels[usual]}の音声は${until[usual].replaceAll('-', '/')}に提供が終わります。` : '');
+  const {default: usual, until, spare} = ai.voice, whose = name ? `${name}の声` : '担当の声';
+  if (usual === 'voicevox') return `音声を作れるAIのキーがないため、担当の声ではなく、予備のBOT音声（${spare}）で読みます。`;
+  return usual === 'none' ? '音声を作れるAIのキーがないため、字幕だけの動画になります。' : `音声は、${whose}です（${ai.labels[usual]}の合成音声）。` + (until[usual] ? `${ai.labels[usual]}の音声は${until[usual].replaceAll('-', '/')}に提供が終わります。` : '') + (spare ? `使えないときは、予備のBOT音声（${spare}）で読みます。` : '');
 }
 export const failure = error => el('p', {class: 'error', role: 'alert'}, error.message || String(error));
 

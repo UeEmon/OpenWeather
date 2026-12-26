@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, sky, spending, spots, trial, typed, video
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, routes, script, sky, spending, spots, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -43,17 +43,18 @@ def options():
     keys = providers.available()
     writer = os.environ.get('CAVOK_WRITER') or ('claude' if 'claude' in keys else keys[0] if keys else 'none')
     checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
-    speakers = providers.speakers()
+    speakers = [*providers.speakers(), *([voicevox.NAME] if voicevox.configured() else [])]  # the spare voice comes after every AI service
     pick = lambda value, choices: value if value in choices else choices[0]
     checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if checker != 'openai' and q.get('checker') in keys}
     return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
             'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none']),
-                      'until': {k: providers.TTS_ENDS.get(providers.TTS_MODELS[k]) for k in speakers}},
+                      'spare': voicevox.CREDIT if voicevox.configured() else None,
+                      'until': {k: providers.TTS_ENDS.get(providers.TTS_MODELS.get(k)) for k in speakers}},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
             'cheap': [k for k in keys if not providers.routed(k)],  # who has a service for half the price
-            'labels': {**providers.LABELS, 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
+            'labels': {**providers.LABELS, voicevox.NAME: 'VOICEVOX', 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
 
 
 def choose(data, roles):
