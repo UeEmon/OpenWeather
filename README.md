@@ -12,6 +12,12 @@ docker compose up -d --build   # http://localhost:3000
 
 最初に開くと、管理者を登録する画面（`/setup`）が出ます。公開するサーバーでは、`/setup` だけをプロキシのパスワードの内側に置き、知らない人が先に管理者にならないようにします（[oracle-cloud-deploy](https://github.com/UeEmon/oracle-cloud-deploy) のCaddyが行います）。ほかの画面とデータは、CAVOKのログインで守ります。
 
+自分の機械で動かすとき（オンプレ）は、動画の予備の音声にVOICEVOXを使えます。今のサーバー（Oracle Cloud）では使わない方針で、設定しなければ何も変わりません。`.env` に `CAVOK_VOICEVOX_URL=http://voicevox:50021` を書き、次で起動します。ディスクが約4.5GB、メモリが最大1.2GB要ります。VOICEVOXと同じAPIのエンジンなら、このアドレスで差し替えられますが、声の番号とクレジット（`voicevox.py` の `STYLE` と `CREDIT`）も合わせて変えます。
+
+```sh
+docker compose --profile voice up -d --build
+```
+
 AIの費用は、利用者がそれぞれ自分で払います。OpenRouterにつなぐ（1つの残高で3社のAIを使える）か、AIの会社（Claude・ChatGPT・Gemini）のキーを入れます。キーのない人が最初にログインすると、登録の案内（`/welcome`）が出ます。キーがなくても、図・電文・規則による注意点・参考資料だけの資料と、字幕だけの動画は作れます。
 
 ## 利用者（`users.py`、`guard.py`、`mail.py`）

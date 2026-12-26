@@ -529,7 +529,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
         part.replace(folder / 'video.mp4')
         if spoke == voice:  # otherwise what the voice that was asked for did finish is used when the video is made again
             speech.forget(kept)
-        return {'seconds': round(seconds), 'length': length, 'note': ' '.join(filter(None, (spare, about['note']))) or None, 'script_by': credit, 'voice_by': document['voice_credit'],
+        return {'seconds': round(seconds), 'length': length, 'note': ' '.join(filter(None, (spare, about['note']))) or None, 'script_by': credit, 'voice_by': document['voice_credit'] if spoke == voicevox.NAME else None,
                 'chapters': [{'title': c['title'], 'start': t['start'], 'text': c['text']} for c, t in zip(listed, timeline)]}
     finally:
         for path in [wav, *made]:
