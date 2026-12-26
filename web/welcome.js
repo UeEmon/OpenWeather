@@ -1,8 +1,9 @@
-import {$, el, api, about, link, failure} from './common.js';
+import {$, el, api, about, link, failure, outside} from './common.js';
 
 // The guide to the AIs: connect OpenRouter, or choose an AI, make its key and paste it. The address keeps the step (#gemini), because
 // a phone may load this screen again after the visit to the AI's own site.
 const box = $('#box');
+box.after(outside());
 // What the companies' screens looked like in December 2026.
 // trait: only what is known, no overall advice. The errors found: 33 of 38 by ChatGPT, 25 by Gemini, Claude not measured (README, trial.py).
 const AIS = {

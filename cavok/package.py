@@ -8,6 +8,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import OUTSIDE
 from .flight import RequestError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,13 +19,16 @@ ONE = threading.Lock()  # one PDF at a time: it needs some hundred megabytes
 RESULT = ('result', 'checks', 'notices', 'attention')  # what was analysed; the rest of document.json was collected or computed
 CAUTION = 'この資料は意思決定を助ける参考情報です。運航の判断は、気象庁と航空局の正式な情報で行ってください。'
 READ_ME = '''CAVOK ブリーフィング一式
+
+{outside}
+
 {flight}
 資料の作成 {made}
 
 {listed}
 
 {caution}
-電文・気象図・参考資料には、それぞれの提供元の利用条件があります。ほかの人に渡すときは、条件を確かめてください。
+電文・気象図・参考資料には、それぞれの提供元の利用条件があります。部内のほかの人に渡すときも、条件を確かめてください。
 '''
 FOLDERS = (('ブリーフィング資料.pdf', '印刷用の資料（質問と回答を含む）'), ('ブリーフィング動画.mp4', '動画'), ('動画の原稿.txt', '動画の読み原稿'), ('電文.txt', 'METAR・TAF・SIGMET・NOTAM・航行警報などの原文'),
            ('気象図/', '集めた気象図、経路の周りの拡大図、線を重ねた解析の図、経路の地図'), ('質問の図/', '質問への回答で使った図'),
@@ -132,5 +136,5 @@ def write(target, folder, found, pdf):
         ends = document['airports']
         listed = '\n'.join(f'{name}　{what}' for name, what in FOLDERS if any(n.startswith(name) for n in names))
         text('はじめに.txt', READ_ME.format(flight=f"{ends['departure']['name']}→{ends['arrival']['name']}　{document['request']['etd'].replace('T', ' ')[:16]} 出発（日本時間）",
-                                        made=str(document.get('created_at') or '').replace('T', ' ')[:16], listed=listed, caution=CAUTION))
+                                        made=str(document.get('created_at') or '').replace('T', ' ')[:16], listed=listed, caution=CAUTION, outside=OUTSIDE))
     return film
