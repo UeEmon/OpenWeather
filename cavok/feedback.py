@@ -65,7 +65,7 @@ def part(found, target):
     if kind == 'chart':
         read = next((c for c in result['charts'] if c['id'] == name), None)
         title = next((c['name'] for c in document['charts'] if c['id'] == name), name)
-        return read and (f'気象図「{title}」', f"{read['finding']}\n{read['impact']}", by)
+        return read and (f'気象図「{title}」', f"{read['finding']}\n{read['impact']}".strip(), by)
     return None
 
 

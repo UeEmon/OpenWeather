@@ -1,6 +1,7 @@
-import {$, el, failure} from './common.js';
+import {$, el, failure, outside} from './common.js';
 
 const box = $('#box');
+box.after(outside());
 const field = (label, props, hint) => el('label', {}, label, el('input', {required: true, ...props}), hint && el('span', {class: 'muted'}, hint));
 const email = () => field('メールアドレス', {type: 'email', name: 'email', autocomplete: 'username', maxlength: '254', inputmode: 'email'});
 let onprem = false;  // where a number or a name will do as well

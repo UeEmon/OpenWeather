@@ -384,7 +384,7 @@ def metar_points(points, place, name, metar):
     if not metar['available']:
         return add(points, 'unknown', place, f'{name}の実況がありません', metar['note'], [metar['id']], 'データなし')
     if metar['decoded'].get('category') == 'IMC':
-        add(points, 'caution', place, f'{name}は現在IMC', metar['raw'], [metar['id']], '実況。' + LIMITS)
+        add(points, 'caution', place, f'{name}は観測でIMC', metar['raw'], [metar['id']], '観測。' + LIMITS)
     if re.search(r'\bWS (R\d|ALL RWY)', metar['raw']):
         add(points, 'warning', place, f'{name}で低層ウインドシアーの報告', metar['raw'], [metar['id']], 'METARのWS')
 

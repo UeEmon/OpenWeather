@@ -87,8 +87,8 @@ def runs(flags, gone):
     return out
 
 
-def sections(route, values):
-    """The parts of the route with rain on it, and those with rain beside it only: [{'from_nm', 'to_nm', 'on_route', 'strongest', 'text'}]. values: rain() of each point."""
+def sections(route, values, seen='を観測しました'):
+    """The parts of the route with rain on it, and those with rain beside it only: [{'from_nm', 'to_nm', 'on_route', 'strongest', 'text'}]. values: rain() of each point. seen: how the rain is told, observed or expected."""
     gone, out = distances(route), []
     on = runs([v[0] >= 0 for v in values], gone)
     beside = runs([v[1] >= 0 and not any(first <= i <= last for first, last in on) for i, v in enumerate(values)], gone)
@@ -98,8 +98,11 @@ def sections(route, values):
             start, end = (5 * round(gone[i] / geo.KM_PER_NM / 5) for i in (first, last))
             stretch = '出発地の近く' if end < 10 else f'出発地から約{end:,}NMまで' if start < 10 else f'出発地から約{start:,}NMの所' if end - start < 10 else f'出発地から約{start:,}〜{end:,}NMの区間'
             limit = '' if strongest.endswith(('未満', '以上')) else '最大'
-            out.append({'from_nm': start, 'to_nm': end, 'on_route': not what, 'strongest': strongest, 'text': f"{stretch}は、{f'経路の{AROUND_NM}NM以内' if what else '経路'}に{limit}{strongest}の降水があります。"})
+            out.append({'from_nm': start, 'to_nm': end, 'on_route': not what, 'strongest': strongest, 'text': f"{stretch}は、{f'経路の{AROUND_NM}NM以内' if what else '経路'}に{limit}{strongest}の降水{seen}。"})
     return sorted(out, key=lambda s: (s.get('from_nm', s.get('from_km')), not s['on_route']))
+
+
+SEEN = {'1時間前の実況': 'を観測しました', '実況': 'を観測しました', '1時間後の予想': 'がある見込みです'}
 
 
 def read_radar(ways, listing, root, get, now):
@@ -114,7 +117,7 @@ def read_radar(ways, listing, root, get, now):
             read = []
             for route in ways:
                 values = [rain(tiles, p) for p in route]
-                read.append({'share_percent': round(100 * sum(v[0] >= 0 for v in values) / len(values)), 'sections': sections(route, values)})
+                read.append({'share_percent': round(100 * sum(v[0] >= 0 for v in values) / len(values)), 'sections': sections(route, values, SEEN[name])})
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             if name == '実況':
                 raise
@@ -182,7 +185,7 @@ def told(document, most=2):
             way = w['way'] and w['way'] + 'の'
             found = [s for s in w['sections'] if s['on_route']] or w['sections']
             found = sorted(sorted(found, key=lambda s: -[n for _, n in RAIN].index(s['strongest']))[:most], key=lambda s: s.get('from_nm', s.get('from_km')))
-            texts = [s['text'] for s in found] or [f'経路の{AROUND_NM}NM以内に、降水は写っていません。']
+            texts = [s['text'] for s in found] or [f'経路の{AROUND_NM}NM以内に、' + ('降水は写っていません。' if r['when'] == '実況' else '降水はない見込みです。')]
             out += [start + way + texts[0], *texts[1:]]
             start = ''
     return out

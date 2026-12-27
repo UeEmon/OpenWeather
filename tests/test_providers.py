@@ -188,6 +188,16 @@ class Requests(unittest.TestCase):
         self.assertEqual(body['generationConfig']['seed'], providers.TTS_SEED)  # the voice must not change from one request to the next
         self.assertEqual(len({v['gemini'] for v in guides.VOICES.values()}), len(guides.GUIDES))
 
+    def test_the_voice_is_told_every_time_digit_by_digit(self):
+        text = 'フタヒトマルマルからフタヒトゴマル、フタヒトマルマル'
+        providers.speak('gemini', text)
+        part = self.fake.requests[-1][1]['contents'][0]['parts'][0]
+        self.assertEqual(part['text'], text)
+        self.assertIn('「フタヒトマルマル」は21:00で、「フタ・ヒト・マル・マル」', part['speechMetadata']['style'])
+        self.assertEqual(providers.clocks(text).count('21:00'), 1)
+        self.assertIn('は21:50で、「フタ・ヒト・ゴ・マル」', providers.clocks(text))
+        self.assertEqual(providers.clocks('ブロークンゼロゼロハチ、フタジュウノット、キュウハチナナロク'), '')
+
     def test_the_chosen_voice_speaks(self):
         for name, voice in (('gemini', 'Laomedeia'), ('openai', 'nova')):
             providers.speak(name, 'あ', 'akane')

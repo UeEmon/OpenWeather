@@ -35,7 +35,7 @@ class Overhead(unittest.TestCase):
 
     def test_the_pattern_is_told_from_the_forecast(self):
         said = ''.join(overhead.aloft(self.document()))
-        for part in ('12/22 09:00 JSTの数値予報', '最大約130ktで', '経路を横切ります', '気圧の谷は、日本海', '東へ約25ktで進んでいます', '気圧の尾根は、', '東へ約20ktで進んでいます'):
+        for part in ('12/22 09:00 JSTの数値予報', '最大約130ktで', '経路を横切る見込みです', '気圧の谷は、日本海', '東へ約25ktで進む見込みです', '気圧の尾根は、', '東へ約20ktで進む見込みです'):
             self.assertIn(part, said)
         self.assertIn('経路の南側、約210NM', overhead.jet(pattern(jet=32)['times'][0]['jets'], AREA))
         self.assertIn('現れていません', overhead.trough(pattern(trough=170)['times'][0]['troughs'], AREA))
@@ -43,21 +43,21 @@ class Overhead(unittest.TestCase):
 
     def test_the_cold_and_the_moist_air_are_told_from_the_forecast(self):
         said = ''.join(overhead.air(self.document()))
-        for part in ('500hPaの-30℃の線は、', '経路を横切ります', '850hPaの-6℃の線は、経路の南側', '-34℃から-30℃', '最大4.5℃下がります'):
+        for part in ('500hPaの-30℃の線は、', '経路を横切る見込みです', '850hPaの-6℃の線は、経路の南側', '-34℃から-30℃', '最大4.5℃下がる見込みです'):
             self.assertIn(part, said)
         points = [{'fraction': f, 'levels': [LEVEL(9900, -8, rh)]} for f, rh in ((0, 40), (.25, 90), (.5, 95), (.75, 30), (1, 90))]
         document = {**self.document(), 'distance_nm': 400}
         document['facts'][-2]['points'] = points
-        self.assertEqual(overhead.moist(document), ['700hPaの湿った域（気温と露点の差が3℃未満）は、出発地から約100〜200NMの区間と出発地から約400NMの付近にかかります。'])
+        self.assertEqual(overhead.moist(document), ['700hPaの湿った域（気温と露点の差が3℃未満）は、出発地から約100〜200NMの区間と出発地から約400NMの付近にかかる見込みです。'])
 
     def test_the_hazards_are_told_from_the_forecast(self):
         found = overhead.hazards(self.document(shear=14, showalter=-1))
         self.assertIn('9,900ftからFL183', found['turbulence'])
         self.assertIn('目安を超えています', found['turbulence'])
-        self.assertEqual(found['icing'], '気温が0℃から-20℃で湿った層が、約9,900ft付近にあります。雲の中では、着氷の可能性があります。')
+        self.assertEqual(found['icing'], '気温が0℃から-20℃で湿った層が、約9,900ft付近にある見込みです。雲の中では、着氷の可能性があります。')
         self.assertIn('発達しやすい', found['convection'])
         calm = overhead.hazards(self.document(rh=40))
-        self.assertIn('下回ります', calm['turbulence'])
+        self.assertIn('下回る見込みです', calm['turbulence'])
         self.assertIn('保証ではありません', calm['icing'])
 
     def test_the_study_comes_before_the_figures(self):

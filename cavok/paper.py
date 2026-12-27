@@ -10,6 +10,8 @@ from pathlib import Path
 
 import weasyprint
 
+from . import OUTSIDE
+
 WEB = Path(__file__).resolve().parent.parent / 'web'
 BASE = 'http://page.invalid/'  # never asked: Pictures answers
 KINDS = {'.png': 'image/png', '.jpg': 'image/jpeg'}
@@ -32,6 +34,7 @@ class Pictures(weasyprint.urls.URLFetcher):
 def write(html, folder, target):
     pictures = Pictures(folder)
     sheets = [weasyprint.CSS(string=path.read_text(encoding='utf-8'), base_url=BASE, url_fetcher=pictures) for path in (WEB / 'style.css', Path(__file__).with_name('paper.css'))]
+    sheets.append(weasyprint.CSS(string=f'@page{{@top-left{{content:"{OUTSIDE}"}}}}'))  # on every page: pages get separated
     weasyprint.HTML(string=html, base_url=BASE, url_fetcher=pictures).write_pdf(target, stylesheets=sheets)
 
 

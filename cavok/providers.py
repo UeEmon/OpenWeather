@@ -53,9 +53,10 @@ RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
 TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
 TTS_INSTRUCTIONS = ('日本語の航空気象ブリーフィングを、{manner}読み上げてください。数字と地名は、はっきり発音してください。'
-                    '時刻は4桁の数字で、1桁ずつ書いてあります。「ヒトマルマルマル」（10:00）のように同じ音が続いても、省いたり増やしたりせず、書いてあるとおりに全て読んでください。'
+                    '時刻は4桁の数字で、1桁ずつ書いてあります。「ヒトマルマルマル」（10:00）や「フタヒトマルマル」（21:00）のように同じ音が続いても、省いたり増やしたりせず、書いてあるとおりに全て読んでください。'
                     '「ニジュウロクニチ。ヒトナナフタマル」（26日 17:20）のように、日付の後の「。」は日付と時刻の区切りです。つなげて読まず、日付を言い終えてから一拍おいて、時刻を読み始めてください。'
                     '片仮名で書いた数字は、ほかの読みに変えないでください（「フタジュウノット」を「ニジュウノット」と言い換えない）。'
+                    '高さも同じで、「センフィート」（1,000ft）を「イッセン」、「フタセンフィート」（2,000ft）を「ニセン」、「サンゼンフィート」（3,000ft）を「サンセン」と読まないでください。'
                     '「ジャク」「ナミ」「キョウ」は、弱・並・強という強さの名称です。「キョウの乱気流」は「強の乱気流」であり、「今日」の調子では読まないでください。')
 
 
@@ -608,10 +609,25 @@ def wav_bytes(pcm, rate, channels=1, width=2):
     return out.getvalue()
 
 
+CLOCK_DIGITS = {'マル': 0, 'ヒト': 1, 'フタ': 2, 'サン': 3, 'ヨン': 4, 'ゴウ': 5, 'ゴ': 5, 'ロク': 6, 'ナナ': 7, 'ハチ': 8, 'キュウ': 9}
+CLOCK = re.compile('(?:' + '|'.join(CLOCK_DIGITS) + '){4}')  # a time of day as speech.clock writes it
+
+
+def clocks(text):
+    """What is said to the voice about the times in this text, each digit apart: some were run together, or read as an ordinary figure."""
+    listed = []
+    for time in dict.fromkeys(CLOCK.findall(text)):
+        said = re.findall('|'.join(CLOCK_DIGITS), time)
+        hour, minute = (''.join(str(CLOCK_DIGITS[d]) for d in half) for half in (said[:2], said[2:]))
+        if int(hour) <= 24 and int(minute) < 60:
+            listed.append(f"「{time}」は{hour}:{minute}で、「{'・'.join(said)}」の{len(said)}つの数字")
+    return 'この文章に出る時刻は、次のとおりです。' + '、'.join(listed) + 'です。どれも数字を4つとも、この順に読んでください。' if listed else ''
+
+
 def speak(provider, text, guide='hiyori'):
     """Return WAV bytes of synthetic speech for text, in the voice and manner of this guide."""
     need(provider)
-    voice, instructions = guides.VOICES[guide][provider], TTS_INSTRUCTIONS.format(manner=guides.MANNERS[guide])
+    voice, instructions = guides.VOICES[guide][provider], TTS_INSTRUCTIONS.format(manner=guides.MANNERS[guide]) + clocks(text)
     if routed(provider):
         pcm, rate = router.speak(api_key(router.NAME), provider, TTS_MODELS[provider], text, voice, instructions)
         if not pcm:
