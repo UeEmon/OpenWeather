@@ -194,19 +194,26 @@ def told(document, count=SHOWN, ahead=SHOWN):
         if change := changes.get(chart.get('time')):
             steepest = max(change['gradient'], key=lambda g: abs(math.log(g['to_km'] / g['from_km'])), default=None)
             texts = [s['text'] for s in change['systems'][:most]] + [f['text'] for f in change['fronts'][:max(1, most - 1)]] + ([steepest['text']] if steepest and most > 1 else [])
-            out.append((chart, [f"{chart['time_jst']}の予想図までの変化です。", *texts] if texts else [f'{name}経路の近くに、高気圧と低気圧の中心と前線はありません。']))
+            out.append((chart, [f"{chart['time_jst']}の予想図までの変化です。", *texts] if texts else [f'{name}経路の近くに、高気圧と低気圧の中心と前線はない見込みです。']))
             continue
         for s in chart['systems'][:most]:
             what = (f"中心の気圧が{s['pressure_hpa']}hPaの" if s['pressure_hpa'] else '') + s['kind']
+            if chart['forecast']:
+                said.append(f"{name}{s['area']}に、{what}がある見込みです。")
+                name = ''
+                continue
             how = {None: 'があります', 'ほとんど停滞': 'があり、ほとんど停滞しています'}.get(s['moving'], f"があり、{s['moving']}{'で' if s['speed_kt'] else ''}進んでいます")
             said.append(f"{name}{'経路に近い' if s.get('where') == '経路の近く' else ''}{s['area']}に、{what}{how}。")
             name = ''
         if not chart['systems']:
-            said.append(f'{name}この飛行に影響する範囲に、高気圧と低気圧の中心はありません。')
+            said.append(f"{name}この飛行に影響する範囲に、高気圧と低気圧の中心は{'ない見込みです' if chart['forecast'] else 'ありません'}。")
         for f in chart.get('fronts', [])[:max(1, most - 1)]:
-            said.append(f"{f['low'] + 'から伸びる' if f['low'] else ''}{f['kind']}が、{'経路を横切っています' if f['where'].startswith('経路を横切る') else f['where'] + 'にあります'}。")
+            crosses = f['where'].startswith('経路を横切る')
+            where = ('経路を横切る' if crosses else f['where'] + 'にある') + '見込みです' if chart['forecast'] else '経路を横切っています' if crosses else f['where'] + 'にあります'
+            said.append(f"{f['low'] + 'から伸びる' if f['low'] else ''}{f['kind']}が、{where}。")
         if (close := chart.get('narrowest')) and close['interval_km']:
-            spacing.append(f"等圧線の間隔は{close['at']}で最も狭く、約{close['interval_km']}kmです。" + (f"この気圧の傾きに見合う上空の風は、約{close['geostrophic_kt']}ktです。" if close['geostrophic_kt'] else ''))
+            spacing.append(f"等圧線の間隔は{close['at']}で最も狭く、約{close['interval_km']}km{'の見込み' if chart['forecast'] else ''}です。"
+                           + (f"この気圧の傾きに見合う上空の風は、約{close['geostrophic_kt']}ktの見込みです。" if chart['forecast'] and close['geostrophic_kt'] else ''))  # an analysis is told without what follows from it
         if most > 1:
             said, spacing = said + spacing, []
         out.append((chart, said))
