@@ -4,6 +4,7 @@ Everything under /api/ needs a login, because the reports may not be republished
 and AI calls cost money. The files in web/ hold no data and are open. /setup makes
 the first administrator: a public server keeps that address behind the proxy's password.
 """
+import base64
 import json
 import logging
 import mimetypes
@@ -15,7 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, swim, typed, users
+from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -25,8 +26,8 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
-ACCOUNT = ('/setup', '/api/login', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
+ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ACCOUNT = ('/setup', '/api/login', '/api/sso', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
 
@@ -46,7 +47,7 @@ def handler(app):
                 return self.json(200, {'status': 'alive'})
             self.user = app.users.who(self.token())
             if path == '/api/me':
-                return self.json(200, {**self.me(), 'mail': app.users.by_mail(), 'directory': app.users.by_directory(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised(), 'edition': {'name': edition.name(), 'label': edition.label()}})
+                return self.json(200, {**self.me(), 'mail': app.users.by_mail(), 'directory': app.users.by_directory(), 'sso': app.users.by_sso(), 'sponsor': sponsor(), 'giveback': app.sponsors.promised(), 'edition': {'name': edition.name(), 'label': edition.label()}})
             if path == '/api/puzzle':
                 return self.json(200, app.users.puzzle.new())
             if path.startswith('/api/') and not self.user:
@@ -243,10 +244,23 @@ def handler(app):
                 if path == '/api/routes':
                     routes.refresh(app.airways)
                     return self.json(200, routes.answer(body, app.store.read))
-                if path in ('/api/directory', '/api/directory/try'):
+                if path.startswith('/api/directory'):
                     if not edition.onprem():
                         raise ValueError('職員アカウントとの連携は、オンプレ版で使えます。')
+                    if path == '/api/directory/sso':
+                        told = sso.save(body)
+                        logging.info('key for single sign-on changed by %s', self.user['id'])
+                        return self.json(200, told)
                     try:
+                        if path == '/api/directory/sso/try':
+                            if (ticket := self.ticket()) is None:
+                                return self.negotiate()
+                            try:
+                                name = sso.person(ticket)
+                            except sso.Refused as exc:
+                                return self.json(200, {'ok': False, 'told': exc.why})
+                            good, told = directory.attempt(name)
+                            return self.json(200, {'ok': good, 'told': told})
                         if path.endswith('try'):
                             good, told = directory.attempt(users.address_of(body, plain=True))
                             return self.json(200, {'ok': good, 'told': told})
@@ -385,6 +399,20 @@ def handler(app):
                 return None
             return jar[self.cookie()].value if self.cookie() in jar else None
 
+        def ticket(self):
+            """What the browser proves the sign-in of the computer with, or None."""
+            kind, _, value = self.headers.get('Authorization', '').partition(' ')
+            if kind.lower() != 'negotiate':
+                return None
+            try:
+                return base64.b64decode(value.strip(), validate=True)
+            except ValueError:
+                return b''
+
+        def negotiate(self):
+            """Asks for the ticket. A browser that has none, or may not send it to this site, stops here."""
+            return self.json(401, {'error': 'このブラウザは、パソコンのサインインを送りませんでした。IDとパスワードで入ってください。'}, **{'WWW-Authenticate': 'Negotiate'})
+
         def cookie(self):
             """__Host-: the browser then takes it only over HTTPS and from this very host, not from a neighbour's name."""
             return '__Host-cavok' if self.headers.get('X-Forwarded-Proto') == 'https' else 'cavok'
@@ -419,6 +447,10 @@ def handler(app):
                 token = app.users.setup(body)
             elif path == '/api/login':
                 token = app.users.login(body, address)
+            elif path == '/api/sso':
+                if app.users.by_sso() and self.ticket() is None:
+                    return self.negotiate()
+                token = app.users.single(self.ticket() or b'', address)
             elif path == '/api/finish':
                 token, state = app.users.finish(body)
                 if not token:

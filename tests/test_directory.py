@@ -1,7 +1,9 @@
 """Staff accounts: who may come in, who is out again, and how the ways in are switched. ldap3's own stand-in answers for the directory."""
+import base64
 import contextlib
 import json
 import os
+import struct
 import time
 import unittest
 from pathlib import Path
@@ -9,13 +11,23 @@ from unittest import mock
 
 import ldap3
 
-from cavok import directory
+from cavok import directory, sso
 from tests import test_users
 from tests.test_inhouse import PREMISES
 from tests.test_users import ADMIN, ANN, MAIL, WORD
 
 BASE, GROUP = 'dc=example,dc=local', 'cn=cavok,dc=example,dc=local'
 SET = {'kind': 'ldap', 'url': 'ldaps://names.example.local', 'base': BASE, 'reader': f'cn=reader,{BASE}', 'password': 'reader word', 'group': GROUP}
+
+
+def keytab(name='HTTP/cavok.example.local', realm='EXAMPLE.LOCAL', kind=18):
+    told = lambda text: struct.pack('>H', len(text)) + text.encode()
+    entry = struct.pack('>H', name.count('/') + 1) + told(realm) + b''.join(map(told, name.split('/'))) + struct.pack('>IIBHH', 1, 0, 2, kind, 32) + bytes(32)
+    return struct.pack('>i', len(entry)) + entry
+
+
+def packed(*held):
+    return {'keytab': base64.b64encode(b'\x05\x02' + b''.join(held)).decode() if held else ''}
 
 
 class Staff(test_users.Site):
@@ -125,7 +137,7 @@ class Staff(test_users.Site):
             self.assertIn('1人は残して', self.call('/api/users/1', change, boss)[1]['error'], change)
 
     def test_the_ways_are_switched(self):
-        self.assertEqual({k: w['on'] for k, w in self.call('/api/users', cookie=self.admin)[1]['ways'].items()}, {'by_link': True, 'by_mail': True, 'by_directory': False})
+        self.assertEqual({k: w['on'] for k, w in self.call('/api/users', cookie=self.admin)[1]['ways'].items()}, {'by_link': True, 'by_mail': True, 'by_directory': False, 'by_sso': False, 'sso_auto': True})
         self.assertEqual([self.call('/api/users', {k: True}, self.admin)[0] for k in ('by_mail', 'by_directory', 'by_air')], [400] * 3)  # neither is set up
         self.call('/api/users', {'by_link': False}, self.admin)
         self.assertEqual(self.call('/api/users/invite', {'email': ANN}, self.admin)[0], 400)
@@ -162,6 +174,69 @@ class Staff(test_users.Site):
         self.open()
         person = self.enter()[2]['Set-Cookie'].split(';')[0]
         self.assertEqual([self.call('/api/directory', cookie=person)[0], self.call('/api/directory', SET, person)[0], self.call('/api/directory/try', {}, person)[0]], [403] * 3)
+
+    def single(self, who='tanaka@EXAMPLE.LOCAL', cookie='', path='/api/sso'):
+        """who: what the ticket says; the judging of a real one is the library's part."""
+        with mock.patch.object(sso, 'principal', lambda token: who):
+            return self.call(path, {}, cookie, Authorization='Negotiate ' + base64.b64encode(b'ticket').decode())
+
+    def open_single(self, **more):
+        able = mock.patch.object(sso, 'able', lambda: True)
+        able.start()
+        self.addCleanup(able.stop)
+        self.open(**more)
+        self.assertEqual(self.call('/api/users', {'by_sso': True}, self.admin)[0], 400)  # no key yet
+        self.assertEqual(self.call('/api/directory/sso', packed(keytab()), self.admin)[1]['realm'], 'EXAMPLE.LOCAL')
+        self.assertEqual((self.call('/api/me')[1]['sso'], self.single()[0]), ('', 400))
+        self.assertEqual(self.call('/api/users', {'by_sso': True}, self.admin)[0], 200)
+
+    def test_the_sign_in_of_the_computer_is_enough(self):
+        self.open_single()
+        self.assertEqual(self.call('/api/me')[1]['sso'], 'auto')
+        code, _, headers = self.call('/api/sso', {})
+        self.assertEqual((code, headers['WWW-Authenticate']), (401, 'Negotiate'))
+        code, told, headers = self.single('Tanaka@EXAMPLE.LOCAL')
+        self.assertEqual((code, told['user']['name'], told['user']['source'], told['user']['role']), (200, 'tanaka', 'directory', 'user'))
+        self.assertEqual((self.enter()[0], self.enter()[1]['user']['id']), (200, told['user']['id']))  # the same person either way
+        cookie = headers['Set-Cookie'].split(';')[0]
+        self.call('/api/users', {'sso_auto': False}, self.admin)
+        self.assertEqual(self.call('/api/me')[1]['sso'], 'button')
+        self.call('/api/users', {'by_directory': False}, self.admin)
+        self.assertEqual((self.call('/api/me')[1]['sso'], self.single()[0], self.call('/api/me', cookie=cookie)[1]['state']), ('', 400, 'login'))
+
+    def test_a_ticket_alone_does_not_open_the_door(self):
+        self.open_single()
+        for who in ('suzuki@EXAMPLE.LOCAL', 'nobody@EXAMPLE.LOCAL', 'tanaka@OTHER.LOCAL', 'tanaka@example.local', 'tanaka', 'HTTP/tanaka@EXAMPLE.LOCAL', 'tanaka$@EXAMPLE.LOCAL', '*@EXAMPLE.LOCAL', 'tanaka\\@OTHER.LOCAL@EXAMPLE.LOCAL'):
+            self.assertEqual(self.single(who)[0], 400, who)
+        for value in ('Negotiate ' + base64.b64encode(b'NTLMSSP\0').decode(), 'Negotiate ?'):
+            self.assertEqual(self.call('/api/sso', {}, Authorization=value)[0], 400, value)
+        self.assertEqual(self.call('/api/sso', {}, Authorization='Basic eDp4')[0], 401)
+        self.down = True
+        self.assertIn('つながりません', self.single()[1]['error'])
+        self.down = False
+        token = self.call('/api/users/invite', {'email': 'tanaka'}, self.admin)[1]['link'].split('=')[1]
+        self.call('/api/finish', {'token': token, 'password': WORD})
+        self.assertIn('登録済み', self.single()[1]['error'])  # an account of CAVOK's own under the same name
+
+    def test_single_sign_on_waits_for_approval_and_stops(self):
+        self.open_single(approval=True)
+        self.assertIn('承認', self.single()[1]['error'])
+        self.call(f"/api/users/{self.uid('tanaka')}", {'state': 'active'}, self.admin)
+        self.assertEqual(self.single()[0], 200)
+        self.hire('tanaka', uid='somebody else')
+        self.assertIn('別の人', self.single()[1]['error'])
+
+    def test_the_key_for_single_sign_on(self):
+        for bad in (packed(keytab('host/cavok.example.local')), packed(keytab(), keytab('cavok$')), packed(keytab(), keytab(realm='OTHER.LOCAL')), packed(keytab(kind=23)), packed(keytab()[:-9]), {'keytab': '?'}, {'keytab': 'AAAA'}, {}):
+            self.assertEqual(self.call('/api/directory/sso', bad, self.admin)[0], 400, bad)
+        self.assertFalse(sso.file().exists())
+        self.open_single()
+        self.assertEqual(sso.file().stat().st_mode & 0o777, 0o600)
+        attempt = lambda who: self.single(who, self.admin, '/api/directory/sso/try')[1]
+        self.assertEqual([attempt(who)['ok'] for who in ('tanaka@EXAMPLE.LOCAL', 'suzuki@EXAMPLE.LOCAL', 'tanaka@OTHER.LOCAL')], [True, False, False])
+        person = self.single()[2]['Set-Cookie'].split(';')[0]
+        self.assertEqual([self.call(path, packed(), person)[0] for path in ('/api/directory/sso', '/api/directory/sso/try')], [403] * 2)
+        self.assertEqual((self.call('/api/directory/sso', packed(), self.admin)[1]['name'], self.call('/api/me')[1]['sso']), ('', ''))
 
 
 if __name__ == '__main__':

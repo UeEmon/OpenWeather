@@ -6,8 +6,9 @@ then the password, then (unless switched off) an administrator's approval, becau
 allow everybody in. AI keys belong to each person (providers.py).
 
 On the premises (edition.py) there may be no mail: an administrator makes the link on the screen and hands it over. Who gets one needs no
-approval, and may be known by a number or a name instead of an address. People can also come in with their staff account (directory.py).
-An administrator switches each of the three ways on and off (WAYS).
+approval, and may be known by a number or a name instead of an address. People can also come in with their staff account (directory.py),
+and without typing anything where the computer has signed in to the domain (sso.py).
+An administrator switches each of the ways on and off (WAYS).
 
 python -m cavok.users link ADDRESS    a link to set a new password, for when mail does not work
 """
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from . import mail
 from .guard import Limits, Puzzle
-from . import directory
+from . import directory, sso
 from .edition import onprem
 
 ROLES = {'admin': '管理者', 'user': '利用者'}
@@ -35,7 +36,8 @@ ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[a-z0-9](?:[a-z0-9-
 NUMBER = re.compile(r'[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]')  # what a person is known by on the premises
 PASSWORD_MIN, PASSWORD_MAX = 10, 200
 SESSION_SECONDS, SEEN_SECONDS = 30 * 86400, 3600
-WAYS = {'by_link': ('管理者がリンクを手渡す', True), 'by_mail': ('本人が部内メールで登録する', True), 'by_directory': ('職員アカウント（名簿）で入る', False)}  # with what holds until somebody switches
+WAYS = {'by_link': ('管理者がリンクを手渡す', True), 'by_mail': ('本人が部内メールで登録する', True), 'by_directory': ('職員アカウント（名簿）で入る', False),
+        'by_sso': ('パスワードを入れずに入る（SSO）', False), 'sso_auto': ('ログイン画面を開いたら、自動で入る', True)}  # with what holds until somebody switches
 LOOK_AGAIN = 3600  # seconds between two looks at who is still in the directory
 LINK_SECONDS = {'register': 86400, 'reset': 3600, 'invite': 3 * 86400, 'renew': 86400}  # the last two are handed over by an administrator
 _one_hash = threading.Lock()  # each hash takes 16 MB, so a burst of logins must not run side by side
@@ -159,6 +161,10 @@ class Users:
 
     def by_directory(self):
         return self.way('by_directory') and directory.configured()
+
+    def by_sso(self):
+        """'' while it is closed, else how the login screen begins: 'auto' or 'button'. It is a part of the staff accounts."""
+        return '' if not (self.way('by_sso') and self.by_directory() and sso.configured()) else 'auto' if self.way('sso_auto') else 'button'
 
     def _welcome(self, db, user):
         """Whether an active person may work now: one from the directory only while that way is open and the directory still has them."""
@@ -290,10 +296,33 @@ class Users:
         if not uid:
             raise ValueError('IDかパスワードが違うか、このアカウントではCAVOKを使えません。')
         self.limits.give_back(wanted, stamp)
+        return self._staff(email, uid)
+
+    def single(self, ticket, address=''):
+        """The session of somebody whose computer has signed in to the domain. The ticket says who it is, the directory whether they may come in."""
+        if not self.by_sso():
+            raise ValueError('パスワードを入れずに入る方法は、いまは使わない設定です。IDとパスワードで入ってください。')
+        wanted = [(('sso', address), 60, 900)]
+        stamp = self.limits.take(wanted, '失敗が続いたため、止めています。15分ほど待つか、IDとパスワードで入ってください。')
+        name = sso.person(ticket)
+        try:
+            uid = directory.look([name])[name]
+        except directory.Failed as exc:
+            self.limits.give_back(wanted, stamp)
+            raise ValueError(f'{exc}管理者に連絡してください。') from None
+        if not uid:
+            raise ValueError(f'{name} さんのアカウントでは、CAVOKを使えません。管理者に連絡してください。')
+        self.limits.give_back(wanted, stamp)
+        return self._staff(name, uid)
+
+    def _staff(self, email, uid):
+        """The session of somebody whom the directory has just let in."""
         admins = []
         with self.connect(write=True) as db:
             user = db.execute('SELECT id, state, source, uid FROM user WHERE email=?', (email,)).fetchone()
-            if user and (user['source'] != 'directory' or user['uid'] not in (None, uid)):
+            if user and user['source'] != 'directory':
+                raise ValueError('このIDは、CAVOKのパスワードで登録済みです。そのパスワードで入るか、職員アカウントに変えるよう管理者に頼んでください。')
+            if user and user['uid'] not in (None, uid):
                 raise ValueError('このIDは、前に別の人が使っていました。管理者に連絡してください。')
             if not user:
                 state = 'pending' if self._approval(db) else 'active'
@@ -305,7 +334,7 @@ class Users:
             session = self._session(db, user['id']) if user['state'] == 'active' else None
         self._tell(admins, email)
         if not session:
-            raise ValueError('管理者の承認を待っています。承認されると、同じIDとパスワードで入れます。' if user['state'] == 'pending' else 'この利用者は停止されています。管理者に連絡してください。')
+            raise ValueError('管理者の承認を待っています。承認されると、職員アカウントで入れます。' if user['state'] == 'pending' else 'この利用者は停止されています。管理者に連絡してください。')
         return session
 
     def look_again(self):
@@ -420,7 +449,7 @@ class Users:
     def overview(self):
         with self.connect() as db:
             listed = [dict(r) for r in db.execute("SELECT id, email, role, state, created, seen, source, gone FROM user ORDER BY state='pending' DESC, state='active' DESC, email")]
-            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status(), 'by_hand': onprem(), 'ways': {k: {'label': label, 'on': self._way(db, k)} for k, (label, _) in WAYS.items()} if onprem() else {}, 'directory': directory.configured(),
+            return {'users': listed, 'roles': ROLES, 'approval': self._approval(db), 'mail': mail.status(), 'by_hand': onprem(), 'ways': {k: {'label': label, 'on': self._way(db, k)} for k, (label, _) in WAYS.items()} if onprem() else {}, 'directory': directory.configured(), 'sso': sso.status(),
                     'invited': [dict(r) for r in db.execute("SELECT email, created FROM link WHERE kind='invite' AND created>? ORDER BY created", (time.time() - LINK_SECONDS['invite'],))]}
 
     def change(self, uid, data, by):
@@ -472,6 +501,8 @@ class Users:
             raise ValueError('メールの送信が未設定です。サーバーの設定（CAVOK_SMTP_URL、CAVOK_MAIL_FROM、CAVOK_URL）を入れてから、使えるようにしてください。')
         if value and name == 'by_directory' and not directory.configured():
             raise ValueError('先に、職員アカウントの名簿の設定を保存してください。')
+        if value and name == 'by_sso' and not sso.configured():
+            raise ValueError('先に、SSOの鍵（keytab）を入れてください。')
         with self.connect() as db:
             db.execute('INSERT INTO setting VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value', (name, value))
 

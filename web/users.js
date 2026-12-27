@@ -18,7 +18,7 @@ function mine(user) {
       } catch (error) { said.replaceChildren(failure(error)); }
     }}, el('input', {type: 'text', autocomplete: 'username', value: user.name, hidden: true}), word('今のパスワード', 'current', {autocomplete: 'current-password'}),
     word('新しいパスワード（10文字以上）', 'password', {autocomplete: 'new-password', minlength: '10'}), el('button', {class: 'button'}, '変更する'), said)),
-    el('button', {class: 'button plain', onclick: async () => { await api('logout', {}); location.href = '/login'; }}, 'ログアウト'));
+    el('button', {class: 'button plain', onclick: async () => { await api('logout', {}); location.href = '/login?out'; }}, 'ログアウト'));
 }
 
 // A link that the administrator hands over: shown once, because only its hash is kept.
