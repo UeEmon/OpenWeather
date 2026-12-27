@@ -6,7 +6,7 @@ import subprocess
 import zipfile
 from unittest import mock
 
-from cavok import package
+from cavok import OUTSIDE, package
 from tests.samples import png
 from tests.test_documents import Running
 
@@ -43,6 +43,7 @@ class Package(Running):
                                  '気象図/00 経路の地図.png', head + '.png', head + '（拡大 500hPa）.png', head + '（解析 500hPa）.png', '質問の図/問1-01 質問の図.png'})
         self.assertTrue(packed.read(top + 'ブリーフィング資料.pdf').startswith(b'%PDF-'))
         self.assertEqual(packed.read(top + 'ブリーフィング動画.mp4'), b'film')
+        self.assertIn(OUTSIDE, packed.read(top + 'はじめに.txt').decode('utf-8-sig'))
         self.assertIn('TAF RJSK', packed.read(top + '電文.txt').decode('utf-8-sig'))
         self.assertIn('headline', json.loads(packed.read(top + 'データ/解析結果.json'))['result'])
         collected = json.loads(packed.read(top + 'データ/収集データ.json'))
@@ -50,6 +51,9 @@ class Package(Running):
         self.assertNotIn('result', collected)
         self.assertFalse([n for n in packed.namelist() if n.endswith('.json') and b'somebody' in packed.read(n)])  # who pays stays here
         self.assertFalse(list(folder.glob('*.part*')))
+
+    def test_the_screens_say_the_same_about_outsiders(self):
+        self.assertIn(f"export const OUTSIDE = '{OUTSIDE}';", (package.ROOT / 'web' / 'common.js').read_text(encoding='utf-8'))
 
     def test_a_document_without_video_or_questions(self):
         did = self.made()

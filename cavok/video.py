@@ -12,7 +12,7 @@ import re
 import subprocess
 from xml.sax.saxutils import escape
 
-from . import charts, overhead, providers, script, speech, voicevox
+from . import OUTSIDE, charts, overhead, providers, script, speech, voicevox
 from .flight import ROLES, feet, jst, ways, when_of
 from .guides import GREETINGS, GUIDES
 from .mapsvg import FONT
@@ -110,6 +110,7 @@ class Slide:
             x += 92
         self.text(x, 103, title, 30, bold=True, em=(RIGHT - x - 90) / 30)
         self.text(RIGHT, 101, f'{number} / {total}', 17, MUTED, 'end')
+        self.text(W / 2, H - 14, OUTSIDE, 15, MUTED, 'middle')  # below the captions, on every slide
         self.rect(0, H - 4, W * number / total, 4, ACCENT)
 
     def rect(self, x, y, w, h, fill, r=0, extra=''):

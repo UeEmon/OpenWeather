@@ -1,3 +1,7 @@
+// The same words as OUTSIDE in cavok/__init__.py, which the PDF, the video, the ZIP and the mail carry.
+export const OUTSIDE = '部外への提供は禁止です。予報業務の許可を受けずに、本システムで得た情報を部外に提供すると、気象業務法（第17条）に抵触します。';
+export const outside = () => el('p', {class: 'notice'}, OUTSIDE);
+
 export const $ = (selector, root = document) => root.querySelector(selector);
 
 // Elements are built from text only: nothing that comes from a report, an AI or a document is ever parsed as HTML.
@@ -73,7 +77,7 @@ export function header(current) {
   const pages = [['/', 'ブリーフィング'], ['/charts', '気象図'], ['/library', '資料'], ['/settings', '設定']];
   document.body.prepend(el('header', {class: 'top'}, el('div', {}, el('a', {class: 'brand', href: '/'}, 'CAVOK'),
     el('nav', {'aria-label': '画面'}, pages.map(([href, name]) => el('a', {href, 'aria-current': href === current ? 'page' : null}, name))))));
-  const foot = el('footer', {class: 'foot no-print'}, current !== '/feedback' && el('a', {href: '/feedback?from=' + encodeURIComponent(location.pathname + location.search)}, 'CAVOKの不具合・改修の要望を送る'));
+  const foot = el('footer', {class: 'foot no-print'}, outside(), current !== '/feedback' && el('a', {href: '/feedback?from=' + encodeURIComponent(location.pathname + location.search)}, 'CAVOKの不具合・改修の要望を送る'));
   document.body.append(foot);
   api('me').then(({sponsor}) => web(sponsor) && foot.append(link(sponsor, 'GitHub Sponsorsで寄付する')), () => {});  // without it the screen still works
 }
