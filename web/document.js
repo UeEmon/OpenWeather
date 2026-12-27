@@ -374,9 +374,9 @@ function trialBox(trial) {
     const start = el('button', {type: 'button', class: 'button plain', onclick: async () => {
       start.disabled = true;
       try { show((await api(`documents/${id}/trial`, {})).trial); } catch (error) { start.after(failure(error)); start.disabled = false; }
-    }}, t?.step === 'done' ? 'もう一度比べる' : '比べる（約60円）');
+    }}, t?.step === 'done' ? 'もう一度比べる' : ai.writer === 'inhouse' ? '比べる' : '比べる（約60円）');
     box.replaceChildren(el('details', {open: Boolean(t)}, el('summary', {}, '確認のAIを比べる（管理者）'),
-      el('p', {class: 'muted'}, 'この資料の写しに、時刻・風速・図の印などの誤りをわざと入れ、Gemini、GPT-6.1 Sol、GPT-6.1 Terraが見つけられるかを比べます。元の資料は変わりません。費用は、比べる人のGeminiとChatGPTのキーにかかります。Geminiのキーがなければ、SolとTerraだけを比べます。'),
+      el('p', {class: 'muted'}, 'この資料の写しに、時刻・風速・図の印などの誤りをわざと入れ、使えるAI（Gemini、GPT-6.1 Sol、GPT-6.1 Terra、部内の生成AI）が見つけられるかを比べます。元の資料は変わりません。GeminiとChatGPTの費用は、比べる人のキーにかかります。部内の生成AIで作った資料は、部内のモデルだけで比べます。'),
       t?.step === 'failed' && failure(t.error),
       t?.step === 'running' ? el('p', {class: 'working', role: 'status'}, '比べています（数分かかります）') : start,
       t?.step === 'done' && [
@@ -413,7 +413,7 @@ function film(video) {
   const fee = el('div', {}), ask = () => fee.replaceChildren(price({...planned(), video: {length: length.value || 'standard'}}, e => e.video ? `動画の費用の目安: ${about(e.video)}` : '動画の費用の目安は、単価の分からないモデルのため出せません。'));
   length.onchange = ask;
   box.append(said, fee, el('div', {class: 'row'}, length, make, video?.step === 'done' && el('a', {class: 'button plain', href: base + 'video.mp4', download: `cavok-${id}.mp4`}, '保存')));
-  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); said.textContent = sound(o, GUIDES[guide]?.name); ask(); });
+  api('options').then(o => { length.replaceChildren(...Object.entries(o.length.choices).map(([k, label]) => el('option', {value: k, selected: k === (video?.length || o.length.default)}, label))); said.textContent = sound(o, GUIDES[guide]?.name, o.mode === 'inhouse' || ai.writer === 'inhouse'); ask(); });
   return box;
 }
 

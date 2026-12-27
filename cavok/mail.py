@@ -63,8 +63,10 @@ def _work():
 
 
 def send(to, subject, body):
-    """In the background: the answer on the screen takes the same time whether a mail goes out or not."""
+    """In the background: the answer on the screen takes the same time whether a mail goes out or not. Who is known by a number (users.py) gets none."""
     global _worker
+    if '@' not in to:
+        return
     with _start:
         if _worker is None:
             _worker = threading.Thread(target=_work, daemon=True)

@@ -4,6 +4,8 @@ const box = $('#box');
 box.after(outside());
 const field = (label, props, hint) => el('label', {}, label, el('input', {required: true, ...props}), hint && el('span', {class: 'muted'}, hint));
 const email = () => field('メールアドレス', {type: 'email', name: 'email', autocomplete: 'username', maxlength: '254', inputmode: 'email'});
+let onprem = false;  // where a number or a name will do as well
+const who = () => onprem ? field('ID（職員番号など）かメールアドレス', {type: 'text', name: 'email', autocomplete: 'username', maxlength: '254', autocapitalize: 'none', spellcheck: 'false'}) : email();
 const fresh = () => field('パスワード', {type: 'password', name: 'password', autocomplete: 'new-password', minlength: '10', maxlength: '200'}, '10文字以上');
 const show = (title, ...rest) => { box.replaceChildren(el('h1', {}, title), ...rest.filter(Boolean)); document.title = `${title} | CAVOK`; };
 const other = (text, open) => el('button', {type: 'button', class: 'button plain', onclick: open}, text);
@@ -11,7 +13,7 @@ const other = (text, open) => el('button', {type: 'button', class: 'button plain
 async function post(path, body) {
   const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || `通信できませんでした（${response.status}）。`);
+  if (!response.ok) throw Object.assign(Error(data.error || `通信できませんでした（${response.status}）。`), {status: response.status});
   return data;
 }
 
@@ -53,18 +55,28 @@ function byMail(kind, title, text, action) {
   }), other('ログインに戻る', login));
 }
 
-let mail = false;
-function login() {
-  show('ログイン', form([email(), field('パスワード', {type: 'password', name: 'password', autocomplete: 'current-password', maxlength: '200'})], 'ログイン', '確かめています',
+let mail = false, directory = false, sso = '';
+// The browser proves the sign-in of the computer by itself; the server only has to ask for it.
+// quiet: nobody has pressed anything, so a browser without a ticket is no failure.
+async function single(quiet) {
+  show('ログイン', el('p', {class: 'working'}, 'パソコンのサインインを確かめています'));
+  try { await post('/api/sso', {}); enter(); }
+  catch (error) { login(quiet === true && error.status === 401 ? null : failure(error)); }
+}
+
+function login(said) {
+  show('ログイン', said instanceof Node && said, sso && el('div', {class: 'stack'}, el('button', {type: 'button', class: 'button', onclick: single}, 'パソコンのサインインで入る'), el('p', {class: 'muted'}, 'パスワードを入れずに、職員アカウントで入ります。')), form([who(), field('パスワード', {type: 'password', name: 'password', autocomplete: 'current-password', maxlength: '200'})], 'ログイン', '確かめています',
     async data => { await post('/api/login', data); enter(); }),
+  directory && el('p', {class: 'muted'}, '職員アカウントのIDとパスワードで入れます。はじめての方も、そのまま入ってください。'),
   mail ? el('div', {class: 'row'},
     other('新しく登録する', () => byMail('register', '新しく登録する', 'メールアドレスに、登録を続けるためのリンクを送ります。アドレスは、ログインと連絡だけに使います。', '確認メールを送る')),
     other('パスワードを忘れた', () => byMail('reset', 'パスワードを決め直す', '登録したメールアドレスに、新しいパスワードを決めるリンクを送ります。', 'メールを送る')))
-    : el('p', {class: 'muted'}, 'いまは新しい登録を受け付けていません。'));
+    : el('p', {class: 'muted'}, onprem ? directory ? 'CAVOKのパスワードを忘れた方は、管理者からリンクを受け取ってください。' : 'はじめての方と、パスワードを忘れた方は、管理者からリンクを受け取ってください。' : 'いまは新しい登録を受け付けていません。'));
 }
 
 function finish(kind, token) {
-  show(kind === 'register' ? 'パスワードを決める' : '新しいパスワードを決める', form([fresh()], kind === 'register' ? '登録する' : '変更する', '保存しています', async data => {
+  const first = ['register', 'invite'].includes(kind);
+  show(first ? 'パスワードを決める' : '新しいパスワードを決める', form([fresh()], first ? '登録する' : '変更する', '保存しています', async data => {
     const {state} = await post('/api/finish', {...data, token});
     if (state === 'ok') return enter();
     show(kind === 'register' ? '登録しました' : 'パスワードを変更しました', el('p', {}, '管理者が承認すると使えるようになります。承認されたら、メールでお知らせします。'),
@@ -73,17 +85,20 @@ function finish(kind, token) {
 }
 
 async function start() {
-  const me = await (await fetch('/api/me')).json(), link = /^#(register|reset)=([\w-]+)$/.exec(location.hash);
+  const me = await (await fetch('/api/me')).json(), link = /^#(register|reset|invite|renew)=([\w-]+)$/.exec(location.hash);
   mail = me.mail;
+  directory = me.directory;
+  sso = me.sso;
+  onprem = me.edition.name === 'onprem';
   if (link) {
     history.replaceState(null, '', '/login');  // the secret does not stay in the address bar
     return finish(link[1], link[2]);
   }
   if (me.state === 'ok') return enter();
-  if (me.state === 'login') return login();
+  if (me.state === 'login') return sso === 'auto' && !new URLSearchParams(location.search).has('out') ? single(true) : login();  // who has just logged out stays out
   if (location.pathname !== '/setup') return location.replace('/setup');
   show('最初の管理者を登録する', el('p', {}, 'まだ利用者がいません。ここで登録した人が、ほかの利用者の承認と停止を行います。'),
-    form([email(), fresh()], '登録する', '保存しています', async data => { await post('/setup', data); enter(); }));
+    form([who(), fresh()], '登録する', '保存しています', async data => { await post('/setup', data); enter(); }));
 }
 addEventListener('hashchange', start);
 start().catch(error => show('CAVOK', failure(error)));

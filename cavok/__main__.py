@@ -5,7 +5,7 @@ import signal
 import threading
 from pathlib import Path
 
-from . import collector, routes, server
+from . import collector, edition, routes, server
 from .atlas import Atlas
 from .documents import Documents
 from .feedback import Feedback
@@ -38,6 +38,7 @@ class App:
 def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     data, port, stop = Path(os.environ.get('CAVOK_DATA', '/data')), int(os.environ.get('PORT', '8080')), threading.Event()
+    edition.name()  # a wrong value stops here
     app = App(data)
     routes.refresh(app.airways)
     web = server.serve(app, port)
@@ -48,9 +49,9 @@ def main():
 
     signal.signal(signal.SIGTERM, leave)
     signal.signal(signal.SIGINT, leave)
-    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop)):
+    for work in (lambda: collector.loop(app.store, stop), lambda: app.library.loop(stop), lambda: app.atlas.loop(stop), lambda: app.documents.work(stop), lambda: app.schedule.loop(stop), lambda: app.users.watch(stop)):
         threading.Thread(target=work, daemon=True).start()
-    logging.info('CAVOK on port %s', port)
+    logging.info('CAVOK (%s) on port %s', edition.name(), port)
     web.serve_forever()
 
 

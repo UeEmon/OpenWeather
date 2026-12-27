@@ -9,11 +9,18 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import analysis, providers, spending
+from . import analysis, inhouse, providers, spending
 
 MODELS = (('gemini', providers.MODELS['gemini']), ('openai', 'gpt-6.1-sol'), ('openai', 'gpt-6.1-terra'))  # a provider without a key is left out
 EACH = 2  # errors of one kind
 SHIFT = 5  # degrees of longitude a mark is moved: more than twice what the check has to object to
+
+
+def contenders(document):
+    """(provider, model) of those that can check this document now. One that was made inside is not sent to a company."""
+    own = list(dict.fromkeys(m for m in (inhouse.settings()['model'], inhouse.settings()['check_model']) if m))
+    inside = (document['result'].get('by') or {}).get('provider') == inhouse.NAME
+    return [(p, m) for p, m in (*(() if inside else MODELS), *((inhouse.NAME, m) for m in own)) if providers.configured(p)]
 
 
 def later(m):
@@ -74,9 +81,7 @@ def run(document, folder, generate=providers.generate_json):
     out = []
     with tempfile.TemporaryDirectory() as work:
         parts = analysis.parts_to_check(document, document['charts'], document['library'], result, folder, Path(work))
-        for provider, model in MODELS:
-            if not providers.configured(provider):
-                continue
+        for provider, model in contenders(document):
             calls, began, outer = [], time.time(), providers.meter()
             with providers.metered(lambda call: (calls.append(call), outer and outer(call))):
                 found, _ = generate(provider, analysis.CHECK_SYSTEM, parts, analysis.CHECK_SCHEMA, 'checker_trial', model=model)

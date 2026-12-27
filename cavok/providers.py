@@ -1,4 +1,4 @@
-"""Claude / ChatGPT (OpenAI) / Gemini behind one small interface.
+"""Claude / ChatGPT (OpenAI) / Gemini, and the organisation's own AI (inhouse.py), behind one small interface.
 
 Each step (analysis, fact check, questions, speech) picks a provider by name, so the operator can combine them per purpose.
 Input is a list of parts: text, or the path of a PNG chart. Model IDs are settings:
@@ -18,7 +18,7 @@ import time
 import wave
 from pathlib import Path
 
-from . import batches, guides, router
+from . import batches, guides, inhouse, router
 
 MODELS = {
     'claude': os.environ.get('CLAUDE_MODEL', 'claude-opus-5-6'),
@@ -47,8 +47,8 @@ KEYS = {
     'openai': ('OPENAI_API_KEY',),
     'gemini': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'),
 }
-LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini'}
-NAMES = {**LABELS, router.NAME: router.LABEL}  # everything a person may have a key of
+LABELS = {'claude': 'Claude', 'openai': 'ChatGPT', 'gemini': 'Gemini', inhouse.NAME: inhouse.LABEL}
+NAMES = {**{k: LABELS[k] for k in KEYS}, router.NAME: router.LABEL}  # everything a person may have a key of
 RETRY_SECONDS = 10
 CACHE_SECONDS = 280  # Claude keeps a marked beginning for 5 minutes from the start of the request
 TTS_SEED = 1  # Gemini draws a new seed for every request when none is given, and the same voice can then sound like another person
@@ -68,8 +68,16 @@ def writing(provider, quality):
     return {'effort': wanted['effort']} if 'effort' in wanted else {}
 
 
+def usual(provider):
+    """The model of this provider when nothing else is asked for."""
+    return inhouse.settings()['model'] if provider == inhouse.NAME else MODELS[provider]
+
+
 def checking(provider):
     """{'model'} for a check by this provider, or nothing for its usual model."""
+    if provider == inhouse.NAME:
+        other = inhouse.settings()['check_model']
+        return {'model': other} if other else {}
     return {'model': CHECK_MODELS[provider]} if provider in CHECK_MODELS else {}
 
 
@@ -79,7 +87,7 @@ class ProviderError(RuntimeError):
 
 def explain(exc):
     """The reason an AI call failed, in words for the screen. The service's own message stays in the log: it can quote part of a key."""
-    if isinstance(exc, ProviderError):
+    if isinstance(exc, (ProviderError, inhouse.Failed)):
         return str(exc)
     if isinstance(exc, router.Failed):
         why = {401: 'つながりが切れています。設定画面でつなぎ直してください。', 402: '残高が足りません。OpenRouterの画面で入金してください。',
@@ -257,11 +265,19 @@ def try_key(name, key):
 
 
 def configured(name):
-    return bool(api_key(name)) or routed(name)
+    """Whether this AI can be used for this person. The switch comes first: a key that is still there does not open what it has closed."""
+    if name == inhouse.NAME:
+        return inhouse.configured()
+    return inhouse.allowed(name) and (bool(api_key(name)) or routed(name))
 
 
 def available():
-    return [name for name in KEYS if configured(name)]
+    return [name for name in (*KEYS, inhouse.NAME) if configured(name)]
+
+
+def batched(name):
+    """Whether this AI has a service for half the price that may take hours, for this person."""
+    return name in KEYS and inhouse.allowed(name) and not routed(name)
 
 
 def voiced(day=None):
@@ -276,8 +292,12 @@ def speakers(day=None):
 
 
 def need(provider):
-    if provider not in KEYS:
+    if provider not in LABELS:
         raise ProviderError(f'未対応のAI: {provider}')
+    if not inhouse.allowed(provider):
+        raise ProviderError(f"{LABELS[provider]}は使えません。いまの設定は「{inhouse.MODES[inhouse.mode()]}」です。")
+    if provider == inhouse.NAME and not configured(provider):
+        raise ProviderError('部内の生成AIのサーバーが設定されていません。管理者が設定画面で入れてください。')
     if not configured(provider):
         raise ProviderError(f'{LABELS[provider]}のAPIキーが設定されていません。')
 
@@ -491,6 +511,15 @@ def ask_router(provider, system, parts, effort, model, name, schema=None, flex=N
     yield from router.stream(api_key(router.NAME), router.request_of(provider, system, listed, effort, model, schema, name), done, flex)
 
 
+def note_inhouse(step, model):
+    """What to do with the tokens that the organisation's own server reports. They cost nobody a fee."""
+    def done(usage):
+        tell = _meter.get()
+        if tell and usage:
+            tell({'step': step, 'provider': inhouse.NAME, 'model': model, 'input': usage.prompt_tokens or 0, 'cached': 0, 'written': 0, 'output': usage.completion_tokens or 0, 'batch': False, 'usd': 0})
+    return done
+
+
 def generate_json(provider, system, parts, schema, name='briefing', effort='medium', model=None):
     """(dict that matches schema, model), using the provider's structured-output mode. model: another one than usual.
 
@@ -498,7 +527,9 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
     the data has grown old by then, and the caller begins again.
     """
     need(provider)
-    model, patience = model or MODELS[provider], _patience.get()
+    model, patience = model or usual(provider), _patience.get()
+    if provider == inhouse.NAME:
+        return inhouse.ask(system, parts, schema, name, note_inhouse(name, model), model=model), model
     if patience and not routed(provider) and patience.open():
         request = request_of(provider, system, [str(p) if isinstance(p, Repeated) else p for p in parts], schema, name, effort, model)  # a marked beginning would be forgotten before it is read
         try:
@@ -530,7 +561,10 @@ def generate_json(provider, system, parts, schema, name='briefing', effort='medi
 def stream_text(provider, system, parts, effort='medium', name='answer'):
     """Yield the answer piece by piece. An answer that did not finish raises at the end."""
     need(provider)
-    if routed(provider):
+    if provider == inhouse.NAME:
+        model = usual(provider)
+        yield from inhouse.stream(system, parts, note_inhouse(name, model), model=model)
+    elif routed(provider):
         yield from ask_router(provider, system, parts, effort, MODELS[provider], name)
     elif provider == 'claude':
         import anthropic

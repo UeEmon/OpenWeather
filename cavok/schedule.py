@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import documents, flight, guides, latest, providers
+from . import documents, flight, guides, inhouse, latest, providers
 from .documents import Busy, read_json, write_json
 from .flight import RequestError, epoch
 from .taf import JST
@@ -20,7 +20,7 @@ from .taf import JST
 MAX_PLANS = 30
 AHEAD = dt.timedelta(days=30)
 MARGIN = 300  # a document should be ready this long before its briefing
-NEED, NEED_WITHOUT_AI = (120, 480, 1200), (60, 120, 600)  # seconds to make one: least, with nothing known, most
+NEED = {'external': (120, 480, 1200), 'none': (60, 120, 600), 'inhouse': (120, 1800, 4 * 3600)}  # seconds to make one: least, with nothing known, most
 WATCH = 180  # how often to look for something new between the document and the briefing
 KEEP_AFTER = 6 * 3600  # a plan leaves the list this long after the last arrival
 TRIES = 3
@@ -83,7 +83,9 @@ class Schedule:
         if not isinstance(cheap, bool) or cheap and ai['writer'] == 'none':
             raise RequestError('割安プランは、AIで解説を作るときに選べます。')
         with providers.paid_by(owner, fund and fund['sponsor']):
-            if cheap and providers.routed(ai['writer']):
+            if cheap and ai['writer'] == inhouse.NAME:
+                raise RequestError('割安プランは、外部の生成AIで作るときに選べます。')
+            if cheap and not providers.batched(ai['writer']):
                 raise RequestError('割安プランは、AIの会社のキーを直接登録したときに選べます。OpenRouterでは使えません。')
         brief_at = briefing_time(wanted, req, now)
         if cheap:
@@ -144,27 +146,38 @@ class Schedule:
         plan['error'] = None
 
     @staticmethod
-    def need(made, with_ai):
-        """Seconds one document takes: the slowest of the last five of this kind."""
-        least, usual, most = NEED if with_ai else NEED_WITHOUT_AI
-        took = [d['took'] for d in made if d.get('took') is not None and (d['ai']['writer'] != 'none') == with_ai and not d.get('cheap')][:5]
-        return min(most, max([least, *took])) if took else usual
+    def side(plan):
+        """none, inhouse or external: who will write it, as the switch stands now (documents.choose)."""
+        writer = plan['body']['ai']['writer']
+        if writer == inhouse.NAME and not inhouse.allowed(writer):
+            return 'none'
+        return inhouse.NAME if writer != 'none' and not inhouse.allowed(writer) else inhouse.side(writer)
+
+    def cheap(self, plan):
+        """Whether it still waits for the companies' cheaper service: the switch may have been turned since it was planned."""
+        return plan.get('cheap') and self.side(plan) == 'external'
 
     @staticmethod
-    def spares(plan):
+    def need(made, side):
+        """Seconds one document takes: the slowest of the last five of this side."""
+        least, usual, most = NEED[side]
+        took = [d['took'] for d in made if d.get('took') is not None and inhouse.side(d['ai']['writer']) == side and not d.get('cheap')][:5]
+        return min(most, max([least, *took])) if took else usual
+
+    def spares(self, plan):
         """Can one of its AIs answer more slowly for half the price?"""
         ai = plan['body']['ai']
         with providers.paid_by(plan.get('owner')):
-            return not plan.get('cheap') and ai['writer'] != 'none' and any(k in providers.FLEX for k in (ai['writer'], ai['checker']))
+            return not plan.get('cheap') and self.side(plan) == 'external' and any(k in providers.FLEX for k in (ai['writer'], ai['checker']))
 
     def starts(self):
         """{plan id: when its document has to be started}. One is made at a time, so briefings close together start earlier."""
         waiting = [p for p in self.plans.values() if not p['started'] or p['building'] in self.documents.waiting]  # one that waits for a cheaper answer may still need its turn
         made = self.documents.list() if waiting else []
-        needs, out, free = {ai: self.need(made, ai) for ai in (True, False)}, {}, float('inf')
+        needs, out, free = {side: self.need(made, side) for side in NEED}, {}, float('inf')
         for plan in sorted(waiting, key=lambda p: epoch(p['brief_at']), reverse=True):
-            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[plan['body']['ai']['writer'] != 'none'] - (VIDEO_NEED if plan['body'].get('video') else 0) - (SPARE if self.spares(plan) else 0)
-        return {pid: t - CHEAP_WAIT if self.plans[pid].get('cheap') else t for pid, t in out.items()}
+            free = out[plan['id']] = min(epoch(plan['brief_at']) - MARGIN, free) - needs[self.side(plan)] - (VIDEO_NEED if plan['body'].get('video') else 0) - (SPARE if self.spares(plan) else 0)
+        return {pid: t - CHEAP_WAIT if self.cheap(self.plans[pid]) else t for pid, t in out.items()}
 
     def view(self, plan, starts):
         """The plan for the screen, with the state of its document."""
@@ -205,8 +218,8 @@ class Schedule:
             for plan in sorted(self.plans.values(), key=lambda p: p['brief_at']):
                 if plan['id'] in starts and not plan['building'] and starts[plan['id']] <= now and self.may(plan.get('owner')):
                     # half of the usual time is left for the check, a revision and one more check at the ordinary speed
-                    self.begin(plan, now, starts[plan['id']] + CHEAP_WAIT if plan.get('cheap') else None,
-                               starts[plan['id']] + SPARE + self.need(self.documents.list(), True) / 2 if self.spares(plan) else None)
+                    self.begin(plan, now, starts[plan['id']] + CHEAP_WAIT if self.cheap(plan) else None,
+                               starts[plan['id']] + SPARE + self.need(self.documents.list(), 'external') / 2 if self.spares(plan) else None)
             if before != list(self.plans.values()):
                 self.save()
             watched = [(p['id'], p['document'], p['brief_at']) for p in self.plans.values() if self.may(p.get('owner')) and self.watching(p, now)]
@@ -220,7 +233,7 @@ class Schedule:
                 if not plan or (plan['document'], plan['brief_at'], plan['building']) != (did, brief_at, None):
                     continue  # changed on the screen in the meantime
                 plan['news'] = news
-                if not plan['again'] and not plan.get('cheap') and any(c['major'] for c in news['changes']):
+                if not plan['again'] and not self.cheap(plan) and any(c['major'] for c in news['changes']):
                     try:
                         self.make(plan, since=did)
                         plan['again'] = True

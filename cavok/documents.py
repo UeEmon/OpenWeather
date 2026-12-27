@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, inhouse, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -40,34 +40,59 @@ USUAL, ANSWER = 1.2, 0.35  # US dollars: a standard document with a revision, an
 
 def options():
     """Which AI can do each step with the keys that are set."""
-    keys = providers.available()
-    writer = os.environ.get('CAVOK_WRITER') or ('claude' if 'claude' in keys else keys[0] if keys else 'none')
+    able = providers.available()
+    keys, wished = [k for k in able if k != inhouse.NAME], os.environ.get('CAVOK_WRITER')
+    writer = wished if wished and wished != inhouse.NAME else ('claude' if 'claude' in keys else keys[0] if keys else 'none')
     checker = os.environ.get('CAVOK_CHECKER') or next((k for k in keys if k != writer), writer)
+    # Both AIs of a document are on one side: what the organisation's own AI writes is not sent out for the check.
+    sides = {'external': {'writer': writer, 'checker': checker}, **({'inhouse': {'writer': inhouse.NAME, 'checker': inhouse.NAME}} if inhouse.NAME in able else {})}
+    if 'inhouse' in sides and (wished == inhouse.NAME or not keys):
+        writer = checker = inhouse.NAME
     speakers = [*providers.speakers(), *([voicevox.NAME] if voicevox.configured() else [])]  # the spare voice comes after every AI service
     pick = lambda value, choices: value if value in choices else choices[0]
     checkers = {k: q['checker'] for k, q in providers.QUALITY.items() if checker != 'openai' and q.get('checker') in keys}
-    return {'writer': {'choices': [*keys, 'none'], 'default': pick(writer, [*keys, 'none'])},
-            'checker': {'choices': [*keys, 'none'], 'default': pick(checker, [*keys, 'none']), 'of_quality': checkers},
+    sides['external'] = {role: pick(value, [*keys, 'none']) for role, value in sides['external'].items()}
+    own = voicevox.NAME if voicevox.configured() else 'none'
+    return {'writer': {'choices': [*able, 'none'], 'default': pick(writer, [*able, 'none'])},
+            'checker': {'choices': [*able, 'none'], 'default': pick(checker, [*able, 'none']), 'of_quality': checkers},
+            'mode': inhouse.mode(), 'sides': sides,
             'quality': {'choices': list(providers.QUALITY), 'default': 'standard'}, 'qualities': {k: q['label'] for k, q in providers.QUALITY.items()},
             'voice': {'choices': [*speakers, 'none'], 'default': pick(os.environ.get('CAVOK_VOICE'), [*speakers, 'none']),
+                      'inhouse': own,  # for a document that was made inside
                       'spare': voicevox.CREDIT if voicevox.configured() else None,
                       'until': {k: providers.TTS_ENDS.get(providers.TTS_MODELS.get(k)) for k in speakers}},
             'length': {'choices': script.LENGTHS, 'default': 'standard'},
-            'cheap': [k for k in keys if not providers.routed(k)],  # who has a service for half the price
-            'labels': {**providers.LABELS, voicevox.NAME: 'VOICEVOX', 'none': '使わない'}, 'models': {k: providers.MODELS[k] for k in keys}}
+            'cheap': [k for k in keys if providers.batched(k)],  # who has a service for half the price
+            'labels': {**providers.LABELS, voicevox.NAME: 'VOICEVOX', 'none': '使わない'}, 'models': {k: providers.usual(k) for k in able}}
 
 
-def choose(data, roles):
+def choose(data, roles, inside=False):
+    """inside: for a document that the organisation's own AI wrote, so nothing may go out.
+
+    A plan or an older document can ask for an AI of a company after the switch was turned to the own one: then the own one does it. The
+    other way round it is refused, because the person may have chosen the own one to keep the flight inside.
+    """
     known = options()
     if data is not None and (not isinstance(data, dict) or set(data) - set(roles)):
         raise RequestError('AIの指定が不正です。')
+    closed = inside or known['mode'] == 'inhouse'
+    data = {k: v for k, v in (data or {}).items() if v and not (closed and v in providers.KEYS)}
     chosen = {}
     for role in roles:
-        value = (data or {}).get(role) or known[role]['default']
+        usual = known[role]['default']
+        if role == 'voice' and inside:
+            usual = known[role]['inhouse']
+        if role == 'checker' and chosen.get('writer', 'none') != 'none':
+            usual = known['sides'][inhouse.side(chosen['writer'])]['checker']
+        value = data.get(role) or usual
         if value not in known[role]['choices']:
+            if value == inhouse.NAME:
+                raise RequestError('部内の生成AIは、いまの設定では使えません。管理者が設定画面で変えられます。')
             raise RequestError(f"{known['labels'].get(value, value)}は使えません。設定画面でAPIキーを入れてください。")
         chosen[role] = value
-    if 'checker' in chosen and not (data or {}).get('checker'):  # nobody checks their own text while there is another
+    if chosen.get('writer') == inhouse.NAME and chosen['checker'] in providers.KEYS:
+        raise RequestError('部内の生成AIで作る資料は、外部の生成AIに確認させられません。')
+    if 'checker' in chosen and not data.get('checker') and chosen['writer'] != inhouse.NAME:  # nobody checks their own text while there is another
         cheaper = known['checker']['of_quality'].get(chosen['quality'])
         chosen['checker'] = cheaper if cheaper and cheaper != chosen['writer'] else chosen['checker']
     return chosen
@@ -82,7 +107,7 @@ def take_wishes(body):
         raise RequestError('飛行計画の形式が不正です。')
     plan = dict(body)
     ai, film = choose(plan.pop('ai', None), WANTED), plan.pop('video', None)
-    return plan, ai, None if film is None else choose_film(film)
+    return plan, ai, None if film is None else choose_film(film, ai)
 
 
 def take_guide(body):
@@ -97,14 +122,15 @@ def take_guide(body):
         raise RequestError(str(exc)) from None
 
 
-def choose_film(data):
+def choose_film(data, ai=None):
+    """ai: the AIs of the document that the video is about."""
     data = dict(data) if isinstance(data, dict) else data
     length = (data.pop('length', None) if isinstance(data, dict) else None) or 'standard'
     if length not in script.LENGTHS:
         raise RequestError('動画の長さの指定が不正です。')
     if isinstance(data, dict):
         data.pop('speaker', None)  # planned while the voice was still a choice
-    return {'voice': choose(data, ('voice',))['voice'], 'length': length}
+    return {'voice': choose(data, ('voice',), inside=(ai or {}).get('writer') == inhouse.NAME)['voice'], 'length': length}
 
 
 def write_json(path, data):
@@ -239,7 +265,7 @@ class Documents:
         """The allowance, when it is enough for a usual document or the person has no keys. For the choices on the screen."""
         sponsor, free = self.allowance(person)
         with providers.paid_by(person):
-            return sponsor if free >= USUAL or free > 0 and not providers.available() else None
+            return sponsor if free >= USUAL or free > 0 and not set(providers.available()) & set(providers.KEYS) else None
 
     def answer_fund(self, person):
         sponsor, free = self.allowance(person)
@@ -297,13 +323,15 @@ class Documents:
 
     def _submit(self, body, owner, plan, until, spare, since):
         body, guide = take_guide(body)
+        if plan and (body.get('ai') or {}).get('writer') == inhouse.NAME and not inhouse.allowed(inhouse.NAME):  # the charts and the rules can still be briefed from, and nothing goes out
+            body = {**body, 'ai': {'writer': 'none', 'checker': 'none'}, **({'video': {'length': body['video'].get('length'), 'voice': voicevox.NAME if voicevox.configured() else 'none'}} if body.get('video') else {})}
         body, ai, film, fund, _ = self.wishes(body, owner)
         req = flight.validate(body)
         guide = guide or since and self.status(since).get('guide') or guides.assign()
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai, guide=guide,
-                             **({'fund': fund} if fund else {}), **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and ai['writer'] != 'none' else {}),
+                             **({'fund': fund} if fund else {}), **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and inhouse.side(ai['writer']) == 'external' else {}),
                              **({'spare': spare} if spare else {}), **({'since': since} if since else {}))
         try:
             self.enqueue(('document', did, None))
@@ -332,14 +360,14 @@ class Documents:
         if sponsor:
             try:
                 with providers.paid_by(by, sponsor):
-                    wanted = choose_film(body)
+                    wanted = choose_film(body, ai)
                 most = (spending.guess_film(ai, wanted) or (0, 0))[1]
                 if 0 < most <= free:
                     return wanted, {'sponsor': sponsor, 'usd': most}
             except RequestError:
                 pass
         with providers.paid_by(by):
-            return choose_film(body), None
+            return choose_film(body, ai), None
 
     def remove(self, did):
         status = self.status(did)
@@ -470,8 +498,8 @@ class Documents:
         if (self.status(did).get('trial') or {}).get('step') == 'running':
             raise RequestError('いま比べています。')
         with providers.paid_by(by):
-            if not providers.configured('openai'):
-                raise RequestError('ChatGPTのAPIキーが設定されていません。')
+            if not trial.contenders(document):
+                raise RequestError('比べられるAIがありません。設定画面でAIの接続を確かめてください。')
         self.enqueue(('trial', did, (None, by, None)))
         return self.status(did, trial={'step': 'running'})
 

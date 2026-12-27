@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, flight, providers, readings, spots, units
+from . import analysis, charts, flight, inhouse, providers, readings, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .guides import GUIDES, tone
@@ -100,6 +100,8 @@ def answer(documents, did, question, generate=providers.generate_json, stream=pr
 def _answer(documents, folder, document, chat, question, who, generate, stream, get):
     try:
         writer, now = options()['writer']['default'], time.time()
+        if documents.status(folder.name)['ai']['writer'] == inhouse.NAME and inhouse.allowed(inhouse.NAME):  # what was made inside is not sent out with a question
+            writer = inhouse.NAME
         known = documents.spots.active()
         history = [{'question': c['question'], 'answer': c['answer'][:800]} for c in chat[-4:]]
         entry = {'question': question, 'who': who, 'answer': '', 'charts': [], 'docs': [], 'changes': [], 'at': now_jst(), 'by': None, 'error': None}
@@ -148,11 +150,12 @@ def _answer(documents, folder, document, chat, question, who, generate, stream, 
         entry['docs'] += [d for d in documents.library.search(queries, 6, places, rules=None if rules is None else False) if d['id'] not in held]
         yield {'type': 'docs', 'docs': entry['docs']}
         if writer == 'none':
-            entry['answer'] = 'AIのAPIキーがないため、解説文は作れません。質問に近い図と参考資料だけを出しました。設定画面でキーを入れると、解析と解説を加えて答えます。'
+            entry['answer'] = ('部内の生成AIのサーバーが設定されていないため、解説文は作れません。質問に近い図と参考資料だけを出しました。管理者が設定画面でサーバーを入れると、解析と解説を加えて答えます。' if inhouse.mode() == 'inhouse' else
+                               'AIのAPIキーがないため、解説文は作れません。質問に近い図と参考資料だけを出しました。設定画面でキーを入れると、解析と解説を加えて答えます。')
             yield {'type': 'text', 'text': entry['answer']}
         else:
             yield {'type': 'step', 'text': '図とデータを解析しています'}
-            entry['by'] = {'label': providers.LABELS[writer], 'model': providers.MODELS[writer]}
+            entry['by'] = {'label': providers.LABELS[writer], 'model': providers.usual(writer)}
             result = document['result']
             context = {'briefing': {k: result[k] for k in ('headline', 'summary', 'points')}, 'changes': entry['changes'], 'conversation': history}
             work = tempfile.TemporaryDirectory()

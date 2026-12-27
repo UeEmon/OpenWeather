@@ -1,0 +1,2 @@
+# Single sign-on on the premises (cavok/sso.py). There is no ready-made build for Linux, so it is apart: pip compiles it with gcc and libkrb5-dev.
+gssapi==1.12.0
