@@ -27,8 +27,8 @@ def lies(line, route):
         return None
     close, point = min(gaps, key=lambda g: abs(g[0]))
     if min(g for g, _ in gaps) < 0 < max(g for g, _ in gaps):
-        return 0, f'{surface.place(*point)}で経路を横切ります'
-    return abs(close), '経路のほぼ真上にあります' if abs(close) <= AXIS_DEG else f"経路の{'南' if close > 0 else '北'}側、約{10 * round(abs(close) * 6)}NMにあります"
+        return 0, f'{surface.place(*point)}で経路を横切る見込みです'
+    return abs(close), '経路のほぼ真上にある見込みです' if abs(close) <= AXIS_DEG else f"経路の{'南' if close > 0 else '北'}側、約{10 * round(abs(close) * 6)}NMにある見込みです"
 
 
 def jet(axes, route):
@@ -65,7 +65,7 @@ def moist(document):
             spans.append([f, f])
     miles = lambda f: 10 * round(f * whole / 10)
     where = ['経路の全体' if a == 0 and b == 1 else f'出発地から約{miles(a):,}NMの付近' if a == b else f'出発地から約{miles(a):,}〜{miles(b):,}NMの区間' for a, b in spans]
-    return [f'700hPaの湿った域（気温と露点の差が{synoptic.MOIST_C}℃未満）は、' + (f"{'と'.join(where)}にかかります。" if spans else '経路にかかっていません。')]
+    return [f'700hPaの湿った域（気温と露点の差が{synoptic.MOIST_C}℃未満）は、' + (f"{'と'.join(where)}にかかる見込みです。" if spans else '経路にかからない見込みです。')]
 
 
 def trough(lines, route, name='気圧の谷', east=EAST):
@@ -82,7 +82,7 @@ def trough(lines, route, name='気圧の谷', east=EAST):
         return f'500hPaの{name}は、経路の近くにはっきり現れていません。'
     _, lat, lon, t = min(found, key=lambda f: f[:3])
     speed = t.get('east_kt')
-    return f"500hPaの{name}は、{surface.place(lat, lon)}を通り、" + ('あります。' if speed is None else f'東へ約{speed}ktで進んでいます。' if speed >= 3 else 'ほとんど動いていません。')
+    return f"500hPaの{name}は、{surface.place(lat, lon)}" + ('にある見込みです。' if speed is None else f'を通り、東へ約{speed}ktで進む見込みです。' if speed >= 3 else 'を通り、ほとんど動かない見込みです。')
 
 
 def aloft(document):
@@ -102,15 +102,15 @@ def air(document):
         out += cold(pattern['times'][-1].get('cold', []), route)
     if along:
         temps, change = sorted(p['t500_c'] for p in along), max((p['t500_change_12h'] for p in along), key=abs)
-        out.append(f"経路の500hPaの気温は、{f'{temps[0]}℃' if temps[0] == temps[-1] else f'{temps[0]}℃から{temps[-1]}℃'}です。" + (f"12時間で、最大{abs(change):g}℃{'下がります' if change < 0 else '上がります'}。" if abs(change) >= 1 else ''))
+        out.append(f"経路の500hPaの気温は、{f'{temps[0]}℃' if temps[0] == temps[-1] else f'{temps[0]}℃から{temps[-1]}℃'}の見込みです。" + (f"12時間で、最大{abs(change):g}℃{'下がる' if change < 0 else '上がる'}見込みです。" if abs(change) >= 1 else ''))
     return out + moist(document)
 
 
 def turbulence(points):
     base, top, shear = max(((l['base_ft'], l['top_ft'], l['shear_kt']) for p in points for l in p['layers']), key=lambda l: l[2], default=(0, 0, 0))
-    said = f'{feet(base)}から{feet(top)}で、鉛直シアーが最大{shear:g}kt/1,000ftです。乱気流の可能性の目安を超えています。' if shear >= SHEAR_KT else f'鉛直シアーが最大{shear:g}kt/1,000ftで、乱気流の可能性の目安の{SHEAR_KT}kt/1,000ftを下回ります。薄い層の強いシアーは数値予報に現れないため、悪天予想図の範囲も確かめてください。'
+    said = f'{feet(base)}から{feet(top)}で、鉛直シアーが最大{shear:g}kt/1,000ftとなる見込みです。乱気流の可能性の目安を超えています。' if shear >= SHEAR_KT else f'鉛直シアーが最大{shear:g}kt/1,000ftで、乱気流の可能性の目安の{SHEAR_KT}kt/1,000ftを下回る見込みです。薄い層の強いシアーは数値予報に現れないため、悪天予想図の範囲も確かめてください。'
     clouds = [p['cloud_base_ft'] for p in points if p.get('cloud_base_ft')]
-    return said + (f'約{feet(min(clouds))}の中層雲の雲底では、乱気流が起こりやすい条件です。' if clouds else '')
+    return said + (f'約{feet(min(clouds))}の中層雲の雲底では、乱気流が起こりやすい条件となる見込みです。' if clouds else '')
 
 
 def icing(points):
@@ -118,14 +118,14 @@ def icing(points):
     if not wet:
         return '気温が0℃から-20℃で湿った層は、数値予報に現れていません。着氷がないことの保証ではありません。'
     low, high = feet(round(min(wet), -2)), feet(round(max(wet), -2))
-    return f"気温が0℃から-20℃で湿った層が、{f'約{low}付近' if low == high else f'約{low}から{high}'}にあります。雲の中では、着氷の可能性があります。"
+    return f"気温が0℃から-20℃で湿った層が、{f'約{low}付近' if low == high else f'約{low}から{high}'}にある見込みです。雲の中では、着氷の可能性があります。"
 
 
 def convection(points, ground):
     lowest = min((p['showalter'] for p in points if p.get('showalter') is not None), default=None)
     shaky = [a['name'] for a in ground if synoptic.unstable(a)]
-    said = '' if lowest is None else f'ショワルター安定指数は、経路で最低{lowest:g}です。' + ('0以下で、対流雲が発達しやすい状態です。' if lowest <= 0 else '')
-    return said + (f"{'と'.join(shaky)}は、大気の状態が不安定の予想です。" if shaky else '')
+    said = '' if lowest is None else f'ショワルター安定指数は、経路で最低{lowest:g}の見込みです。' + ('0以下で、対流雲が発達しやすい状態となる見込みです。' if lowest <= 0 else '')
+    return said + (f"{'と'.join(shaky)}は、大気の状態が不安定となる見込みです。" if shaky else '')
 
 
 def low(ground):
@@ -133,7 +133,7 @@ def low(ground):
         return ''
     foggy = [a['name'] for a in ground if synoptic.foggy(a)]
     capped = [a['name'] for a in ground if a.get('inversions')]
-    return (f"{'と'.join(foggy)}は、霧の出やすい気温・湿り・風の予想です。" if foggy else '予定時刻に、霧の出やすい条件は、数値予報に現れていません。') + (f"{'と'.join(capped)}の低い所に、逆転層があります。" if capped else '')
+    return (f"{'と'.join(foggy)}は、霧の出やすい気温・湿り・風となる見込みです。" if foggy else '予定時刻に、霧の出やすい条件は、数値予報に現れていません。') + (f"{'と'.join(capped)}の低い所に、逆転層ができる見込みです。" if capped else '')
 
 
 def hazards(document):

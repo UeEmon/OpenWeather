@@ -206,15 +206,15 @@ def centre_change(a, b, hours):
     if not b:
         return {'kind': a['kind'], 'text': f"{a['area']}の{a['kind']}{hpa(a)}は、予想図に対応する中心がありません。"}
     if not a:
-        return {'kind': b['kind'], 'text': f"予想図では、{b['area']}に{b['kind']}{hpa(b)}があります。実況図に対応する中心はありません。"}
+        return {'kind': b['kind'], 'text': f"予想図では、{b['area']}に{b['kind']}{hpa(b)}がある見込みです。実況図に対応する中心はありません。"}
     start, end = (a['lat'], a['lon']), (b['lat'], b['lon'])
     km, change = geo.distance_km(start, end), b['pressure_hpa'] - a['pressure_hpa'] if a['pressure_hpa'] and b['pressure_hpa'] else None
     stays = km < 100
     toward = None if stays else compass(bearing(start, end))
     went = 'ほとんど動かない' if stays else f"{toward}へ{around(km)}進" + ('む' if a['area'] == b['area'] else f"んで{b['area']}に移る")
-    level = '' if change is None else f"中心の気圧は、{'変わらず' if not change else str(abs(change)) + 'hPa' + ('上がって' if change > 0 else '下がって')}{b['pressure_hpa']}hPaになる予想です。"
+    level = '' if change is None else f"中心の気圧は、{'変わらず' if not change else str(abs(change)) + 'hPa' + ('上がって' if change > 0 else '下がって')}{b['pressure_hpa']}hPaになる見込みです。"
     return {'kind': b['kind'], 'from': a['area'], 'to': b['area'], 'from_hpa': a['pressure_hpa'], 'to_hpa': b['pressure_hpa'], 'hpa_change': change, 'moved_km': round(km, -1), 'toward': toward,
-            'mean_kt': round(km / geo.KM_PER_NM / hours), 'text': f"{a['area']}の{a['kind']}は、約{hours:.0f}時間で{went}予想です。{level}"}
+            'mean_kt': round(km / geo.KM_PER_NM / hours), 'text': f"{a['area']}の{a['kind']}は、約{hours:.0f}時間で{went}見込みです。{level}"}
 
 
 def front_change(a, b, places, hours):
@@ -223,9 +223,9 @@ def front_change(a, b, places, hours):
     if not b:
         return {'kind': a['kind'], 'from': a['where'], 'to': None, 'passes': [], 'text': f"今{way(a)}にある{a['kind']}は、予想図に対応する前線がありません。"}
     if not a:
-        return {'kind': b['kind'], 'from': None, 'to': b['where'], 'passes': [], 'text': f"予想図では、{way(b)}に{b['kind']}があります。実況図に対応する前線はありません。"}
+        return {'kind': b['kind'], 'from': None, 'to': b['where'], 'passes': [], 'text': f"予想図では、{way(b)}に{b['kind']}がある見込みです。実況図に対応する前線はありません。"}
     over = passes(a['points'], b['points'], places)
-    went = f'{way(a)}で、約{hours:.0f}時間後もほぼ同じ位置' if way(a) == way(b) and not over else f"{way(a)}から、約{hours:.0f}時間後に{way(b)}へ動く予想"
+    went = f'{way(a)}で、約{hours:.0f}時間後もほぼ同じ位置にとどまる見込み' if way(a) == way(b) and not over else f"{way(a)}から、約{hours:.0f}時間後に{way(b)}へ動く見込み"
     return {'kind': b['kind'], 'from': a['where'], 'to': b['where'], 'passes': over, 'text': f"{a['kind']}は、{went}です。" + (f"その間に、{'と'.join(over)}を通過する計算です。" if over else '')}
 
 
@@ -233,6 +233,6 @@ def spacing_change(a, b, hours):
     if not a.get('interval_km') or not b.get('interval_km'):
         return None
     ratio = b['interval_km'] / a['interval_km']
-    trend = '狭まり、気圧の傾きが強まります' if ratio <= 0.8 else '広がり、気圧の傾きが弱まります' if ratio >= 1.25 else 'ほぼ変わりません'
+    trend = '狭まり、気圧の傾きが強まる見込みです' if ratio <= 0.8 else '広がり、気圧の傾きが弱まる見込みです' if ratio >= 1.25 else 'ほぼ変わらない見込みです'
     tail = f"約{b['interval_km']}kmで、{trend}" if trend.startswith('ほぼ') else f"約{a['interval_km']}kmから約{b['interval_km']}kmに{trend}"
     return {'at': a['at'], 'from_km': a['interval_km'], 'to_km': b['interval_km'], 'from_lower': a['lower'], 'to_lower': b['lower'], 'text': f"{a['at']}の等圧線の間隔は、{tail}。"}
