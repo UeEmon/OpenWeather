@@ -1,0 +1,28 @@
+name: 不具合
+description: 動かない、表示や読み上げがおかしい、解説が事実と違う
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: この課題は誰でも読めます。APIキー、メールアドレス、実際の飛行の情報、出来上がった資料は貼らないでください。
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか
+      description: どうなるはずだったかも書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 起こし方
+      placeholder: |
+        1. 飛行計画の画面で…
+        2. …を押すと…
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: どこで起きたか
+      placeholder: 本番／手元、iPhoneのSafariなど

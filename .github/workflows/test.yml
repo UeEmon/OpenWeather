@@ -1,0 +1,44 @@
+# mainへのプルリクエストで、本番と同じイメージを作り、その中で全部のテストを動かす。
+# mainに入った変更は5分ほどで本番に出るので、その前に落ちるものを見つける。
+# ジョブの名前「test」は、mainの保護の設定が必須の検査として名前で指している。変えるときは両方を変える。
+name: Test
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+# 同じプルリクエストに続けてpushしたら、古いほうは止める（mainは全部確かめる）
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    # 本番のVMと同じarm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 画面のJavaScriptの文法
+        run: |
+          for file in web/*.js; do
+            node --input-type=module --check < "$file" || { echo "::error file=$file::文法の誤り"; exit 1; }
+          done
+      - name: イメージを作る
+        run: docker build --tag cavok:test .
+      - name: テスト（外部への通信なし）
+        run: >
+          docker run --rm --network none
+          --volume "$PWD/tests:/app/tests:ro"
+          cavok:test python -m unittest discover -s tests -t .
+      - name: 本番と同じ制限で起動する
+        run: |
+          docker run --detach --name cavok --read-only --tmpfs /tmp:size=256m --memory 768m \
+            --cap-drop ALL --security-opt no-new-privileges:true --volume cavok-test:/data \
+            --publish 127.0.0.1:3000:8080 cavok:test
+          curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health \
+            || { docker logs cavok; exit 1; }
