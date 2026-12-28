@@ -1,0 +1,19 @@
+name: 改善・新しい機能
+description: 足したいもの、変えたいもの
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: この課題は誰でも読めます。APIキー、メールアドレス、実際の飛行の情報、出来上がった資料は貼らないでください。
+  - type: textarea
+    id: why
+    attributes:
+      label: 困っていること
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: どうなればよいか
+    validations:
+      required: true

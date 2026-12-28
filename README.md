@@ -476,6 +476,8 @@ pip install -r requirements.txt   # SSOも動かすときは requirements-sso.tx
 python -m unittest discover -s tests -t .
 ```
 
+mainへのプルリクエストでは、GitHub Actionsが本番と同じイメージの中で同じテストを動かします（`.github/workflows/test.yml`）。何人かで開発するときの進め方は [CONTRIBUTING.md](CONTRIBUTING.md) にあります。
+
 テストは外部へ通信しません。AIのSDKは、手元の偽サーバー（`tests/fake_ai.py`）に対して動かします。
 
 利用条件は [docs/LEGAL_REVIEW.md](docs/LEGAL_REVIEW.md) にあります。
