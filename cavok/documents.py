@@ -117,7 +117,7 @@ def take_guide(body):
     body = dict(body)
     wanted = body.pop('guide', None) or None
     try:
-        return body, wanted and guides.assign(wanted)
+        return body, guides.known(wanted)
     except ValueError as exc:
         raise RequestError(str(exc)) from None
 
@@ -170,7 +170,7 @@ class Documents:
         self.jobs, self.lock = Jobs(maxsize=QUEUE_MAX), threading.Lock()
         for item in self.list():  # a restart ends running jobs; say so instead of waiting forever
             if item.get('guide') not in guides.GUIDES:  # from before every document had one
-                self.status(item['id'], guide=guides.assign())
+                self.status(item['id'], guide=guides.assign(item['ai']['writer'] == inhouse.NAME))
             if item['step'] not in ('done', 'failed'):
                 self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
             if (item.get('trial') or {}).get('step') == 'running':
@@ -327,7 +327,7 @@ class Documents:
             body = {**body, 'ai': {'writer': 'none', 'checker': 'none'}, **({'video': {'length': body['video'].get('length'), 'voice': voicevox.NAME if voicevox.configured() else 'none'}} if body.get('video') else {})}
         body, ai, film, fund, _ = self.wishes(body, owner)
         req = flight.validate(body)
-        guide = guide or since and self.status(since).get('guide') or guides.assign()
+        guide = guides.assign(inhouse.inside(ai['writer']), guide, since and self.status(since).get('guide'))
         did = dt.datetime.now(JST).strftime('%Y%m%dT%H%M%S') + '-' + secrets.token_hex(3)
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai, guide=guide,

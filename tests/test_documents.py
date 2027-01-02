@@ -431,7 +431,7 @@ class EndToEnd(Running):
             self.assertEqual((code, headers['Content-Type'].split(';')[0]), (200, 'image/jpeg'))
             self.assertTrue(raw)
         for engine in providers.TTS_MODELS:  # six different voices
-            self.assertEqual(len({guides.VOICES[key][engine] for key in guides.GUIDES}), len(guides.GUIDES))
+            self.assertEqual(len({guides.VOICES[key][engine] for key in guides.SIX}), len(guides.SIX))
 
     def test_forecaster_looks_up_rules_only_when_they_are_needed(self):
         did = self.made()

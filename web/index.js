@@ -1,5 +1,5 @@
 import {$, el, api, forecast, clock, level, failure, header, icao, sound} from './common.js';
-import {chooser, introductions} from './guides.js';
+import {chooser, introductions, staff} from './guides.js';
 import {routePlanner} from './routes.js';
 import {stopList} from './stops.js';
 import {planList} from './plans.js';
@@ -178,6 +178,10 @@ function switched() {
     form.elements[role].replaceChildren(...choicesOf[role].filter(own).map(c => el('option', {value: c, selected: c === usual[role]}, labels[c])));
   }
   picked = false;
+  const trainee = inside() || options.mode === 'inhouse';
+  staff($('#guides'), trainee);
+  $('#guide-note').hidden = trainee;
+  $('#trainee-note').hidden = !trainee;
   $('#side-note').textContent = inside() ? '飛行計画と気象の資料を、外部の生成AIに送りません。確認も動画の音声も部内で行います。' : '飛行計画と気象の資料を、選んだAIの会社に送ります。';
   $('#film .muted')?.replaceChildren(sound(options, undefined, inside()));
 }

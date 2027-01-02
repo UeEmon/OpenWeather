@@ -141,14 +141,15 @@ class Voice(unittest.TestCase):
             self.assertEqual(speech.spoken(written), said)
 
     def test_every_guide_has_a_way_of_speaking(self):
-        for told in (guides.STYLES, guides.MANNERS, guides.GREETINGS, guides.INTRODUCTIONS):
-            self.assertEqual((set(told), len(set(told.values()))), (set(guides.GUIDES), len(guides.GUIDES)))
+        for told, whose in ((guides.STYLES, guides.GUIDES), (guides.MANNERS, guides.GUIDES), (guides.GREETINGS, guides.GUIDES), (guides.INTRODUCTIONS, guides.SIX)):
+            self.assertEqual((set(told), len(set(told.values()))), (set(whose), len(whose)))
         for who, name in guides.GUIDES.items():
             self.assertIn(f'AIの{name}です。', guides.GREETINGS[who])
-            self.assertIn(f'AIの{name}です。', guides.INTRODUCTIONS[who])
-            for told in (guides.GREETINGS[who], guides.INTRODUCTIONS[who] + guides.EXAMPLE):
-                self.assertIsNone(script.LOOSE.search(told))
+            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
+        for who in guides.SIX:
+            self.assertIn(f'AIの{guides.GUIDES[who]}です。', guides.INTRODUCTIONS[who])
+            self.assertIsNone(script.LOOSE.search(guides.INTRODUCTIONS[who] + guides.EXAMPLE))
 
     def test_a_runway_is_read_in_english_with_two_digits(self):
         for written, read in (('滑走路16', 'ランウェイ ワンシックス'), ('RWY 16R/34Lは', 'ランウェイ ワンシックスライト、スリーフォーレフトは'), ('滑走路4', 'ランウェイ ゼロフォー'), ('ランウェイ09Cに', 'ランウェイ ゼロナイナーセンターに'),

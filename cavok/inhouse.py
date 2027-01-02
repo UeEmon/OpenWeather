@@ -89,6 +89,11 @@ def side(writer):
     return writer if writer in ('none', NAME) else 'external'
 
 
+def inside(writer):
+    """Whether what this AI is asked for stays with the organisation's own, as the switch stands now."""
+    return mode() == 'inhouse' or writer == NAME and allowed(NAME)
+
+
 def status():
     """For the administrator's screen: everything but the key."""
     now = settings()

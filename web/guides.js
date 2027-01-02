@@ -1,6 +1,6 @@
 import {$, el, api, failure} from './common.js';
 
-// The six who brief. Each document has one, who answers its questions and speaks its video, each in their own way of speaking (cavok/guides.py); what is looked up is the same.
+// The six who brief, and the trainee, who briefs what the organisation's own AI writes. Each document has one, who answers its questions and speaks its video, each in their own way of speaking (cavok/guides.py); what is looked up is the same.
 // The keys and names are those of GUIDES in cavok/guides.py; each has a square picture web/<key>.jpg, shown in a circle around the face.
 export const GUIDES = {
   hiyori: {name: 'ひより', manner: '明るく親しみやすい'},
@@ -9,17 +9,32 @@ export const GUIDES = {
   hayate: {name: 'はやて', manner: 'さわやかで行動的'},
   asahi: {name: 'あさひ', manner: '温かく面倒見がよい'},
   aoto: {name: 'あおと', manner: '冷静で丁寧'},
+  harune: {name: 'はるね', manner: '研修中の新人。素直で丁寧', trainee: true},
 };
+const TRAINEE = 'harune', SIX = Object.keys(GUIDES).filter(key => key !== TRAINEE);
 const is = key => Object.hasOwn(GUIDES, key || '');
 export const face = key => el('span', {class: 'face ' + key}, el('img', {src: key + '.jpg', alt: ''}));
+const kind = key => GUIDES[key].trainee ? '（AI・研修中）' : '（AI）';
 // Who gave an answer. Answers from before there were guides have no name.
-export const signed = key => is(key) && el('p', {class: 'who'}, face(key), el('b', {}, GUIDES[key].name), '（AI）');
-export const onDuty = key => is(key) && el('p', {class: 'who'}, face(key), '担当', el('b', {}, GUIDES[key].name), '（AI）');
+export const signed = key => is(key) && el('p', {class: 'who'}, face(key), el('b', {}, GUIDES[key].name), kind(key));
+export const onDuty = key => is(key) && el('p', {class: 'who'}, face(key), '担当', el('b', {}, GUIDES[key].name), kind(key));
 
 // The choice on the plan form. Its value is a key, or '' for anyone.
 export function chooser(last) {
-  const card = (key, picture, name, manner) => el('div', {class: ('pick ' + key).trim()}, el('label', {}, el('input', {type: 'radio', name: 'guide', value: key, checked: key === (is(last) ? last : '')}), picture, el('b', {}, name), el('small', {}, manner)));
+  const card = (key, picture, name, manner) => el('div', {class: ('pick ' + key).trim()}, el('label', {}, el('input', {type: 'radio', name: 'guide', value: key, checked: key === (SIX.includes(last) ? last : '')}), picture, el('b', {}, name), el('small', {}, manner)));
   return [card('', el('span', {class: 'face any', 'aria-hidden': 'true'}, '？'), 'おまかせ', '6名からランダムに決めます'), ...Object.entries(GUIDES).map(([key, g]) => card(key, face(key), g.name, g.manner))];
+}
+
+// Shows the trainee alone for the organisation's own AI, and the others for the rest. Who was chosen of them is kept for the way back.
+let free = '';
+export function staff(box, inside) {
+  const radios = [...box.querySelectorAll('input')], chosen = radios.find(r => r.checked)?.value;
+  if (chosen !== TRAINEE) free = chosen || '';
+  for (const r of radios) {
+    r.closest('.pick').hidden = (r.value === TRAINEE) !== inside;
+    r.checked = r.value === (inside ? TRAINEE : free);
+  }
+  $('.said', box)?.toggleAttribute('hidden', true);
 }
 
 // Adds to each card of the chooser a button that plays the introduction (cavok/voices.py). Without them the choice still works.
@@ -66,7 +81,7 @@ export async function introductions(box, note) {
     }
   }
   player.onended = () => mark(null);
-  for (const key of Object.keys(GUIDES)) $('.pick.' + key, box).append(buttons[key] = el('button', {type: 'button', onclick: () => hear(key)}));
+  for (const key of SIX) $('.pick.' + key, box).append(buttons[key] = el('button', {type: 'button', onclick: () => hear(key)}));
   mark(null);
   box.append(said);
   explain();

@@ -1,10 +1,12 @@
-"""The six who brief. Each document has one of them, who answers its questions and speaks its video.
+"""Who briefs: six for the AIs of the companies, and the trainee for the organisation's own AI (inhouse.py). Each document has one of them, who answers its questions and speaks its video.
 
 They differ in name, picture, voice and way of speaking only: what is looked up and told is the same. Pictures and colours are in web/guides.js.
 """
 import secrets
 
-GUIDES = {'hiyori': 'ひより', 'nagisa': 'なぎさ', 'akane': 'あかね', 'hayate': 'はやて', 'asahi': 'あさひ', 'aoto': 'あおと'}
+GUIDES = {'hiyori': 'ひより', 'nagisa': 'なぎさ', 'akane': 'あかね', 'hayate': 'はやて', 'asahi': 'あさひ', 'aoto': 'あおと', 'harune': 'はるね'}
+TRAINEE = 'harune'  # briefs whatever the organisation's own AI writes, and nothing else, so that people see at once which AI it was
+SIX = [who for who in GUIDES if who != TRAINEE]
 # The voice of each with every AI that can speak, always the same one. Google describes its voices, which is noted here as
 # character and pitch, so the nearest to each profile is chosen; OpenAI does not, so those are chosen by the name alone.
 VOICES = {
@@ -14,6 +16,7 @@ VOICES = {
     'hayate': {'gemini': 'Puck', 'openai': 'ash'},  # upbeat, middle
     'asahi': {'gemini': 'Iapetus', 'openai': 'onyx'},  # clear, lower middle
     'aoto': {'gemini': 'Schedar', 'openai': 'cedar'},  # even, lower middle
+    TRAINEE: {},  # what is made inside is not sent out to be read: the spare voice (voicevox.py) or captions
 }
 # How each words an answer and the script of the video. The endings are the same for all: a briefing states things.
 STYLES = {
@@ -23,6 +26,7 @@ STYLES = {
     'hayate': '歯切れがよく、さわやか。要点を先に言い、テンポよく報告する。',
     'asahi': '重みと温かみがあり、誠実。落ち着いて、一つずつ順に確かめるように述べる。',
     'aoto': '理知的で無駄がない。値と根拠を簡潔に並べる。渡されていない確率や誤差は言わない。',
+    TRAINEE: '研修中の新人らしく、素直で丁寧。どの図や電文から分かったかを先に示し、一つずつ短い文で述べる。資料から読み取れないことは、読み取れないとはっきり言う。謝罪や言い訳、自信のなさを表す言葉は書かない。',
 }
 # How each reads aloud, for the AI that speaks: pace and mood only. A pitch asked for here could turn the voice into another one.
 MANNERS = {
@@ -32,6 +36,7 @@ MANNERS = {
     'hayate': 'さわやかに、歯切れよくテンポよく、標準よりやや速く',
     'asahi': '若々しく温かく、頼もしく落ち着いて、標準の速さで',
     'aoto': '冷静に淡々と、標準の速さで',
+    TRAINEE: '素直に、一語ずつ丁寧に、標準よりやや遅く',
 }
 # What each says first in the video. No hour of the day and no post: it can be played at any time, and dispatchers and forecasters are licensed.
 GREETINGS = {
@@ -41,9 +46,10 @@ GREETINGS = {
     'hayate': 'ブリーフィング担当、AIのはやてです。風と天気を、要点から報告します。',
     'asahi': 'ブリーフィング担当、AIのあさひです。気象の状況を、一つずつ確認します。',
     'aoto': 'ブリーフィング担当、AIのあおとです。観測と予報のデータをもとに、気象の状況を報告します。',
+    TRAINEE: 'ブリーフィング担当、部内AIのはるねです。研修中のため、大切な点は電文と気象図の原本で確かめてください。',
 }
 
-# What each says about themselves on the plan screen (voices.py), where the voice can be heard before one is chosen.
+# What each of the six says about themselves on the plan screen (voices.py), where the voice can be heard before one is chosen.
 INTRODUCTIONS = {
     'hiyori': 'はじめまして。ブリーフィング担当、AIのひよりです。名前は、穏やかに晴れた日を表す「日和」からもらいました。空の様子を、やさしい言葉でお伝えします。',
     'nagisa': 'はじめまして。ブリーフィング担当、AIのなぎさです。名前は、波が寄せる「渚」に由来します。大気の状況を、理由から結論へ、順に説明します。',
@@ -66,10 +72,15 @@ def tone(who):
 - あいさつや決まり文句は書かない。"""
 
 
-def assign(wanted=None):
-    """The one who was asked for, or anyone when nobody was."""
+def known(wanted):
+    """The one who was asked for, or None when nobody was."""
     if wanted in (None, ''):
-        return secrets.choice(list(GUIDES))
+        return None
     if not isinstance(wanted, str) or wanted not in GUIDES:
         raise ValueError('担当の指定が正しくありません。')
     return wanted
+
+
+def assign(inside, *wanted):
+    """inside: made by the organisation's own AI, which is always the trainee's. Otherwise the first of those wanted who is one of the six, or anyone of them."""
+    return TRAINEE if inside else next((who for who in wanted if who in SIX), None) or secrets.choice(SIX)

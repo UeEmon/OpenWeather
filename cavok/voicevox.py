@@ -1,6 +1,6 @@
 """The spare voice: a VOICEVOX engine beside CAVOK, which reads a video when no AI service can speak.
 
-It is nobody of the six who brief (guides.py): it says that it is a BOT, so that its voice is not taken for one of theirs.
+It is nobody of those who brief (guides.py): it says that it is a BOT, so that its voice is not taken for one of theirs.
 VOICEVOX asks for the name of the voice wherever its sound is used (CREDIT).
 """
 import io

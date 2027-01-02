@@ -186,7 +186,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(part['text'], '羽田は晴れです。')  # the text is read aloud as it is
         self.assertEqual(part['speechMetadata']['style'], providers.TTS_INSTRUCTIONS.format(manner=guides.MANNERS['nagisa']))
         self.assertEqual(body['generationConfig']['seed'], providers.TTS_SEED)  # the voice must not change from one request to the next
-        self.assertEqual(len({v['gemini'] for v in guides.VOICES.values()}), len(guides.GUIDES))
+        self.assertEqual(len({guides.VOICES[who]['gemini'] for who in guides.SIX}), len(guides.SIX))
 
     def test_the_voice_is_told_every_time_digit_by_digit(self):
         text = 'フタヒトマルマルからフタヒトゴマル、フタヒトマルマル'
