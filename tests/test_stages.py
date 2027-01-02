@@ -1,0 +1,104 @@
+"""The smaller steps of the organisation's own AI, and the points that only a person can confirm on the original charts."""
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cavok import analysis, original, stages
+from tests.samples import PLAN
+from tests.test_documents import written
+from tests.test_grounding import Document, flown, typhoon
+from tests.test_users import ADMIN, WORD, Site
+
+
+class Stages(Document):
+    def setUp(self):
+        super().setUp()
+        self.charts = [{**self.charts[0], 'id': 'chart:' + n} for n in ('surface-now', 'sigwx', 'upper-300', 'aerodrome-RJTT')]
+
+    def test_charts_are_read_a_few_at_a_time_and_the_data_wins(self):
+        asked = []
+        sight = lambda value, place='日本海中部': {'kind': '高気圧・低気圧・台風', 'place': place, 'value': value, 'certain': 'はっきり'}
+
+        def generate(provider, system, parts, schema, name, **how):
+            asked.append((name, sum(isinstance(p, Path) for p in parts)))
+            ids = schema['properties']['charts']['items']['properties']['id']['enum']
+            if 'chart:upper-300' in ids:
+                raise OSError
+            return {'charts': [{'id': ids[0], 'sees': [sight('1004hPaの低気圧'), sight('980hPaの低気圧')]}]}, 'm'
+        with self.assertLogs(level='WARNING'):
+            found = stages.read('inhouse', self.bundle, self.charts, self.folder, self.folder, generate)
+        self.assertEqual(asked, [('chart_reading', 2)] * 2)
+        self.assertEqual(([s['value'] for s in found['sees']], [s['value'] for s in found['against']], len(found['unread'])), (['1004hPaの低気圧'], ['980hPaの低気圧'], 2))
+        self.assertIn('1004hPa', found['against'][0]['data'])
+
+    def test_every_text_is_in_one_part_of_the_check(self):
+        result = self.text()
+        parts = stages.sections(result, self.charts)
+        joined = {}
+        for _, part, _, _ in parts:
+            for k, v in part.items():
+                joined[k] = joined.get(k, []) + v if k == 'charts' else v
+        self.assertEqual(joined, result)
+
+    def run_check(self, answer):
+        with mock.patch.object(analysis, 'drawn_marks', return_value={}):
+            return stages.check('inhouse', self.bundle, self.charts, [], self.text(), self.folder, self.folder, {}, answer)
+
+    def test_two_runs_are_put_together(self):
+        issues = iter([[{'where': '図 a', 'problem': '風速が違う'}], [{'where': '図 a', 'problem': '風速が違います'}, {'where': '図 a', 'problem': '移動の向きは北東ではなく南西です'}]] + [[]] * 20)
+        sent = []
+
+        def generate(provider, system, parts, *rest, **how):
+            sent.append(parts)
+            return {'issues': next(issues)}, 'm'
+        found, model, lost = self.run_check(generate)
+        self.assertEqual(([i['problem'] for i in found], model, lost, len(sent)), (['風速が違う', '移動の向きは北東ではなく南西です'], 'm', [], 10))
+        facts = lambda parts: json.loads(next(p for p in parts if str(p).startswith('データ:\n'))[5:])['facts']
+        self.assertEqual({f['type'] for f in facts(sent[0])} & {'METAR', 'NOTAM'}, set())
+        self.assertIn('METAR', {f['type'] for f in facts(sent[-1])})
+
+    def test_a_part_without_an_answer_is_not_called_checked(self):
+        def generate(provider, system, *rest, **how):
+            if '空港と経路' in system:
+                raise OSError
+            return {'issues': []}, 'm'
+        with self.assertLogs(level='WARNING'):
+            self.assertEqual(self.run_check(generate)[2], ['空港と経路'])
+            with self.assertRaises(analysis.AnalysisError):
+                self.run_check(mock.Mock(side_effect=OSError))
+
+    def test_only_the_own_ai_works_in_these_steps(self):
+        for provider, quality, names in (('inhouse', 'standard', ['chart_reading'] * 2 + ['briefing_document'] + ['fact_check'] * 10), ('inhouse', 'light', ['briefing_document', 'fact_check']), ('claude', 'standard', ['briefing_document', 'fact_check'])):
+            seen = []
+
+            def generate(who, system, parts, schema, name, **how):
+                seen.append(name)
+                return {'chart_reading': {'charts': []}, 'fact_check': {'issues': []}, 'briefing_document': self.text()}[name], 'm'
+            result, checks = analysis.analyse(provider, provider, self.bundle, self.charts, [], self.folder, generate=generate, quality=quality)
+            self.assertEqual((seen, checks[-1]['ok'], 'readings' in result['by']), (names, True, len(names) > 2))
+
+
+class Originals(Site):
+    def test_who_confirmed_what_stays_with_the_document(self):
+        admin = self.start()
+        did = self.call('/api/documents', {**PLAN, 'ai': {'writer': 'none'}}, admin)[1]['id']
+        bundle = flown(typhoon())
+        charts = [{'id': 'chart:sigwx', 'available': True}, {'id': 'chart:surface-now', 'available': True}]
+        result = {**written(bundle, charts), 'by': {'label': 'x', 'model': 'y', 'values': {'unsure': []}}}
+        document = {**bundle, 'charts': charts, 'result': result}
+        self.assertEqual([p['key'] for p in original.points(document)], ['hazard', 'tops', 'typhoon'])
+        self.assertEqual(original.points({**document, 'result': {**result, 'by': None}}), [])
+        (self.app.documents.folder(did) / 'document.json').write_text(json.dumps(document), encoding='utf-8')
+        path = f'/api/documents/{did}'
+        marked = self.call(path + '/originals', {'key': 'hazard', 'done': True}, admin)[1]['originals']
+        self.assertEqual((marked[0]['done']['by'], marked[1]['done']), (ADMIN.split('@')[0], None))
+        self.assertEqual(self.call(path, cookie=admin)[1]['originals'], marked)
+        self.assertIsNone(self.call(path + '/originals', {'key': 'hazard', 'done': False}, admin)[1]['originals'][0]['done'])
+        for bad in ({'key': 'x', 'done': True}, {'key': 'hazard'}, []):
+            self.assertEqual(self.call(path + '/originals', bad, admin)[0], 400)
+
+
+del Site, Document  # their own tests run in their modules
+if __name__ == '__main__':
+    unittest.main()

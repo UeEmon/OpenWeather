@@ -16,7 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
+from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, original, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -233,6 +233,8 @@ def handler(app):
                     return self.json(200, self.told())
                 if (m := re.fullmatch(r'/api/documents/([^/]+)/feedback', path)) and self.mine(m[1]):
                     return self.json(200, {'rated': app.feedback.rate(self.user['id'], app.documents.read(m[1]), body)})
+                if (m := re.fullmatch(r'/api/documents/([^/]+)/originals', path)) and self.mine(m[1]):
+                    return self.json(200, {'originals': original.mark(app.documents, m[1], self.user['name'], body)})
                 if path == '/api/tafs' or re.fullmatch(r'/api/tafs/(check|delete)', path):
                     if not isinstance(body, dict):
                         raise ValueError('JSONの形式が不正です。')

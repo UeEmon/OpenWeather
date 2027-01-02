@@ -532,6 +532,13 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
         to_write = [*shown, providers.Repeated(data) if checker and not before else data]
+        from . import stages  # here, because it builds on this module
+        small, readings = lambda name: name == inhouse.NAME and quality != 'light', None
+        if small(provider):
+            progress('reading')
+            readings = stages.read(provider, bundle, charts if not before else [c for c in charts if c['id'] in before[1]['changed_charts']], folder, Path(work), generate)
+            data += '\n\n' + stages.told(readings)
+            to_write = [*shown, data]
         progress('analysing')
         if before:
             previous, news = before
@@ -556,6 +563,11 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             nonlocal to_check, drawn_on
             progress('checking')
             drawn = drawn_marks(charts, bundle, result, folder, Path(work))
+            if small(checker):
+                doubts, check_model, lost = stages.check(checker, bundle, charts, library_passages, result, folder, Path(work), drawn, generate)
+                gaps = [{'where': name, 'problem': 'この部分は、AIが答えなかったため、確認できていません。'} for name in lost]
+                checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts + gaps, 'issues': (doubts[:20] + gaps)})
+                return doubts[:20]
             if to_check is None or not set(drawn_on) <= set(drawn):  # a close-up is shown once, with its marks when it has any
                 to_check, drawn_on = [*(chart_parts(charts, folder, Path(work), drawn) if drawn else shown), providers.Repeated(data)], drawn
             found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, *marked_parts(charts, drawn, result['study']['marks'], Path(work)), '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check', **providers.checking(checker))
@@ -584,7 +596,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
                 result = verify(saved, bundle, charts)
             issues = compared(check() if checker else [])
         values = grounding.mend(result, bundle, charts)
-        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values}
+        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values, **({'readings': readings} if readings else {})}
     return result, checks
 
 

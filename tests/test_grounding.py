@@ -128,6 +128,8 @@ class Document(unittest.TestCase):
         calls, texts = [], iter(texts)
 
         def generate(who, system, parts, *rest, **how):
+            if rest[1] == 'chart_reading':
+                return {'charts': []}, 'm'
             calls.append(parts[-1])
             return ({'issues': []} if who == 'gemini' else next(texts)), 'm'
         return (*analysis.analyse(provider, checker, self.bundle, self.charts, [], self.folder, generate=generate), calls)

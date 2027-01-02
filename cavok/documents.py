@@ -26,7 +26,7 @@ QUEUE_MAX = 3
 FRESH_SECONDS = 120  # nothing older than this goes into a new document when the provider can be reached
 DOCUMENT_ID = re.compile(r'^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$')
 FILE_NAME = re.compile(r'^[A-Za-z0-9-]+\.png$')
-STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'analysing': '図と電文を解析',
+STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'reading': '図を1枚ずつ読み取り', 'analysing': '図と電文を解析',
          'checking': '別のAIが事実確認', 'revising': '指摘を直す', 'done': '完成', 'failed': '失敗'}
 VIDEO_STEPS = {'queued': '順番待ち', 'writing': '原稿を作成', 'speaking': '音声を作成', 'rendering': '図を作成', 'encoding': '動画に仕上げ', 'done': '完成', 'failed': '失敗'}
 
@@ -223,10 +223,11 @@ class Documents:
         return typed.Own(self.store, self.status(did).get('owner') or providers.FIRST)
 
     def read(self, did):
+        from . import original  # here, because it builds on this module
         folder = self.folder(did)
         if not folder:
             return None
-        return {**self.status(did), 'document': read_json(folder / 'document.json'), 'chat': read_json(folder / 'chat.json') or []}
+        return {**self.status(did), 'document': read_json(folder / 'document.json'), 'chat': read_json(folder / 'chat.json') or [], 'originals': original.overview(folder)}
 
     def file(self, did, name):
         folder = self.folder(did)

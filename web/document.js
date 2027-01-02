@@ -375,6 +375,21 @@ function valuesNote(values) {
     list('数値のデータにない値（図の読み取りなど。原図で確認）', unsure.map(i => `${i.where}: 「${i.sentence}」 ${i.problem.split('。')[0]}`)));
 }
 
+// Areas on a chart can only be confirmed by a person. Who looked, and when, stays with the document.
+function originals(items) {
+  const box = el('div', {class: 'stack', id: 'originals'});
+  if (!items?.length) return box;
+  box.replaceChildren(el('h3', {}, `原図で確認　${items.filter(i => i.done).length}/${items.length}`), el('p', {class: 'muted'}, 'AIは、図の中の範囲や高度を読み間違えることがあり、プログラムでは見つけられません。原図を見た人が印を付けてください。'),
+    ...items.map(item => {
+      const tick = el('input', {type: 'checkbox', checked: Boolean(item.done), onchange: async () => {
+        tick.disabled = true;
+        try { box.replaceWith(originals((await api(`documents/${id}/originals`, {key: item.key, done: tick.checked})).originals)); } catch (error) { tick.checked = !tick.checked; tick.disabled = false; tick.closest('div').append(failure(error)); }
+      }});
+      return el('div', {}, el('label', {}, tick, ' ', el('b', {}, item.title), `　${item.look}`), item.charts.map(c => charts.get(c)?.available && cite(c)), item.done && el('p', {class: 'muted'}, `${item.done.by} が ${clock(item.done.at)} に確認`));
+    }));
+  return box;
+}
+
 // For administrators: several models check this document with known errors in it.
 function trialBox(trial) {
   const box = el('div', {class: 'no-print', id: 'trial'});
@@ -575,7 +590,7 @@ function render(status) {
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
-      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), trialBox(status.trial), spent(usage)),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), status.step === 'done' && originals(status.originals), trialBox(status.trial), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・保存・印刷・削除'), outside(), film(status.video), packer(id, page),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
