@@ -62,7 +62,7 @@ export function usageRows(usage, rate) {
 // inside: for a document of the organisation's own AI, whose text is not sent out to be read.
 export function sound(ai, name, inside = ai.mode === 'inhouse') {
   const {until, spare} = ai.voice, usual = inside ? ai.voice.inhouse : ai.voice.default, whose = name ? `${name}の声` : '担当の声';
-  if (inside) return usual === 'voicevox' ? `原稿を外部に送らないため、担当の声ではなく、部内のBOT音声（${spare}）で読みます。` : '原稿を外部に送らないため、字幕だけの動画になります。';
+  if (inside) return usual === 'voicevox' ? `音声は、はるねの声です（部内の${spare}による合成音声）。原稿を外部に送りません。` : '原稿を外部に送らないため、字幕だけの動画になります。';
   if (usual === 'voicevox') return `音声を作れるAIのキーがないため、担当の声ではなく、予備のBOT音声（${spare}）で読みます。`;
   return usual === 'none' ? '音声を作れるAIのキーがないため、字幕だけの動画になります。' : `音声は、${whose}です（${ai.labels[usual]}の合成音声）。` + (until[usual] ? `${ai.labels[usual]}の音声は${until[usual].replaceAll('-', '/')}に提供が終わります。` : '') + (spare ? `使えないときは、予備のBOT音声（${spare}）で読みます。` : '');
 }

@@ -9,7 +9,7 @@ export const GUIDES = {
   hayate: {name: 'はやて', manner: 'さわやかで行動的'},
   asahi: {name: 'あさひ', manner: '温かく面倒見がよい'},
   aoto: {name: 'あおと', manner: '冷静で丁寧'},
-  harune: {name: 'はるね', manner: '研修中の新人。素直で丁寧', trainee: true},
+  harune: {name: 'はるね', manner: '研修中の新人。真面目で一生懸命', trainee: true},
 };
 const TRAINEE = 'harune', SIX = Object.keys(GUIDES).filter(key => key !== TRAINEE);
 const is = key => Object.hasOwn(GUIDES, key || '');

@@ -99,7 +99,7 @@ details>summary::-webkit-details-marker{display:none}
 .ask>form{padding:12px 16px;border-top:1px solid var(--line)}.ask>form .row{flex-wrap:nowrap;align-items:flex-end}.ask textarea{margin:0;resize:none;height:48px}
 .hints{display:flex;flex-direction:column;gap:8px;align-items:flex-start}.hints button{border:1px solid var(--line);background:none;border-radius:6px;padding:8px 12px;text-align:left;font-size:.92rem;line-height:1.5;cursor:pointer;color:var(--accent)}
 /* the colours of those who brief: only around their pictures, never near a weather level */
-.hiyori{--own:#ffc233}.nagisa{--own:#2ba6bd}.akane{--own:#d9485a}.hayate{--own:#3fa66b}.asahi{--own:#f28c38}.aoto{--own:#3b6fd4}.harune{--own:#f08fb0}
+.hiyori{--own:#ffc233}.nagisa{--own:#2ba6bd}.akane{--own:#d9485a}.hayate{--own:#3fa66b}.asahi{--own:#f28c38}.aoto{--own:#3b6fd4}.harune{--own:#b8a9e8}
 .face{display:inline-block;flex:none;width:40px;height:40px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--own,var(--accent));margin:4px}.face img{width:100%;height:100%;transform:scale(1.35);transform-origin:50% 38%}
 .guides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border:0;margin:0;padding:0;min-width:0}.guides legend{padding:0;margin-bottom:4px;font-size:.88rem;font-weight:600}
 .guides .pick{display:flex;flex-direction:column;border:2px solid var(--line);border-radius:6px;overflow:hidden}.guides .pick:first-of-type,.guides .said{grid-column:1/-1}

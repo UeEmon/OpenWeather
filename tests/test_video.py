@@ -140,14 +140,24 @@ class Voice(unittest.TestCase):
                               ('雲量は3okta', 'ウンリョウはサンオクター'), ('4 oktas', 'ヨン オクター'), ('10分比で6', 'ジュウブンヒでロク'), ('10分後', 'ジュウ分後'), ('NSCX', 'NSCX')):
             self.assertEqual(speech.spoken(written), said)
 
+    def test_the_trainee_is_eager_around_an_answer_and_strict_in_a_script(self):
+        self.assertIn(guides.EAGER, guides.tone('harune'))
+        self.assertNotIn(guides.STRICT, guides.tone('harune'))
+        for text in (guides.tone('harune', script=True), guides.tone('aoto')):
+            self.assertIn(guides.STRICT, text)
+            self.assertNotIn(guides.EAGER, text)
+        with mock.patch.object(script, '_write', side_effect=lambda *_: ([{'text': 'い。'}, {'text': 'ろ。'}], {})):
+            self.assertEqual([c['text'] for c in script.write({}, 'short', guide='harune')[0]], [guides.GREETINGS['harune'] + 'い。', 'ろ。' + guides.CLOSINGS['harune']])
+            self.assertEqual(script.write({}, 'short', guide='aoto')[0][-1]['text'], 'ろ。')
+
     def test_every_guide_has_a_way_of_speaking(self):
         for told, whose in ((guides.STYLES, guides.GUIDES), (guides.MANNERS, guides.GUIDES), (guides.GREETINGS, guides.GUIDES), (guides.INTRODUCTIONS, guides.SIX)):
             self.assertEqual((set(told), len(set(told.values()))), (set(whose), len(whose)))
         for who, name in guides.GUIDES.items():
             self.assertIn(f'AIの{name}です。', guides.GREETINGS[who])
-            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertLessEqual(max(video.measure(c) * 2 for c in video.captions(guides.GREETINGS[who])), video.CAPTION_COLUMNS)
         for who in guides.SIX:
+            self.assertIsNone(script.LOOSE.search(guides.GREETINGS[who]))
             self.assertIn(f'AIの{guides.GUIDES[who]}です。', guides.INTRODUCTIONS[who])
             self.assertIsNone(script.LOOSE.search(guides.INTRODUCTIONS[who] + guides.EXAMPLE))
 
