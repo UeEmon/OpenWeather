@@ -1,15 +1,19 @@
 // Correction cases: what the organisation's own AI got wrong, confirmed by an administrator, and given back to it as a warning.
 import {$, el, api, clock, failure} from './common.js';
 
+const wanted = new URLSearchParams(location.search);
+
 const box = $('#cases'), list = el('ul', {}), place = el('div', {'aria-live': 'polite'});
 let held;
 
-export const ready = api('cases').then(data => {
+export const ready = api('cases').then(async data => {
   if (!data.usable) return false;
   box.hidden = false;
   box.append(el('p', {class: 'muted'}, '部内の生成AIが間違えた読み方と、正しい読み方をためます。管理者が原図で確かめて「確認して使う」を押したものだけを、似た天気の資料を作るときの注意として、部内の生成AIに渡します。数値は伏せます。外部の生成AIには渡しません。'),
     el('div', {class: 'row'}, el('button', {type: 'button', class: 'button plain', onclick: () => edit({})}, '訂正事例を書く')), place, list);
   show(data);
+  practice();
+  if (wanted.get('practice')) await fromPractice(wanted.get('practice'), Number(wanted.get('n')));
   return true;
 }).catch(error => { box.hidden = false; box.append(failure(error)); return false; });
 
@@ -56,4 +60,32 @@ export async function from(f) {
   let weather = [];
   if (f.open_document) try { ({weather} = await api(`documents/${f.document}/weather`)); } catch { /* it can be ticked by hand */ }
   edit({chart: kind in held.charts ? kind : '', wrong: f.quote, right: f.comment, weather});
+}
+
+// The same from an objection of another AI to a practice document, which a person has found right.
+async function fromPractice(did, n) {
+  try {
+    const issue = (await api('documents/' + did)).review?.issues?.[n];
+    if (issue?.verdict !== 'right') return;
+    const {weather} = await api(`documents/${did}/weather`);
+    edit({chart: issue.chart, kind: issue.kind, wrong: issue.quote, right: issue.right, basis: issue.basis, weather});
+  } catch (error) { place.replaceChildren(failure(error)); }
+}
+
+// Practice documents: made-up flights on public data, whose errors an AI of a company may look for.
+async function practice() {
+  const part = el('div', {class: 'stack'}), said = el('div', {'aria-live': 'polite'});
+  box.append(part);
+  const draw = data => part.replaceChildren(el('div', {class: 'stack'}, el('h3', {}, '練習用の資料'),
+    el('p', {class: 'muted'}, '部内の生成AIの誤りを探すための資料です。飛行はプログラムが作る架空のもので、NOTAM、SWIMの電文、手入力のTAF、追加した資料、地点の呼称は使いません。この資料に限り、外部の生成AIに誤りを指摘させられます。'),
+    el('div', {class: 'row'}, el('button', {type: 'button', class: 'button plain', onclick: async event => {
+      event.target.disabled = true;
+      try { await api('practice', {}); draw(await api('practice')); } catch (error) { said.replaceChildren(failure(error)); event.target.disabled = false; }
+    }}, '練習用の資料を作る')), said,
+    data.documents.length > 0 && el('ul', {}, data.documents.map(d => {
+      const count = v => d.issues.filter(x => (x || null) === v).length;
+      return el('li', {}, el('a', {href: 'document.html?id=' + d.id}, `${d.request.names.departure} → ${d.request.names.arrival}　${clock(d.request.etd)}`), `　${d.step === 'done' ? '完成' : d.label}`,
+        d.review === 'running' ? '　指摘を待っています' : d.review === 'done' && `　指摘${d.issues.length}件（正しい${count('right')}・誤り${count('wrong')}・未判定${count(null)}）`);
+    }))));
+  try { draw(await api('practice')); } catch (error) { part.replaceChildren(failure(error)); }
 }

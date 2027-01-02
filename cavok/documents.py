@@ -174,8 +174,9 @@ class Documents:
                 self.status(item['id'], guide=guides.assign())
             if item['step'] not in ('done', 'failed'):
                 self.status(item['id'], step='failed', error='サーバーの再起動で中断しました。もう一度作成してください。')
-            if (item.get('trial') or {}).get('step') == 'running':
-                self.status(item['id'], trial={'step': 'failed', 'error': 'サーバーの再起動で中断しました。'})
+            for kind in ('trial', 'review'):
+                if (item.get(kind) or {}).get('step') == 'running':
+                    self.status(item['id'], **{kind: {'step': 'failed', 'error': 'サーバーの再起動で中断しました。'}})
             if (item.get('video') or {}).get('step') not in (None, 'done', 'failed'):
                 self.status(item['id'], video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': 'サーバーの再起動で中断しました。'})
 
@@ -314,16 +315,17 @@ class Documents:
         return {**guessed, 'fund': {'left': round(free * spending.YEN), 'pays': bool(fund)} if free else None,
                 'time': timing.estimate(self.list(), self.waiting, ai, plan, film)}
 
-    def submit(self, body, owner=None, plan=None, until=None, spare=None, since=None):
+    def submit(self, body, owner=None, plan=None, until=None, spare=None, since=None, practice=False):
         """owner: whose document it is, and whose AI keys it uses. plan: the id of the planned flight it is made for.
 
         until: epoch seconds up to which the AIs may take their time for half the price (batches).
         spare: the same for an answer at once that is only slower (flex). since: id of the document that this one brings up to date.
+        practice: a flight that the program made up, see practice.py. Nothing that a person sends can set it.
         """
         with self.purse:  # two at once must not count on the same money
-            return self._submit(body, owner, plan, until, spare, since)
+            return self._submit(body, owner, plan, until, spare, since, practice)
 
-    def _submit(self, body, owner, plan, until, spare, since):
+    def _submit(self, body, owner, plan, until, spare, since, practice):
         body, guide = take_guide(body)
         if plan and (body.get('ai') or {}).get('writer') == inhouse.NAME and not inhouse.allowed(inhouse.NAME):  # the charts and the rules can still be briefed from, and nothing goes out
             body = {**body, 'ai': {'writer': 'none', 'checker': 'none'}, **({'video': {'length': body['video'].get('length'), 'voice': voicevox.NAME if voicevox.configured() else 'none'}} if body.get('video') else {})}
@@ -334,7 +336,7 @@ class Documents:
         (self.root / did).mkdir()
         status = self.status(did, id=did, owner=owner, step='queued', created_at=now_jst(), request=req, ai=ai, guide=guide,
                              **({'fund': fund} if fund else {}), **({'plan': plan} if plan else {}), **({'film': film} if film else {}), **({'cheap': 'waiting', 'until': until} if until and inhouse.side(ai['writer']) == 'external' else {}),
-                             **({'spare': spare} if spare else {}), **({'since': since} if since else {}))
+                             **({'spare': spare} if spare else {}), **({'since': since} if since else {}), **({'practice': True} if practice else {}))
         try:
             self.enqueue(('document', did, None))
         except RequestError:
@@ -373,20 +375,22 @@ class Documents:
 
     def remove(self, did):
         status = self.status(did)
-        if status['step'] not in ('done', 'failed') or (status.get('trial') or {}).get('step') == 'running' or (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
+        if status['step'] not in ('done', 'failed') or any((status.get(k) or {}).get('step') == 'running' for k in ('trial', 'review')) or (status.get('video') or {}).get('step') not in (None, 'done', 'failed'):
             raise RequestError('作成中の資料は消せません。')
         shutil.rmtree(self.root / did)
 
     def build(self, did):
+        from . import practice  # here, because it builds on this module
         folder, status, began = self.root / did, self.status(did), time.time()
         self.status(did, step='collecting', began_at=now_jst())
         collector.freshen(self.store, FRESH_SECONDS)
         charts.forget(FRESH_SECONDS)
-        read = self.seen_by(did).read
+        made_up = status.get('practice') is True
+        read = (practice.Public(self.store) if made_up else self.seen_by(did)).read
         notams, warned, forecasts = read('notam'), read('navwarn'), (read('taf') or {}).get('forecasts') or {}
         bundle = flight.gather(read, status['request'])
         routes.refresh(self.root.parent / 'airways')
-        for ending, words, way in flight.ways(bundle['request']):
+        for ending, words, way in () if made_up else flight.ways(bundle['request']):  # the airways come from SWIM
             (bundle['back'] if ending else bundle)['detour'] = found = detour.find(bundle, way, read, ending=ending)
             if found:
                 bundle['facts'].append(detour.fact(found, ending, words))
@@ -397,7 +401,9 @@ class Documents:
         points, areas = point.facts(bundle, found), hazard.fact(bundle, found)
         bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in (sky.fact(bundle, found), areas) if f]
         bundle['attention'] = sorted([*bundle['attention'], *hazard.points(areas)], key=lambda p: flight.ORDER[p['level']])
-        bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
+        bundle['spots'] = [] if made_up else spots.of_flight(self.spots.active(), bundle)
+        if made_up:
+            bundle = practice.without(bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle), warnings=bundle['navwarns'])
         mapsvg.to_png(svg, folder / 'route.png')
 
@@ -410,7 +416,7 @@ class Documents:
             for near in (n for c in found for n in c.get('near') or []):
                 near['marked'] = drawn.get(near['id'])
             write_json(folder / 'document.json', {
-                **bundle, 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
+                **bundle, **({'practice': True} if made_up else {}), 'charts': found, 'route_map': {'file': 'route.png', 'credit': '背景：国土地理院 淡色地図' if used else ''},
                 'library': passages, 'result': result or analysis.without_ai(bundle, found), 'checks': checks, 'notices': notices,
                 'notam_at': notams and notams['fetched_at'], 'navwarn_at': warned and warned['fetched_at'], 'tafs': {f['station']: forecasts[f['station']] for f in bundle['facts'] if f['type'] == 'TAF' and f['station'] in forecasts}, 'groups': charts.GROUPS, 'levels': charts.LEVELS, 'created_at': now_jst()})
 
@@ -419,6 +425,9 @@ class Documents:
         self.library.climate([a['icao'] for a in bundle['airports'].values()])
         bundle['facts'] += analysis.climatology(self.library, bundle)
         passages = analysis.ground(self.library, bundle, found)
+        if made_up:
+            inside = self.library.inside(passages)
+            passages = [p for p in passages if p not in inside]
         explain = lambda: self.explain(did, status, bundle, found, passages, keep, began)
         if status.get('cheap') != 'waiting':
             return explain()
@@ -463,7 +472,7 @@ class Documents:
         if writer != 'none':
             try:
                 with providers.unhurried(spare):
-                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before, cases=self.cases.for_ai(writer, bundle, found) if self.cases else [])
+                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before, cases=[] if status.get('practice') else self.cases.for_ai(writer, bundle, found) if self.cases else [])
                 if before:
                     notices.append('前の資料のあとに変わったデータと図に合わせて、関係する所だけを書き直しました。ほかの文章は前の資料と同じです。')
             except batches.Late:
@@ -492,6 +501,47 @@ class Documents:
             return analysis.carried(before, bundle, found, passages)
         except (KeyError, TypeError, AttributeError) as exc:  # a document from before some part was added
             logging.warning('document %s not carried on: %s', status['since'], type(exc).__name__)
+
+    # ---- practice ----
+    def submit_practice(self, by):
+        """A document on a flight that the program makes up, written by the organisation's own AI."""
+        from . import practice
+        if not practice.usable():
+            raise RequestError('練習用の資料は、部内の生成AIを使うときに作れます。')
+        before = [tuple(s['request'][k] for k in ('departure', 'arrival')) for s in self.list() if s.get('practice')][:len(practice.FLIGHTS) // 2]
+        return self.submit({**practice.plan(self.store, before), 'ai': {'writer': inhouse.NAME, 'checker': inhouse.NAME}}, by, practice=True)
+
+    def submit_review(self, did, by, provider):
+        """Let the AI of a company look for the errors in a practice document. by: who asked for it, and pays for it."""
+        from . import practice
+        status, document = self.status(did), read_json(self.folder(did) / 'document.json')
+        if status['step'] != 'done' or not document or not document['result'].get('by'):
+            raise RequestError('AIの解説ができてから、指摘を頼めます。')
+        if (status.get('review') or {}).get('step') == 'running':
+            raise RequestError('いま調べています。')
+        practice.outgoing(status, document, self.library)
+        with providers.paid_by(by):
+            if provider not in practice.reviewers():
+                raise RequestError('この生成AIは使えません。設定画面で、切り替えとAPIキーを確かめてください。')
+        self.enqueue(('review', did, (provider, by, None)))
+        return self.status(did, review={'step': 'running', 'label': providers.LABELS[provider]})
+
+    def review(self, did, wanted):
+        from . import practice
+        folder = self.root / did
+        found = practice.run(wanted[0], self.status(did), read_json(folder / 'document.json'), folder, self.library)
+        self.status(did, review={'step': 'done', 'at': now_jst(), **found})
+
+    def judge(self, did, number, verdict, name):
+        """A person says whether an objection is right. None takes it back."""
+        if verdict not in ('right', 'wrong', None):
+            raise RequestError('判定の指定が不正です。')
+        review = self.status(did).get('review') or {}
+        if review.get('step') != 'done' or not 0 <= number < len(review['issues']):
+            raise RequestError('この指摘は見つかりません。画面を読み込み直してください。')
+        issue = {k: v for k, v in review['issues'][number].items() if k not in ('verdict', 'by', 'judged_at')}
+        review['issues'][number] = {**issue, **({'verdict': verdict, 'by': re.sub('@.*', '', name), 'judged_at': now_jst()} if verdict else {})}
+        return self.status(did, review=review)
 
     def submit_trial(self, did, by):
         """Compare the models for the check on this document. by: who asked for it, and pays for it."""
@@ -540,7 +590,7 @@ class Documents:
                 status = self.status(did)
                 who, fund = (status.get('owner'), status.get('fund')) if kind == 'document' else wanted[1:]
                 with providers.paid_by(who, fund and fund['sponsor']), providers.metered(lambda call: self.used(did, call)):
-                    {'document': lambda: self.build(did), 'video': lambda: self.film(did, wanted), 'trial': lambda: self.trial(did)}[kind]()
+                    {'document': lambda: self.build(did), 'video': lambda: self.film(did, wanted), 'trial': lambda: self.trial(did), 'review': lambda: self.review(did, wanted)}[kind]()
             except Exception as exc:  # keep the worker alive and tell the operator
                 self.failed(kind, did, exc)
             finally:
@@ -551,7 +601,7 @@ class Documents:
         reason = str(exc)[:300] if isinstance(exc, (RequestError, video.FilmError)) else providers.explain(exc) or f'処理中にエラーが起きました（{type(exc).__name__}）。'
         if kind == 'document':
             self.status(did, step='failed', error=reason)
-        elif kind == 'trial':
-            self.status(did, trial={'step': 'failed', 'error': reason})
+        elif kind in ('trial', 'review'):
+            self.status(did, **{kind: {'step': 'failed', 'error': reason}})
         else:
             self.status(did, video={'step': 'failed', 'label': VIDEO_STEPS['failed'], 'error': reason})

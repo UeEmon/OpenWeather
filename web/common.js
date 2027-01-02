@@ -48,7 +48,7 @@ export function forecast(e, film, cheap = false) {
   if (!all[1]) return e.inhouse ? '部内の生成AIを使うので、AIの利用料はかかりません。' : 'AIを使わないので、費用はかかりません。';
   return `費用の目安: ${about(all)}` + (film ? `（資料 ${about(text)}、動画 ${about(e.video)}）` : '');
 }
-export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', chart_reading: '図の読み取り', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答', checker_trial: '確認のAIの比較'};
+export const WORK = {briefing_document: '資料の解説', fact_check: '資料の事実確認', practice_review: '練習用の資料の指摘', chart_reading: '図の読み取り', video_script: '動画の原稿', video_check: '原稿の確認', speech: '音声', chart_choice: '質問の図選び', answer: '質問の回答', checker_trial: '確認のAIの比較'};
 export const cost = (u, rate) => (u.usd ? about([u.usd * rate, u.usd * rate]) : u.unknown ? '' : '0円') + (u.unknown ? '（料金の分からない分を除く）' : '');
 export function usageRows(usage, rate) {
   const n = v => v.toLocaleString('ja-JP');

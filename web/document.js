@@ -392,6 +392,38 @@ function originals(items) {
   return box;
 }
 
+// For administrators, on a practice document: an AI of a company looks for errors, and a person decides about each of them.
+function reviewBox(status) {
+  const box = el('div', {class: 'no-print stack', id: 'review'});
+  if (!status.practice || step !== 'done' || !doc.result.by) return box;
+  let others = [];
+  const judge = async (n, verdict) => { const fresh = await api(`practice/${id}/${n}`, {verdict}); show(fresh.review); };
+  const objection = (x, n) => {
+    const said = el('div', {'aria-live': 'polite'}), button = (name, run) => el('button', {type: 'button', class: 'button plain', onclick: async () => { try { await run(); } catch (error) { said.replaceChildren(failure(error)); } }}, name);
+    return el('li', {class: 'told'}, x.verdict && el('p', {}, el('span', {class: 'level ' + (x.verdict === 'right' ? 'info' : 'unknown')}, x.verdict === 'right' ? '正しい指摘' : '誤った指摘'), el('span', {class: 'muted'}, `${x.by}　${clock(x.judged_at)}`)),
+      el('p', {class: 'words'}, el('b', {}, '指された文　'), x.quote, !x.quoted && el('span', {class: 'muted'}, '（この文は、資料にそのままの形ではありません）')), el('p', {class: 'words'}, el('b', {}, '問題　'), x.problem),
+      el('p', {class: 'words'}, el('b', {}, '正しい読み方の案　'), x.right), el('p', {class: 'words'}, el('b', {}, '根拠　'), x.basis),
+      el('div', {class: 'row'}, x.verdict !== 'right' && button('正しい指摘', () => judge(n, 'right')), x.verdict !== 'wrong' && button('誤った指摘', () => judge(n, 'wrong')), x.verdict && button('判定を取り消す', () => judge(n, null)),
+        x.verdict === 'right' && el('a', {class: 'button plain', href: `/feedback?practice=${id}&n=${n}`}, '訂正事例を書く')), said);
+  };
+  const show = r => {
+    const busy = r?.step === 'running', said = el('div', {'aria-live': 'polite'});
+    const ask = o => el('button', {type: 'button', class: 'button plain', onclick: async event => {
+      if (r?.issues?.some(x => x.verdict) && !confirm('もう一度頼むと、前の指摘と判定は消えます。書いた訂正事例は残ります。')) return;
+      event.target.disabled = true;
+      try { show((await api(`practice/${id}/review`, {provider: o.name})).review); } catch (error) { said.replaceChildren(failure(error)); event.target.disabled = false; }
+    }}, `${o.label}に頼む`);
+    box.replaceChildren(el('div', {class: 'stack'}, el('h3', {}, '外部の生成AIの指摘（管理者）'),
+      el('p', {class: 'muted'}, 'この練習用の資料の図・データ・文章を、選んだAIの会社へ送り、誤りを指摘させます。費用は、頼む人のキーにかかります。指摘は間違っていることも、見逃しもあります。原図とデータで確かめてから判定してください。'),
+      r?.step === 'failed' && failure(r.error),
+      busy ? el('p', {class: 'working', role: 'status'}, `${r.label}が調べています（数分かかります）`) : others.length ? el('div', {class: 'row'}, others.map(ask)) : el('p', {class: 'notice'}, '頼める外部の生成AIがありません。設定画面で「使う生成AIの切り替え」を「資料ごとに選ぶ」にし、APIキーを入れてください。'), said,
+      r?.step === 'done' && [el('p', {}, `${r.label}（${r.model}）の指摘 ${r.issues.length}件　${clock(r.at)}`), r.issues.length > 0 && el('ul', {class: 'stack'}, r.issues.map(objection))]));
+    if (busy) setTimeout(async () => { const now = await api('documents/' + id).catch(() => null); show(now ? now.review : r); }, 4000);
+  };
+  api('practice').then(data => { others = data.reviewers; show(status.review); }, () => {});
+  return box;
+}
+
 // For administrators: several models check this document with known errors in it.
 function trialBox(trial) {
   const box = el('div', {class: 'no-print', id: 'trial'});
@@ -547,6 +579,7 @@ function fresh(news) {
 }
 
 async function follow() {
+  if (doc.practice) return $('#news').replaceChildren();  // nobody flies it, and it is not to be made again as a real one
   if (document.hidden) { document.addEventListener('visibilitychange', follow, {once: true}); return; }
   try {
     const news = await api(`documents/${id}/news`);
@@ -589,10 +622,11 @@ function render(status) {
       doc.back && [el('p', {}, `復路　${clock(r.return.etd)} 出発　${clock(r.return.eta)} 到着　${height(r.return)}　${doc.back.distance_nm}NM`), r.return.waypoints.length > 0 && el('p', {class: 'muted'}, '復路のルート ' + doc.back.route_text)],
       el('p', {class: 'muted'}, `データ ${new Date(doc.collected_at).toLocaleString('ja-JP', {timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}（日本時間）`), outside(), onDuty(guide),
       el('div', {id: 'news', class: 'no-print', 'aria-live': 'polite'}, status.step === 'failed' ? failure(status.error) : status.step !== 'done' ? el('div', {class: 'notice'}, el('p', {}, el('b', {}, '電文・気象図・規則による注意点を先に出しています。')), el('p', {class: 'working'}, status.label), el('p', {}, '解析と解説は、できたら加えます。')) : el('p', {class: 'working'}, '新しい発表を確かめています'))),
+    status.practice && el('div', {class: 'notice'}, el('p', {}, el('b', {}, '練習用の資料です。'), '飛行はプログラムが作った架空のもので、NOTAMや航行警報などは入っていません。実際の飛行には使えません。')),
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
-      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), status.step === 'done' && originals(status.originals), trialBox(status.trial), spent(usage)),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), status.step === 'done' && originals(status.originals), reviewBox(status), trialBox(status.trial), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・保存・印刷・削除'), outside(), film(status.video), packer(id, page),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),

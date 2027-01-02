@@ -456,6 +456,12 @@ class Library:
         with self.connect() as db:
             return [excerpt(*r) for q in references for r in self.named(db, q, 3)]
 
+    def inside(self, passages):
+        """Those of the passages that somebody here has added, or whose source is gone. They may be texts that are not public."""
+        with self.connect() as db:
+            public = {r[0] for r in db.execute("SELECT id FROM source WHERE origin IN ('builtin','climate','law') AND topic NOT IN (?,?)", (SPOTS, READINGS))}
+        return [p for p in passages if p['source'] not in public]
+
     def headed(self, sid, headings):
         """The passages of one source under these headings."""
         with self.connect() as db:

@@ -16,7 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import cases, directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, original, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
+from . import cases, directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, original, package, places, practice, providers, router, routes, spending, sponsors, sso, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -26,7 +26,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|cases(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|cases(?:/.+)?|practice(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/sso', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -133,6 +133,9 @@ def handler(app):
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
             if path == '/api/cases' and self.user['role'] == 'admin':
                 return self.json(200, app.cases.overview())
+            if path == '/api/practice' and self.user['role'] == 'admin':
+                with providers.paid_by(self.user['id']):
+                    return self.json(200, practice.overview(app.documents.list()))
             if (m := re.fullmatch(r'/api/documents/([^/]+)/weather', path)) and self.user['role'] == 'admin' and self.mine(m[1]):
                 return self.json(200, {'weather': cases.weather((app.documents.read(m[1]) or {}).get('document') or {})})
             if path == '/api/feedback':
@@ -221,6 +224,14 @@ def handler(app):
                     if self.user['role'] != 'admin':
                         return self.refuse()
                     return self.json(202, app.documents.submit_trial(m[1], self.user['id']))
+                if path == '/api/practice':
+                    return self.json(202, app.documents.submit_practice(self.user['id']))
+                if (m := re.fullmatch(r'/api/practice/([^/]+)/(review|\d{1,3})', path)) and self.mine(m[1]):
+                    if not isinstance(body, dict):
+                        raise ValueError('JSONの形式が不正です。')
+                    if m[2] == 'review':
+                        return self.json(202, app.documents.submit_review(m[1], self.user['id'], body.get('provider')))
+                    return self.json(200, app.documents.judge(m[1], int(m[2]), body.get('verdict'), self.user['name']))
                 if path == '/api/plans':
                     return self.json(201, app.schedule.add(body, self.user['id']))
                 if (m := re.fullmatch(r'/api/plans/([0-9a-f]{12})/(now|time|delete)', path)) and (plan := next((p for p in self.plans() if p['id'] == m[1]), None)):
