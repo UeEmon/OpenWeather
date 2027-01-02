@@ -148,6 +148,21 @@ class Reading(unittest.TestCase):
             hazard.read(empty.png(), self.bundle, Path(self.folder.name) / 'other.png')
         self.assertIsNone(hazard.fact(self.bundle, [{**self.chart, 'reading': None}]))
 
+    def test_a_cruising_level_outside(self):
+        label = lambda what, base=20, top=160: {'what': what, 'strength': '', 'base': base, 'top': top}
+        middle = lambda labels, feet: hazard.passes(labels, (200, 250), feet, 500)
+        self.assertEqual(hazard.CLEAR, '巡航高度は、この予想域の高度の外であり、影響はありません')
+        self.assertEqual([middle([label('CB'), label('乱気流')], feet) for feet in (27000, 21000, 20000, 16000, 1500)], [hazard.CLEAR, hazard.CLEAR, hazard.NEAR, hazard.WITHIN, hazard.NEAR])
+        self.assertEqual([middle([label('乱気流')], feet) for feet in (17000, 1500)], [hazard.CLEAR, hazard.CLEAR])
+        self.assertEqual(hazard.passes([label('CB')], (450, 500), 27000, 500), '降下中に通る可能性があります。' + hazard.CLEAR)
+
+    def test_the_wording_hides_no_wrong_height(self):
+        from cavok import grounding
+        data = grounding.Data({**self.bundle, 'facts': [*self.bundle['facts'], self.fact]})
+        said = lambda text: grounding.examine(text, data, reading=True, hazard=True)
+        self.assertEqual(len(said('FL260〜FL370に並の乱気流の域がありますが、巡航高度は、この予想域の高度の外であり、影響はありません。')), 1)
+        self.assertEqual(said('FL090〜FL170に強い乱気流の域がありますが、巡航高度は、この予想域の高度の外であり、影響はありません。'), [])
+
     def test_heights_of_the_text_are_held_against_the_chart(self):
         from cavok import grounding
         said = lambda text, fact=self.fact, **more: [i['sure'] for i in grounding.examine(text, grounding.Data({**self.bundle, 'facts': [*self.bundle['facts'], fact]}), reading=True, **more)]
