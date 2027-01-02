@@ -160,10 +160,11 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library, names=None, book=None, sponsors=None, said=None):
+    def __init__(self, root, store, library, names=None, book=None, sponsors=None, said=None, cases=None):
         self.sponsors, self.purse = sponsors, threading.RLock()
         self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
         self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
+        self.cases = cases
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
         self.readings = said or readings.Readings(library)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -461,7 +462,7 @@ class Documents:
         if writer != 'none':
             try:
                 with providers.unhurried(spare):
-                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before)
+                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before, cases=self.cases.for_ai(writer, bundle, found) if self.cases else [])
                 if before:
                     notices.append('前の資料のあとに変わったデータと図に合わせて、関係する所だけを書き直しました。ほかの文章は前の資料と同じです。')
             except batches.Late:

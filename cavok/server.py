@@ -16,7 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, original, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
+from . import cases, directory, documents, edition, forecaster, guides, inhouse, laws, mail, mapsvg, original, package, places, providers, router, routes, spending, sponsors, sso, swim, typed, users
 from .guard import Busy
 from .library import CHOICES, LIMIT
 from .places import KINDS, PLACES, STATIONS
@@ -26,7 +26,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|cases(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/sso', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -131,6 +131,10 @@ def handler(app):
             if m := re.fullmatch(r'/api/atlas/([^/]+)', path):
                 target = app.atlas.file(m[1])
                 return self.file(target, 'private, max-age=86400') if target else self.missing()
+            if path == '/api/cases' and self.user['role'] == 'admin':
+                return self.json(200, app.cases.overview())
+            if (m := re.fullmatch(r'/api/documents/([^/]+)/weather', path)) and self.user['role'] == 'admin' and self.mine(m[1]):
+                return self.json(200, {'weather': cases.weather((app.documents.read(m[1]) or {}).get('document') or {})})
             if path == '/api/feedback':
                 before = (query.get('before') or [''])[0]
                 return self.json(200, self.told(int(before) if re.fullmatch(r'\d{1,15}', before) else None))
@@ -340,6 +344,13 @@ def handler(app):
                 if m := re.fullmatch(r'/api/spots/(\d{1,9})/delete', path):
                     app.spots.remove(int(m[1]))
                     return self.json(200, {'spots': app.spots.all()})
+                if path == '/api/cases':
+                    app.cases.save(body, self.user['name'])
+                    return self.json(200, app.cases.overview())
+                if m := re.fullmatch(r'/api/cases/(\d{1,9})/(use|rest|delete)', path):
+                    app.cases.act(int(m[1]), m[2], self.user['name'])
+                    logging.info('correction case %s: %s by %s', m[1], m[2], self.user['id'])
+                    return self.json(200, app.cases.overview())
                 if path == '/api/readings':
                     app.readings.save(body)
                     return self.json(200, app.readings.overview())

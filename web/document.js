@@ -363,7 +363,8 @@ function checksNote() {
   const last = doc.checks.at(-1), by = doc.result.by;
   if (!by) return null;
   return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
-    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), valuesNote(by.values));
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), valuesNote(by.values),
+    by.cases && el('p', {class: 'muted'}, `似た天気の訂正事例${by.cases}件を、注意としてAIに渡しました。`));
 }
 
 // What the program found when it compared the figures of the text with the data.
