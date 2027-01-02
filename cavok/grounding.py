@@ -353,7 +353,7 @@ def of_freezing(sentence, data):
 
 FLIGHT_LEVELS = re.compile(r'(?:FL ?(\d{2,3})|(?<![\d,])(\d{1,2},?\d{3}) ?(?:ft)?) ?(?:〜|～|から|-|~|/) ?(?:(\d{1,2},?\d{3}) ?ft|(?:FL ?)?(\d{2,3})(?![\d,]))')  # low heights stand in feet
 GRADE = '並 ?(?:〜|～|から|または|・|、) ?強|[弱並強](?!以上|い|く)'
-GRADED = re.compile(f'乱気流[（(](?:強度)?({GRADE})[）)]|({GRADE})の(?:晴天)?乱気流')
+GRADED = re.compile(f'乱気流[（(](?:強度)?({GRADE})[）)、,]|({GRADE})の(?:晴天)?乱気流')
 OTHER_SOURCE = re.compile('SIGMET|シグメット|下層悪天|狭域|断面|シアー|数値予報|計算|ジェット|軸|PIREP|報告|METAR|TAF|巡航|風')
 
 
@@ -370,7 +370,7 @@ def of_hazard(sentence, data, chart=False):
         ranges[low, high] = m[0]
         if [low, high] not in heights and not any(base <= low and high <= top for base, top in heights):
             yield f"国内悪天予想図に{m[0]}の予想域はありません。図の域の高度は{'、'.join(f'FL{b:03d}〜FL{t:03d}' for b, t in heights)}です（ジェット軸の高度を乱気流の高度としない）"
-    if len(ranges) == len(grades) == 1:  # with more of them, which strength belongs to which heights would be a guess
+    if len(ranges) == len(grades) == sentence.count('乱気流') == 1:  # with more of them, which strength belongs to which heights would be a guess
         (pair, words), (said,) = *ranges.items(), grades
         held = {strength for base, top, strength in data.hazard.get('grades', []) if (base, top) == pair}
         if held and '' not in held and said not in held:
@@ -523,7 +523,7 @@ def mend(result, bundle, charts):
             holder[key] = without(holder[key], mine)
     done['cut'] = [{k: i[k] for k in ('where', 'sentence', 'problem')} for i in found if i['sure']]
     done['unsure'] = [{k: i[k] for k in ('where', 'sentence', 'problem')} for i in found if not i['sure']]
-    fill(result, bundle, charts)
+    fill(result, bundle, charts, {i['where'] for i in done['cut']})
     told = {a['role']: a for a in result['airports']}
     for gap in left_out(result, bundle):
         holder, key = (told[gap['role']], 'explanation') if gap['role'] in told else (result['study'][gap.get('study', 'surface')], 'text')
@@ -536,11 +536,13 @@ def mend(result, bundle, charts):
     return done
 
 
+LACKS = 'AIが書かなかったため、解説がありません。データと原図で確かめてください。'
 GONE = '書かれた文がデータと合わなかったため、載せていません。データと原図で確かめてください。'
 
 
-def fill(result, bundle, charts):
-    """Something from the data, or a plain word, where the last sentence of a part was taken out. Nothing is left empty that a reader expects."""
+def fill(result, bundle, charts, cut=()):
+    """Something from the data, or a plain word, where the last sentence of a part was taken out. Nothing is left empty that a reader expects. cut: the names of the parts that lost a sentence."""
+    why = lambda name: GONE if name in cut else LACKS
     from . import analysis  # here, because it builds on this module
     plain, attention = analysis.without_ai(bundle, charts), bundle['attention']
     result['summary'] = [s for s in result['summary'] if s.strip()] or plain['summary'] or [plain['headline']]
@@ -549,14 +551,14 @@ def fill(result, bundle, charts):
     for p in result['points']:
         own = [attention[i] for i in p['attention_ids'] if 0 <= i < len(attention)]
         p['title'] = p['title'].strip() or (own[0]['title'] if own else '注意点')
-        p['analysis'] = p['analysis'].strip() or ' '.join(a['detail'] for a in own) or GONE
+        p['analysis'] = p['analysis'].strip() or ' '.join(a['detail'] for a in own) or LACKS
     how = {c['id']: c for c in charts}
     for c in result['charts']:
         if not c['finding'].strip():
-            c['finding'] = GONE + (f"この図の見方: {how[c['id']]['how']}" if how.get(c['id'], {}).get('how') else '')
-    for held, key in [(a, 'explanation') for a in result['airports']] + [(v, 'text') for v in result['study'].values() if isinstance(v, dict)] + [(result['study'], 'overview')]:
-        if not held[key].strip():
-            held[key] = GONE
+            c['finding'] = why(f"図の解説 {c['id']}") + (f"この図の見方: {how[c['id']]['how']}" if how.get(c['id'], {}).get('how') else '')
+    for name, held, key, *_ in list(parts(result)):
+        if name.startswith(('空港 ', '解析 ')) and not held[key].strip():
+            held[key] = why(name)
 
 
 def answer(text, bundle, charts=(), heard=''):

@@ -64,6 +64,28 @@ def read(provider, bundle, charts, folder, work, generate, cases=()):
     return out
 
 
+def key_of(form):
+    """'id' or 'role' for a list of things that each have a name of a fixed set."""
+    held = form['items']['properties'] if form['type'] == 'array' and form['items']['type'] == 'object' else {}
+    return next((k for k in ('id', 'role') if 'enum' in held.get(k, {})), None)
+
+
+def by_name(form):
+    """The same form with a place of its own for every chart and airport. In a list a small model forgets half of the charts, or names one for ever."""
+    def named(part):
+        key = key_of(part)
+        if not key:
+            return part
+        rest = {k: v for k, v in part['items']['properties'].items() if k != key}
+        return obj(**{name: obj(**rest) for name in part['items']['properties'][key]['enum'] if name != 'none'})
+    return {**form, 'properties': {k: named(v) for k, v in form['properties'].items()}}
+
+
+def as_lists(answer, form):
+    """An answer in the form of by_name(form), in the form itself."""
+    return {k: [{key: name, **v} for name, v in answer[k].items()] if (key := key_of(part)) and isinstance(answer[k], dict) else answer[k] for k, part in form['properties'].items()}
+
+
 def told(readings):
     """What the writer gets of the readings."""
     return '図の読み取り（readings。1枚ずつ先に読んだ結果。seesは見えたもの、againstはデータと食い違ったもの、unreadは読めなかった図）:\n' + json.dumps(readings, ensure_ascii=False, separators=(',', ':')) + """

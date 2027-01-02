@@ -381,8 +381,8 @@ def strange_codes(text, bundle):
     return {c for c in set(re.findall(r'(?<![A-Z0-9])R[JO][A-Z]{2}(?![A-Z0-9])', text)) - known if c not in raw}
 
 
-def verify(result, bundle, charts):
-    """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty."""
+def verify(result, bundle, charts, first=False):
+    """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty. first: a first draft, in which a chart without a word is worth another try."""
     result = units.house_style(result)
     found = []  # all of them at once: only what is named here is written again
     for where, text in texts(result):
@@ -399,8 +399,8 @@ def verify(result, bundle, charts):
     if missing:
         found.append('重い注意点の解説がありません: ' + '、'.join(bundle['attention'][i]['title'] for i in sorted(missing)))
     shown = {c['id'] for c in charts if c['available']}
-    if shown - {c['id'] for c in result['charts']}:
-        found.append('解説のない図があります: ' + ', '.join(sorted(shown - {c['id'] for c in result['charts']})))
+    if bare := shown - {c['id'] for c in result['charts'] if c['finding'].strip() or not first}:
+        found.append('解説のない図があります: ' + ', '.join(sorted(bare)))
     told = {p['role']: p for p in result.get('places', [])}
     for role, place in point.alone(bundle):
         if role not in told or not all(told[role][k]['text'].strip() for k in point.ITEMS):
@@ -542,6 +542,14 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
         to_write = [*shown, providers.Repeated(data) if checker and not before else data]
         from . import cases as known, stages  # here, because it builds on this module
+        if provider == inhouse.NAME:
+            asked = generate
+
+            def generate(who, system, parts, shape, name, **more):
+                if name != 'briefing_document':
+                    return asked(who, system, parts, shape, name, **more)
+                answer, used = asked(who, system, parts, stages.by_name(shape), name, **more)
+                return stages.as_lists(answer, shape), used
         small, readings = lambda name: name == inhouse.NAME and quality != 'light', None
         if small(provider):
             progress('reading')
@@ -560,7 +568,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             text, model = generate(provider, SYSTEM, [*to_write, TASK + warned], form, 'briefing_document', **how)
         numbered(text['points'])
         try:
-            result, issues = verify(text, bundle, charts), []
+            result, issues = verify(text, bundle, charts, first=True), []
         except AnalysisError as exc:
             issues = [{'where': '全体', 'problem': p} for p in exc.found]
 

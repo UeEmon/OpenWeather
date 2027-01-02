@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, original, stages
+from cavok import analysis, grounding, original, stages
 from tests.samples import PLAN
 from tests.test_documents import written
 from tests.test_grounding import Document, flown, typhoon
@@ -69,6 +69,25 @@ class Stages(Document):
         study = next(p for p in sent if '"study"' in p[-1])
         self.assertIn('TAF判定', {f['type'] for f in facts(study)})  # its text speaks of the reports too
         self.assertIn('METAR', {f['type'] for f in facts(sent[-1])})
+
+    def test_every_chart_has_its_own_place_in_the_form(self):
+        form = analysis.schema(self.bundle, self.charts, [])
+        named = stages.by_name(form)
+        self.assertEqual(named['properties']['charts']['required'], [c['id'] for c in self.charts])
+        self.assertEqual(set(named['properties']['airports']['properties']), set(self.bundle['airports']))
+        self.assertEqual(named['properties']['points'], form['properties']['points'])
+        text = self.text()
+        keyed = {**text, 'charts': {c['id']: {k: c[k] for k in ('finding', 'impact')} for c in text['charts']}, 'airports': {a['role']: {k: v for k, v in a.items() if k != 'role'} for a in text['airports']}}
+        self.assertEqual(stages.as_lists(keyed, form), text)
+
+    def test_a_chart_without_a_word_is_asked_for_again(self):
+        text = self.text()
+        text['charts'][0]['finding'] = ' '
+        with self.assertRaisesRegex(analysis.AnalysisError, '解説のない図'):
+            analysis.verify(text, self.bundle, self.charts, first=True)
+        self.assertTrue(analysis.verify(text, self.bundle, self.charts))
+        grounding.mend(text, self.bundle, self.charts)
+        self.assertTrue(text['charts'][0]['finding'].startswith(grounding.LACKS))
 
     def test_an_objection_to_the_notation_alone_is_none(self):
         for problem in ('「2,000ft〜13,000ft」と書いているが、FL020〜FL130と表記すべきである。', '2,000ftと書いているが、FL020は2,000ftであるため正しい。', '高度の表記ルールに反し、9,000ft〜FL170と混在して書かれている。',
