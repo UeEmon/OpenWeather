@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import aloft, basis, charts as pictures, geo, point, providers, units
+from . import aloft, basis, charts as pictures, geo, grounding, inhouse, point, providers, units
 from .flight import ROLES, when_of
 
 SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象を解説する予報解説の補助者です。
@@ -54,6 +54,7 @@ SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象�
 - flightのspotsは、利用者が登録した地点の独自の呼称（name）と別の呼び方（aliases）、位置、経路からの距離（distance_nm、NM）。その地点を言うときは、別の呼び方ではなくnameをそのまま使う。codeがあるときは、初めて出たときに正式な名前かcodeを添える。noteは地点の説明で、今回の天気ではない。呼称がない場所に、呼称を作らない。
 - sourceに「利用者が手で入力した電文」とあるTAFとTAF判定を使うときは、手入力の予報であることを一度書く。
 - type「上空の気圧配置の計算」のtroughs・ridges・jetsは、数値予報の格子からコードが計算した位置（lineは[緯度, 経度]の並び、east_ktは東へ動く速さ、coldは寒気の南の縁を示す等温線（levelは気圧面、temp_cは温度。線の北側ほど冷たい）、strength_mは谷・尾根のはっきりさ）。
+  jet_to_routeは、ジェット気流の軸が経路のどちら側にあるかの計算である。軸が経路の南側なら、経路は軸の北側になる。図から判断せず、この値と同じ側を書く。
   alongは経路の気温と高度の12時間の変化。気象庁の解析ではないので、「数値予報の計算では」と書く。
 - type「地上天気図の解析」は、気象庁が地上天気図の元データとして発表した高気圧・低気圧・前線・等圧線の値と、その線からのコードの計算で、図から読み取った値より優先する。systemsのpressure_hpaは中心の気圧、towardは移動方向、speed_ktは速度、movingは移動の言葉、areaは海域・地域の名前、distance_nmは経路からの距離（NM）、whyは飛行に影響すると選んだ理由。
   地上天気図の解説で挙げる高気圧・低気圧・台風の中心は、このfactのsystemsとchangesにあるものだけにする。ほかの中心は飛行に影響しない遠方のものなので、図に見えても、短期予報解説資料などの文章にあっても、headline・summary・points・charts・routeなどのどこにも書かない。systemsが空なら「この飛行に影響する範囲に中心はない」と書き、前線・等圧線の間隔・変化を解説する。このfactがavailable=falseのときは、経路の近くの中心だけを書く。ただし、質問で遠方の中心を尋ねられたときは、図から分かる範囲で答えてよい。
@@ -63,6 +64,8 @@ SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象�
   gradientは経路の各地点の等圧線の傾き、narrowestは経路で等圧線の間隔が最も狭い所。interval_kmは4hPaごとの等圧線の間隔で、狭いほど気圧の傾きが大きく、風が強い。lowerは気圧の低い側の方角、geostrophic_ktとwind_fromは、その傾きに見合う、地面の摩擦が効かない高さの風（地衡風）の目安である。地上の風として書かない。地上の風は摩擦で弱まり、低圧側へ向きを変える。低気圧の周りで等圧線の曲がりが強い所では、実際の風は地衡風より弱い。METAR・TAF・上空の予報の風と比べ、違うときは地形・摩擦・時刻の差などを考える。間隔の「狭い」「広い」は経路の中での比較や実況と予想の比較として、数値を添えて書く。
   changesは、実況図から予想図（to_jst、hours時間後）までの変化で、systemsは中心、frontsは前線（passesは通過する所）、gradientは等圧線の間隔の変化。textは計算の結果を書いた文である。実況図と予想図の中心や前線の対応はコードの推定で、気象庁の発表ではないので、「対応する中心がない」を「消える」「発生する」と言い切らない。2枚の図の間に飛行時刻があるときは、飛行時刻がその間のどのあたりかをふまえ、途中の位置は目安として書く。changesのsystemsとfrontsにある中心は、挙げてよい。
   西高東低（冬型）・南高北低・気圧の谷・帯状の高気圧などの気圧配置の型は、図の等圧線と前線の並びから判断して書く。遠方の中心の値や場所は書かない。
+- type「悪天予想図と経路」は、国内悪天予想図（FBJP）の域の線・高度・強さを、コードが読み取り、経路と計画高度に照らした値である。悪天予想図の乱気流・山岳波・着氷・CBの高度と強さは、図から読まず、このareasとtextsのとおりに書く。metは飛行が通る域で、全てを乱気流か対流雲の解析に書く。
+  図の「JET ○○KT FL○○○」や軸の脇の数字は、ジェット軸の高度と風速であり、乱気流の高度ではない。ジェット軸の高度から乱気流の範囲を作らない。このtypeがないときは、域の高度を読み取れなかったので、原図で確かめるよう書く。
 - type「衛星・レーダーと経路」は、ひまわりの赤外画像とレーダーの色を、コードが経路に沿って読み取った値である。radarのsectionsは降水のある区間（on_routeがtrueなら経路にかかり、falseなら経路の30NM以内にある）、strongestは最大の強さ、share_percentは経路のうち降水のかかる割合。「1時間後の予想」は気象庁の降水ナウキャストである。
   satelliteのalongは、経路の各地点の赤外画像の明るさ（0〜100。雲頂が高く冷たいほど大きい）で、雲頂の温度や高さの値ではない。地点どうしと1時間前との比較、図の読み取りの確かめにだけ使い、この数値は文章に書かない。
   赤外画像とレーダーは、今の雲と降水を述べるだけで終わらせず、必ず飛行ルートへの影響をstudy.skyに書く（図の解説のfindingは観測の結果だけにする）。経路のどの区間（出発地からの距離か、近くの地名・海域）に、どの層の雲やどの強さの降水がかかるか。雲域と降水域がどちらへ動いているか（1時間前・1時間後との比較と、上空の風）。出発時刻と各区間を通る時刻に、かかり続けるか、離れるか、上流から新しく近づくか。巡航高度は雲頂より上か、雲の中か、雲の下か。上昇・巡航・降下のそれぞれで、視程の低下、着氷、乱気流、積乱雲を避ける必要が起こり得るか。
@@ -75,6 +78,9 @@ SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象�
 - 海域と地域は、気象庁の予報用語の名前（日本海北部・中部・西部、三陸沖、関東の東、東海道沖、四国の南、九州の西、東シナ海、千島近海、日本の東、日本のはるか東、日本の南、沿海州、中国東北区、華北、華中など）で書く。
 - type「上空の予報」のshowalter（ショワルター安定指数）は0に近いか負のとき、k_index（K指数）は大きいほど、対流雲が発達しやすい。layersのri（リチャードソン数）は、小さいほど鉛直シアーで空気が乱れやすい。
   高度の間隔が粗いので、薄い層の値ではない。inversionsは気温の逆転層、cloud_base_ftは中層雲の雲底で乱気流が起こりやすい高さ。type「空港の下層の計算」のspread_cは気温と露点の差、lifted_indexは負のとき不安定、wind_925は約2,500ftの風、inversionsは[下端ft, 上端ft, 昇温℃]。
+  wind_alongは、巡航高度の風を、経路の向きに分けた計算である。mean_tailwind_ktは経路の平均（正が追い風、負が向かい風）、sectionsは出発地からの距離の区間ごとで、kindとktが追い風・向かい風の成分、cross_fromとcross_ktが進行方向から見た横風。追い風か向かい風かを風向から自分で判断せず、この値を使う。
+- 「地上天気図の解析」の台風・熱帯低気圧のairportsは、中心から見た各空港の方角（direction）と距離（distance_nm）である。空港が台風のどちら側にあるかは、図から判断せず、この値を使う。
+- 文章は、書いたあとに値をプログラムでデータと照合し、合わない文は載せない。空港・高気圧や低気圧・飛行の時刻の値は、渡したデータのとおりに書く。
 - 名前の後に「の切り抜き」とある高層天気図は、経路の周りの拡大図である。赤紫の線が経路、水色の細い線と数字が緯度・経度（5度ごと）で、どちらも元の図にはない。
 - nearは、その場所に電文がないときの最寄りの空港。距離と地形の違いで天気が変わることを述べ、その場所の値として書かない。"""
 
@@ -144,6 +150,7 @@ CHECK_SYSTEM = """あなたは航空気象ブリーフィング資料の事実�
 - 「AIの読み取りを描いた図」の実線・範囲・丸（study.marks）が、その図の等高線・等風速線・等温線・渦度から見て、明らかにずれた所にある（谷の線が等高線の曲がりを外れているなど、おおむね2度以上）。
   指摘には印のnumberと、正しい位置の緯度・経度を書く。破線の「計算の谷」「計算の軸」などはコードが数値予報から描いたもので、指摘の対象ではない
 - 地上天気図の前線の種類・位置・元の低気圧、等圧線の間隔、実況から予想への変化が、type「地上天気図の解析」とも図とも合わない。地衡風の目安を地上の風として書いている。経路から約270NM以内にある前線や、大きな変化に触れていない
+- 国内悪天予想図の乱気流・山岳波・着氷・CBの高度・強さ・区間が、type「悪天予想図と経路」と合わない。ジェット軸の高度を乱気流の高度としている
 - 赤外画像とレーダーの解説が、経路の区間・降水の強さ・動きについて、図ともtype「衛星・レーダーと経路」とも合わない。study.skyが今の雲と降水を述べるだけで、飛行ルートへの影響を書いていない
 - 気象衛星の赤外画像の雲の層（低層・中層・高層）が、画像の濃淡とも、電文や予想図の雲の高さとも合わない。薄い高層の雲、低層の雲、霧を、赤外画像だけで言い切っている
 - 欠測・未取得・未接続を「問題なし」「発表なし」などと言い換えている
@@ -277,7 +284,7 @@ def table(value):
 
 def data_part(bundle, library_passages, charts):
     # Left out: what is drawn on the screen only, and 'lines', which says the other fields of a judgement once more.
-    facts = [{**({'basis': kind} if (kind := basis.of_fact(f)) else {}), **{k: table(v) for k, v in f.items() if k not in ('coords', 'time', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')}} for f in bundle['facts']]
+    facts = [{**({'basis': kind} if (kind := basis.of_fact(f)) else {}), **{k: table(v if k != 'decoded' else {n: x for n, x in v.items() if n != 'visib'}) for k, v in f.items() if k not in ('coords', 'time', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')}} for f in bundle['facts']]
     req = bundle['request']
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
@@ -319,7 +326,7 @@ def schema(bundle, charts, library_passages):
     ids = lambda values: {'type': 'array', 'items': {'type': 'string', 'enum': values or ['none']}}
     text = {'type': 'string'}
     facts, shown, docs = ids([f['id'] for f in bundle['facts']]), [c['id'] for c in charts if c['available']], ids([p['id'] for p in library_passages])
-    alone, close = [r for r, _ in point.alone(bundle)], [n['id'] for c in charts if c['available'] for n in c.get('near') or []]
+    alone, close = [r for r, _ in point.alone(bundle)], [n['id'] for c in charts if c['available'] for n in c.get('near') or [] if not n.get('lettered')]
     obj = lambda props: {'type': 'object', 'properties': props, 'required': list(props), 'additionalProperties': False}
     return obj({
         'headline': text, 'summary': {'type': 'array', 'items': text},
@@ -357,17 +364,28 @@ def foreign_kanji(text):
     return sorted({c for c in text if '\u3400' <= c <= '\u9fff' and (c in OLD_FORMS or not c.encode('cp932', 'ignore'))})
 
 
+def not_japanese(text):
+    """A whole sentence without any kana: the AI has slipped into English or Chinese."""
+    return len(text.strip()) > 40 and not re.search('[ぁ-んァ-ヶ]', text)
+
+
+def strange_codes(text, bundle):
+    """Airport codes in a text that are neither on this flight nor in any report."""
+    known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
+    raw = ' '.join([*(f.get('raw') or '' for f in bundle['facts']), *(' '.join((s['name'], s['code'] or '')) for s in bundle.get('spots', []))])
+    return {c for c in set(re.findall(r'(?<![A-Z0-9])R[JO][A-Z]{2}(?![A-Z0-9])', text)) - known if c not in raw}
+
+
 def verify(result, bundle, charts):
     """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty."""
     result = units.house_style(result)
-    known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
-    raw = ' '.join([*(f.get('raw') or '' for f in bundle['facts']), *(' '.join((s['name'], s['code'] or '')) for s in bundle.get('spots', []))])
     found = []  # all of them at once: only what is named here is written again
     for where, text in texts(result):
         if foreign := foreign_kanji(text):
             found.append(f'{where}に日本の字体ではない漢字があります: ' + '、'.join(foreign))
-        codes = set(re.findall(r'(?<![A-Z0-9])R[JO][A-Z]{2}(?![A-Z0-9])', text))
-        if strange := {c for c in codes - known if c not in raw}:
+        if not_japanese(text):
+            found.append(f'{where}が日本語で書かれていません: ' + text.strip()[:40])
+        if strange := strange_codes(text, bundle):
             found.append(f'{where}に対象外の空港コードがあります: ' + ', '.join(sorted(strange)))
     if not result['headline'].strip() or not result['summary'] or not result['points'] and bundle['attention']:
         found.append('要点か注意点がありません。')
@@ -394,6 +412,34 @@ def verify(result, bundle, charts):
     for p in result['points']:
         p['attention_ids'] = [i for i in p['attention_ids'] if 0 <= i < len(bundle['attention'])]
     return result
+
+
+def salvage(text, bundle, charts):
+    """A text that still breaks the rules after the last try, with only the broken parts replaced. None when half of it or more would have to go."""
+    out, lost = json.loads(json.dumps(units.house_style(text))), 0
+    good = lambda s: not (foreign_kanji(s) or not_japanese(s) or strange_codes(s, bundle))
+    for _, holder, key, *_ in list(grounding.parts(out)):
+        holder[key] = ''.join(s for s in grounding.sentences(holder[key]) if good(s)).strip()
+    for p in out.get('places', []):
+        p['overview'] = p['overview'] if good(p['overview']) else ''
+    for role, place in point.alone(bundle):
+        if not any(p['role'] == role for p in out.get('places', [])):
+            out.setdefault('places', []).append({'role': role, 'overview': '', **{k: {'text': '', 'charts': []} for k in point.ITEMS}})
+    for p in out.get('places', []):
+        for k in point.ITEMS:
+            if not good(p[k]['text']) or not p[k]['text'].strip():
+                p[k]['text'], lost = '図からは読み取れません。', lost + 1
+    out['study']['marks'] = [m for m in out['study']['marks'] if good(m['label'] + m['basis'])]
+    lost += sum(not (v['text'] if isinstance(v, dict) else v).strip() for k, v in out['study'].items() if k != 'marks')
+    shown, told = [c for c in charts if c['available']], {c['id'] for c in out['charts'] if c['finding'].strip()}
+    lost += sum(c['id'] not in told for c in shown)
+    out['charts'] += [{'id': c['id'], 'finding': '', 'impact': ''} for c in shown if c['id'] not in {t['id'] for t in out['charts']}]
+    if 2 * lost >= len(STUDY) + 1 + len(shown) + len(point.ITEMS) * len(out.get('places', [])):
+        return None
+    rules = [p for p in without_ai(bundle, charts)['points'] if p['level'] == 'warning' and not any(i in q['attention_ids'] for q in out['points'][:8] for i in p['attention_ids'])]
+    out['points'] = numbered([*rules, *out['points']] or without_ai(bundle, charts)['points'])
+    grounding.fill(out, bundle, charts)
+    return out
 
 
 def numbered(points):
@@ -482,56 +528,82 @@ def parts_to_check(bundle, charts, library_passages, result, folder, work):
             '資料の文章（document）:\n' + json.dumps(result, ensure_ascii=False, separators=(',', ':'))]
 
 
-def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard', before=None):
-    """(result, checks). before: what carried() gave, when only the parts with news are to be written. When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
+def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard', before=None, cases=()):
+    """(result, checks). cases: mistakes of before, for the organisation's own AI as the writer only. before: what carried() gave, when only the parts with news are to be written. When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
     how = providers.writing(provider, quality)
     form, checks, result, compact = schema(bundle, charts, library_passages), [], None, lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))
     with tempfile.TemporaryDirectory() as work:
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
         to_write = [*shown, providers.Repeated(data) if checker and not before else data]
+        from . import cases as known, stages  # here, because it builds on this module
+        small, readings = lambda name: name == inhouse.NAME and quality != 'light', None
+        if small(provider):
+            progress('reading')
+            readings = stages.read(provider, bundle, charts if not before else [c for c in charts if c['id'] in before[1]['changed_charts']], folder, Path(work), generate, cases)
+            data += '\n\n' + stages.told(readings)
+            to_write = [*shown, data]
+        cases = cases if provider == inhouse.NAME else []
+        warned = known.told(cases)
         progress('analysing')
         if before:
             previous, news = before
             fresh = chart_parts([c for c in charts if c['id'] in news['changed_charts']], folder, Path(work))
-            change, model = generate(provider, SYSTEM, [*fresh, data, UPDATE + PATCH + '\n' + compact({'previous': previous, 'news': news})], form, 'briefing_document', **how)
+            change, model = generate(provider, SYSTEM, [*fresh, data, UPDATE + PATCH + warned + '\n' + compact({'previous': previous, 'news': news})], form, 'briefing_document', **how)
             text = merge(previous, change)
         else:
-            text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document', **how)
+            text, model = generate(provider, SYSTEM, [*to_write, TASK + warned], form, 'briefing_document', **how)
         numbered(text['points'])
         try:
             result, issues = verify(text, bundle, charts), []
         except AnalysisError as exc:
             issues = [{'where': '全体', 'problem': p} for p in exc.found]
+
+        def compared(doubts):
+            """The doubts of the check with what the data itself contradicts. What is only unsure is no reason of its own to pay for writing again."""
+            found = grounding.issues(result, bundle, charts) if result else []
+            return doubts + grounding.asked([i for i in found if i['sure'] or doubts or provider == inhouse.NAME or any(j['sure'] for j in found)][:20])
         to_check, drawn_on = None, None
 
         def check():
             nonlocal to_check, drawn_on
             progress('checking')
             drawn = drawn_marks(charts, bundle, result, folder, Path(work))
+            if small(checker):
+                doubts, check_model, lost = stages.check(checker, bundle, charts, library_passages, result, folder, Path(work), drawn, generate)
+                gaps = [{'where': name, 'problem': 'この部分は、AIが答えなかったため、確認できていません。'} for name in lost]
+                checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts + gaps, 'issues': (doubts[:20] + gaps)})
+                return doubts[:20]
             if to_check is None or not set(drawn_on) <= set(drawn):  # a close-up is shown once, with its marks when it has any
                 to_check, drawn_on = [*(chart_parts(charts, folder, Path(work), drawn) if drawn else shown), providers.Repeated(data)], drawn
             found, check_model = generate(checker, CHECK_SYSTEM, [*to_check, *marked_parts(charts, drawn, result['study']['marks'], Path(work)), '資料の文章（document）:\n' + compact(result)], CHECK_SCHEMA, 'fact_check', **providers.checking(checker))
             doubts = [i for i in found['issues'] if i['problem'].strip()][:20]
             checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts, 'issues': doubts})
             return doubts
-        if result and checker:
-            issues = check()
-        for _ in range(providers.QUALITY[quality].get('revisions', 1)):
+        if result:
+            issues = compared(check() if checker else [])
+        rounds = providers.QUALITY[quality].get('revisions', 1)
+        for _ in range(rounds + (small(provider) and not result)):  # a round for a broken rule must not use up the one for what the check finds
             if not issues:
                 break
             progress('revising')
-            previous = result or text
+            previous, joined = result or text, None
             change, model = generate(provider, SYSTEM, [*to_write, REVISE + PATCH + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document', **how)
             try:
-                result = verify(merge(previous, change), bundle, charts)
+                joined = merge(previous, change)
+                result = verify(joined, bundle, charts)
             except AnalysisError as exc:
-                if not result:
+                if result:
+                    logging.warning('revision not used: %s', exc)  # the text before it kept the rules; its open doubts are shown
+                    break
+                saved = salvage(joined, bundle, charts)
+                if not saved:
                     raise
-                logging.warning('revision not used: %s', exc)  # the text before it kept the rules; its open doubts are shown
-                break
-            issues = check() if checker else []
-        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model}
+                logging.warning('only the parts that kept the rules are used: %s', exc)
+                result = verify(saved, bundle, charts)
+            issues = compared(check() if checker else [])
+        values = grounding.mend(result, bundle, charts)
+        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values, **({'readings': readings} if readings else {}), **({'cases': len(cases)} if cases else {})}
     return result, checks
 
 

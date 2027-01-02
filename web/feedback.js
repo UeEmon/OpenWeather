@@ -4,6 +4,7 @@ header('/feedback');
 const form = $('#report'), list = $('#list'), from = new URLSearchParams(location.search).get('from') || '';
 const ASK = {fault: ['どうしたら、どうなりましたか', '例 往復の計画で復路の高度を変えて「資料を作る」を押すと、前の高度のままになる'], wish: ['どう変わるとよいですか', '例 飛行予定を日付ごとに並べたい']};
 const screen = `${/^\/(?!\/)/.test(from) ? '開いていた画面 ' + from.slice(0, 150) + '　' : ''}${navigator.userAgent}　${innerWidth}×${innerHeight}`.slice(0, 500);
+let cases = null;  // the part of an administrator where the organisation's own AI is in use
 let data, items = [], kind = '', state = 'open';
 
 function ask() {
@@ -43,7 +44,7 @@ function entry(f) {
     f.document && (f.open_document ? el('p', {}, el('a', {href: 'document.html?id=' + f.document}, '資料を開く')) : el('p', {class: 'muted'}, '資料は消えています。')),
     !data.admin && f.reply && el('div', {class: 'notice'}, el('b', {}, '管理者から'), el('p', {class: 'words'}, f.reply)),
     data.admin ? el('details', {}, el('summary', {}, f.reply ? '対応と返事を直す' : '対応と返事を書く'), el('div', {class: 'stack'}, el('label', {}, '対応の状況', states), el('label', {}, '返事（送った人の画面に出ます。任意）', reply),
-      el('div', {class: 'row'}, el('button', {type: 'button', class: 'button', onclick: () => act('state', {state: states.value, reply: reply.value})}, '保存'), drop))) : el('div', {class: 'row'}, drop), said);
+      el('div', {class: 'row'}, el('button', {type: 'button', class: 'button', onclick: () => act('state', {state: states.value, reply: reply.value})}, '保存'), cases && f.verdict === 'bad' && el('button', {type: 'button', class: 'button plain', onclick: () => cases.from(f)}, '訂正事例にする'), drop))) : el('div', {class: 'row'}, drop), said);
 }
 
 function show() {
@@ -64,4 +65,8 @@ function take(fresh) {
     pick('状況', state, [['open', '未完了（未対応と対応中）'], ...Object.entries(data.states), ['', '全て']], v => { state = v; }));
   show();
 }
-api('feedback').then(fresh => { if (!fresh.admin) state = ''; take(fresh); }).catch(error => list.replaceChildren(el('li', {}, failure(error))));
+api('feedback').then(async fresh => {
+  if (!fresh.admin) state = '';
+  else { const part = await import('./cases.js'); if (await part.ready) cases = part; }
+  take(fresh);
+}).catch(error => list.replaceChildren(el('li', {}, failure(error))));

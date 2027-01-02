@@ -1,4 +1,5 @@
 """The edition on the premises: the switch between the AIs, the organisation's own server, and people without mail."""
+import contextlib
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from cavok import documents, edition, forecaster, guides, inhouse, providers, schedule, spending, trial, voicevox
@@ -138,6 +140,40 @@ class Asking(Case):
         inhouse.save({'url': 'http://127.0.0.1:9/v1'})
         with self.assertRaisesRegex(inhouse.Failed, 'つながりません'):
             providers.generate_json('inhouse', '', ['x'], SCHEMA)
+
+    def test_an_answer_that_goes_in_circles_is_stopped_early(self):
+        self.assertTrue(all(inhouse.circles('{"text": "' + s * 900) for s in ('あ', ' ', '\n\t', '予想されています。風が強く、', 'x' * 150 + 'y')))
+        long = json.dumps([{'id': f'chart:{n}', 'text': f'{n * 37 % 101}ktの風が吹きます。'} for n in range(200)], ensure_ascii=False)
+        self.assertFalse(any(inhouse.circles(long[:n]) for n in range(0, len(long), 50)))
+        good = json.dumps({'ok': True, 'note': 'てすと'}, ensure_ascii=False)
+        for bad, tries, words in ((2, [None, .3, .6], None), (3, [None, .3, .6], '繰り返して')):
+            answers = iter([['{"ok": true, "note": "', *['風が強く、'] * 2000]] * bad + [[good]])
+
+            def chunks(**asked):
+                pieces = next(answers)
+                seen.append((asked.get('presence_penalty'), taken := []))
+                for n, p in enumerate([*pieces, None]):
+                    taken.append(n)
+                    yield SimpleNamespace(usage=None, choices=[SimpleNamespace(finish_reason=None if p else 'stop', delta=SimpleNamespace(content=p))])
+            seen, link = [], mock.MagicMock()
+            link.__enter__.return_value.chat.completions.create.side_effect = lambda **asked: contextlib.nullcontext(chunks(**asked))
+            with mock.patch.object(inhouse, 'client', return_value=link):
+                if words:
+                    with self.assertRaisesRegex(inhouse.Failed, words):
+                        providers.generate_json('inhouse', '', ['x'], SCHEMA)
+                else:
+                    self.assertTrue(providers.generate_json('inhouse', '', ['x'], SCHEMA)[0]['ok'])
+            self.assertEqual([p for p, _ in seen], tries)
+            self.assertLess(len(seen[0][1]), 300)  # of 2,000 pieces
+
+    def test_the_model_is_told_the_names_and_their_order(self):
+        # A server may hold the model to a schema it never showed it; the model then writes spaces where it believes the object is complete.
+        shape = {'type': 'object', 'properties': {'rows': {'type': 'array', 'items': SCHEMA}, 'kind': {'type': 'string', 'enum': ['a', 'b']}, 'n': {'type': 'integer'}}}
+        self.assertEqual(inhouse.outline(shape), '{"rows": [{"ok": true/false, "note": "…"}, …], "kind": "…", "n": 0}')
+        providers.generate_json('inhouse', 'rules', ['x'], SCHEMA)
+        self.assertRegex(self.fake.requests[-1][1]['messages'][0]['content'], '(?s)^rules.*{"ok": true/false, "note": "…"}$')
+        list(providers.stream_text('inhouse', 'rules', ['x']))
+        self.assertEqual(self.fake.requests[-1][1]['messages'][0]['content'], 'rules')
 
     def test_an_answer_of_another_shape_is_refused(self):
         self.assertTrue(inhouse.fits({'ok': True, 'note': ''}, SCHEMA))

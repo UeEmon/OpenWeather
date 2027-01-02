@@ -157,7 +157,8 @@ def pattern_fact(route, etd, eta, get=None, fid='pattern'):
         if None not in now.values():
             along.append({'fraction': f, 'lat': round(lat, 1), 'lon': round(lon, 1), 't500_c': round(now['t5']), 't500_change_12h': round(now['t5'] - before['t5'], 1),
                           't850_c': round(now['t8']), 't850_change_12h': round(now['t8'] - before['t8'], 1), 'z500_change_12h_m': round(now['z'] - before['z'])})
-    return {**fact, 'available': True, 'times': found, 'along': along}
+    from . import overhead  # here, because it builds on this module
+    return {**fact, 'available': True, 'times': found, 'along': along, 'jet_to_route': {'time_jst': found[-1]['time_jst'], 'text': overhead.jet(found[-1]['jets'], geo.densify(route, 50))}}
 
 
 def ground_fact(airports, get=None):

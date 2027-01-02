@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, inhouse, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, hazard, inhouse, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -26,7 +26,7 @@ QUEUE_MAX = 3
 FRESH_SECONDS = 120  # nothing older than this goes into a new document when the provider can be reached
 DOCUMENT_ID = re.compile(r'^[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$')
 FILE_NAME = re.compile(r'^[A-Za-z0-9-]+\.png$')
-STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'analysing': '図と電文を解析',
+STEPS = {'queued': '順番待ち', 'collecting': '実況・予報を整理', 'charts': '気象図を取得', 'grounding': '参考資料を検索', 'reading': '図を1枚ずつ読み取り', 'analysing': '図と電文を解析',
          'checking': '別のAIが事実確認', 'revising': '指摘を直す', 'done': '完成', 'failed': '失敗'}
 VIDEO_STEPS = {'queued': '順番待ち', 'writing': '原稿を作成', 'speaking': '音声を作成', 'rendering': '図を作成', 'encoding': '動画に仕上げ', 'done': '完成', 'failed': '失敗'}
 
@@ -160,10 +160,11 @@ class Jobs(queue.Queue):
 
 
 class Documents:
-    def __init__(self, root, store, library, names=None, book=None, sponsors=None, said=None):
+    def __init__(self, root, store, library, names=None, book=None, sponsors=None, said=None, cases=None):
         self.sponsors, self.purse = sponsors, threading.RLock()
         self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
         self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
+        self.cases = cases
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
         self.readings = said or readings.Readings(library)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -223,10 +224,11 @@ class Documents:
         return typed.Own(self.store, self.status(did).get('owner') or providers.FIRST)
 
     def read(self, did):
+        from . import original  # here, because it builds on this module
         folder = self.folder(did)
         if not folder:
             return None
-        return {**self.status(did), 'document': read_json(folder / 'document.json'), 'chat': read_json(folder / 'chat.json') or []}
+        return {**self.status(did), 'document': read_json(folder / 'document.json'), 'chat': read_json(folder / 'chat.json') or [], 'originals': original.overview(folder)}
 
     def file(self, did, name):
         folder = self.folder(did)
@@ -392,8 +394,9 @@ class Documents:
         self.status(did, step='charts', progress=[0, 0])
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
-        points = point.facts(bundle, found)
-        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in [sky.fact(bundle, found)] if f]
+        points, areas = point.facts(bundle, found), hazard.fact(bundle, found)
+        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in (sky.fact(bundle, found), areas) if f]
+        bundle['attention'] = sorted([*bundle['attention'], *hazard.points(areas)], key=lambda p: flight.ORDER[p['level']])
         bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle), warnings=bundle['navwarns'])
         mapsvg.to_png(svg, folder / 'route.png')
@@ -460,7 +463,7 @@ class Documents:
         if writer != 'none':
             try:
                 with providers.unhurried(spare):
-                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before)
+                    result, checks = analysis.analyse(writer, None if checker == 'none' else checker, bundle, found, passages, folder, lambda step: self.status(did, step=step), quality=quality, before=before, cases=self.cases.for_ai(writer, bundle, found) if self.cases else [])
                 if before:
                     notices.append('前の資料のあとに変わったデータと図に合わせて、関係する所だけを書き直しました。ほかの文章は前の資料と同じです。')
             except batches.Late:
