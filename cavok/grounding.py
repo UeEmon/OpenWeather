@@ -478,10 +478,10 @@ def left_out(result, bundle):
 
 
 def unmet(result, bundle, whole):
-    """The areas of the significant weather chart that the flight passes and no sentence gives the heights of."""
+    """The areas of the significant weather chart that the flight passes and no sentence gives the heights of, or no text that does names the thunderstorms in."""
     texts = [*whole, (result['route'] or {}).get('explanation', ''), *(v['text'] for v in result['study'].values() if isinstance(v, dict)), *(c[k] for c in result['charts'] for k in ('finding', 'impact'))]
     there = lambda level: rf'(?:(?:FL ?|(?:[〜～/-]|から) ?)0*{level}(?!\d)|(?<![\d,]){level * 100:,} ?(?:ft|〜|～|から))'
-    said = lambda m: any(re.search(there(m['base']), s) and re.search(there(m['top']), s) for t in texts for s in sentences(t))
+    said = lambda m: any(re.search(there(m['base']), s) and re.search(there(m['top']), s) for t in texts if '雷電' not in m['what'] or '雷' in t for s in sentences(t))
     fact = next((f for f in bundle['facts'] if f['id'] == 'hazard'), {})
     return [{'role': None, 'study': 'convection' if m['kind'] == 'cb' else 'turbulence', 'what': f"{m['way']}経路の{m['what']}の予想域", 'text': m['text']} for m in fact.get('met', []) if not said(m)]
 
