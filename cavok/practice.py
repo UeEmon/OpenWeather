@@ -115,8 +115,8 @@ def texts(value):
             yield from texts(v)
 
 
-def overview(documents):
-    """For the administrator's screen. Call it inside providers.paid_by."""
-    made = [{'id': s['id'], 'request': s['request'], 'step': s['step'], 'label': s.get('label'), 'review': (s.get('review') or {}).get('step'),
+def overview(documents, problems=()):
+    """For the administrator's screen. problems: the ids of those kept for measuring. Call it inside providers.paid_by."""
+    made = [{'id': s['id'], 'request': s['request'], 'step': s['step'], 'problem': s['id'] in problems, 'label': s.get('label'), 'review': (s.get('review') or {}).get('step'),
              'issues': [i.get('verdict') for i in (s.get('review') or {}).get('issues', [])]} for s in documents if s.get('practice')]
     return {'usable': usable(), 'reviewers': [{'name': k, 'label': providers.LABELS[k], 'model': providers.MODELS[k]} for k in reviewers()], 'documents': made}

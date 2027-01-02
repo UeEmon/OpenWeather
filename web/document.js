@@ -396,7 +396,7 @@ function originals(items) {
 function reviewBox(status) {
   const box = el('div', {class: 'no-print stack', id: 'review'});
   if (!status.practice || step !== 'done' || !doc.result.by) return box;
-  let others = [];
+  let others = [], problem = false;
   const judge = async (n, verdict) => { const fresh = await api(`practice/${id}/${n}`, {verdict}); show(fresh.review); };
   const objection = (x, n) => {
     const said = el('div', {'aria-live': 'polite'}), button = (name, run) => el('button', {type: 'button', class: 'button plain', onclick: async () => { try { await run(); } catch (error) { said.replaceChildren(failure(error)); } }}, name);
@@ -404,7 +404,7 @@ function reviewBox(status) {
       el('p', {class: 'words'}, el('b', {}, '指された文　'), x.quote, !x.quoted && el('span', {class: 'muted'}, '（この文は、資料にそのままの形ではありません）')), el('p', {class: 'words'}, el('b', {}, '問題　'), x.problem),
       el('p', {class: 'words'}, el('b', {}, '正しい読み方の案　'), x.right), el('p', {class: 'words'}, el('b', {}, '根拠　'), x.basis),
       el('div', {class: 'row'}, x.verdict !== 'right' && button('正しい指摘', () => judge(n, 'right')), x.verdict !== 'wrong' && button('誤った指摘', () => judge(n, 'wrong')), x.verdict && button('判定を取り消す', () => judge(n, null)),
-        x.verdict === 'right' && el('a', {class: 'button plain', href: `/feedback?practice=${id}&n=${n}`}, '訂正事例を書く')), said);
+        x.verdict === 'right' && !problem && el('a', {class: 'button plain', href: `/feedback?practice=${id}&n=${n}`}, '訂正事例を書く')), x.verdict === 'right' && problem && el('p', {class: 'muted'}, '問題集の資料なので、訂正事例にはできません。答えを見て解くことになるためです。'), said);
   };
   const show = r => {
     const busy = r?.step === 'running', said = el('div', {'aria-live': 'polite'});
@@ -420,7 +420,7 @@ function reviewBox(status) {
       r?.step === 'done' && [el('p', {}, `${r.label}（${r.model}）の指摘 ${r.issues.length}件　${clock(r.at)}`), r.issues.length > 0 && el('ul', {class: 'stack'}, r.issues.map(objection))]));
     if (busy) setTimeout(async () => { const now = await api('documents/' + id).catch(() => null); show(now ? now.review : r); }, 4000);
   };
-  api('practice').then(data => { others = data.reviewers; show(status.review); }, () => {});
+  api('practice').then(data => { others = data.reviewers; problem = data.documents.find(d => d.id === id)?.problem; show(status.review); }, () => {});
   return box;
 }
 

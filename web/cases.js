@@ -1,5 +1,6 @@
 // Correction cases: what the organisation's own AI got wrong, confirmed by an administrator, and given back to it as a warning.
 import {$, el, api, clock, failure} from './common.js';
+import {measured, measure} from './measure.js';
 
 const wanted = new URLSearchParams(location.search);
 
@@ -12,7 +13,7 @@ export const ready = api('cases').then(async data => {
   box.append(el('p', {class: 'muted'}, '部内の生成AIが間違えた読み方と、正しい読み方をためます。管理者が原図で確かめて「確認して使う」を押したものだけを、似た天気の資料を作るときの注意として、部内の生成AIに渡します。数値は伏せます。外部の生成AIには渡しません。'),
     el('div', {class: 'row'}, el('button', {type: 'button', class: 'button plain', onclick: () => edit({})}, '訂正事例を書く')), place, list);
   show(data);
-  practice();
+  practice().then(measure);
   if (wanted.get('practice')) await fromPractice(wanted.get('practice'), Number(wanted.get('n')));
   return true;
 }).catch(error => { box.hidden = false; box.append(failure(error)); return false; });
@@ -66,7 +67,7 @@ export async function from(f) {
 async function fromPractice(did, n) {
   try {
     const issue = (await api('documents/' + did)).review?.issues?.[n];
-    if (issue?.verdict !== 'right') return;
+    if (issue?.verdict !== 'right' || (await api('practice')).documents.find(d => d.id === did)?.problem) return;
     const {weather} = await api(`documents/${did}/weather`);
     edit({chart: issue.chart, kind: issue.kind, wrong: issue.quote, right: issue.right, basis: issue.basis, weather});
   } catch (error) { place.replaceChildren(failure(error)); }
@@ -85,7 +86,10 @@ async function practice() {
     data.documents.length > 0 && el('ul', {}, data.documents.map(d => {
       const count = v => d.issues.filter(x => (x || null) === v).length;
       return el('li', {}, el('a', {href: 'document.html?id=' + d.id}, `${d.request.names.departure} → ${d.request.names.arrival}　${clock(d.request.etd)}`), `　${d.step === 'done' ? '完成' : d.label}`,
-        d.review === 'running' ? '　指摘を待っています' : d.review === 'done' && `　指摘${d.issues.length}件（正しい${count('right')}・誤り${count('wrong')}・未判定${count(null)}）`);
+        d.review === 'running' ? '　指摘を待っています' : d.review === 'done' && `　指摘${d.issues.length}件（正しい${count('right')}・誤り${count('wrong')}・未判定${count(null)}）`, d.problem ? '　問題集' : d.step === 'done' && !count('right') && [' ', el('button', {type: 'button', class: 'button plain', onclick: async event => {
+          event.target.disabled = true;
+          try { measured(await api('measure/problem/' + d.id, {})); draw(await api('practice')); } catch (error) { said.replaceChildren(failure(error)); event.target.disabled = false; }
+        }}, '問題集に入れる')]);
     }))));
   try { draw(await api('practice')); } catch (error) { part.replaceChildren(failure(error)); }
 }
