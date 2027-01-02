@@ -354,11 +354,13 @@ def of_freezing(sentence, data):
 FLIGHT_LEVELS = re.compile(r'(?:FL ?(\d{2,3})|(?<![\d,])(\d{1,2},?\d{3}) ?(?:ft)?) ?(?:〜|～|から|-|~|/) ?(?:(\d{1,2},?\d{3}) ?ft|(?:FL ?)?(\d{2,3})(?![\d,]))')  # low heights stand in feet
 GRADE = '並 ?(?:〜|～|から|または|・|、) ?強|[弱並強](?!以上|い|く)'
 GRADED = re.compile(f'乱気流[（(](?:強度)?({GRADE})[）)、,]|({GRADE})の(?:晴天)?乱気流')
+CRUISE_CLEAR = re.compile('巡航高度は、?この予想域の高度の外(?:であり、?影響はありません|ですが、?CBに近いため、?影響を受けるおそれがあります)')  # as hazard.py words it; it must not hide the heights before it
 OTHER_SOURCE = re.compile('SIGMET|シグメット|下層悪天|狭域|断面|シアー|数値予報|計算|ジェット|軸|PIREP|報告|METAR|TAF|巡航|風')
 
 
 def of_hazard(sentence, data, chart=False):
     """The heights of turbulence and the like on the significant weather chart. chart: the text is about that chart, so the sentence need not name it."""
+    sentence = CRUISE_CLEAR.sub('', sentence)
     if not data.hazard or not (chart or re.search('悪天予想図|FBJP', sentence)) or not re.search('乱気流|CAT|山岳波|着氷|CB|積乱雲', sentence) or OTHER_SOURCE.search(sentence) or DENIED.search(sentence):
         return
     heights = data.hazard['heights']

@@ -303,7 +303,9 @@ def fact(bundle, charts):
             'note': '国内悪天予想図の色の線と、域に付く表示の数字、雷電の記号を、コードが読み取った値です。距離は出発地から（復路は復路の出発地から）。A、B…の文字は、経路を重ねた切り抜き図のもの。線が途切れて読めなかった域や、図にない悪天は含みません。'}
 
 
-WITHIN, OUTSIDE = '巡航高度がこの範囲に入ります', '巡航高度はこの範囲に入りません'
+WITHIN, CLEAR = '巡航高度がこの範囲に入ります', '巡航高度は、この予想域の高度の外であり、影響はありません'  # the organisation's own wording
+NEAR = '巡航高度は、この予想域の高度の外ですが、CBに近いため、影響を受けるおそれがあります'
+ABOVE_CB = 50  # flight levels over the top of a CB; a rule of thumb, for it is rough above the cloud too, and below it there are downbursts and hail
 
 
 def levels(label):
@@ -319,11 +321,19 @@ def named(labels):
     return '・'.join(l['what'] + (f"（{l['strength']}）" if l['strength'] else '') for l in labels)
 
 
-def passes(label, run, altitude, distance):
-    """In which part of the flight the heights of a label are met within this part of the route."""
+def outside(label, level, cloudy):
+    """What to say of a cruising level that is not within the heights of a label. cloudy: the label belongs to a CB."""
+    return NEAR if cloudy and level < label['top'] + ABOVE_CB else CLEAR
+
+
+def passes(labels, run, altitude, distance):
+    """In which part of the flight the heights of these labels, which are the same, are met within this part of the route."""
+    label = labels[0]
     level = altitude / 100
     ends = [words for words, near in (('上昇', run[0] < ENDS_NM), ('降下', run[1] > distance - ENDS_NM)) if near and label['base'] < level]
-    return WITHIN if label['base'] <= level <= label['top'] else f"{'・'.join(ends)}中に通る可能性があります（巡航高度はこの範囲の外）" if ends else OUTSIDE
+    if label['base'] <= level <= label['top']:
+        return WITHIN
+    return f"{'・'.join(ends)}中に通る可能性があります。" * bool(ends) + outside(label, level, any(l['what'] == 'CB' for l in labels))
 
 
 def trips(bundle):
@@ -345,8 +355,8 @@ def crossed(areas, bundle, valid):
         for area in areas if altitude else []:
             for first, last in area['ways'][n]:
                 for mine in layers(area):
-                    base, top, met = mine[0]['base'], mine[0]['top'], passes(mine[0], (first, last), altitude, total)
-                    if met == OUTSIDE:
+                    base, top, met = mine[0]['base'], mine[0]['top'], passes(mine, (first, last), altitude, total)
+                    if met in (CLEAR, NEAR):
                         continue
                     what = named(mine)
                     strong = any('強' in l['strength'] or l['what'] == 'CB' for l in mine) or met == WITHIN
@@ -368,7 +378,7 @@ def told(areas, bundle):
         for area in areas:
             for first, last in area['ways'][n]:
                 stretch = part(first, last, total)
-                heights = [f"{named(mine)}の予想域は{levels(mine[0])}" + (f'で、{passes(mine[0], (first, last), altitude, total)}' if altitude else 'です') for mine in layers(area)]
+                heights = [f"{named(mine)}の予想域は{levels(mine[0])}" + (f'で、{passes(mine, (first, last), altitude, total)}' if altitude else 'です') for mine in layers(area)]
                 said.append(f"{way}経路{stretch}は、{area['name']}{area['letter']}の内側です。" + ('。'.join(heights) + '。' if heights else f"{THUNDER}の記号があります。" * bool(area.get('thunder')) + '高度は、図の表示で確かめてください。'))
         texts += said or [f'{way}経路は、線を読み取れた乱気流域・山岳波の域・積乱雲などの囲みの内側を通りません。']
     return texts
