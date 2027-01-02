@@ -61,6 +61,10 @@ class Comparing(unittest.TestCase):
         self.assertEqual([sure for _, sure in self.found('経路では280ktの風が吹きます。-63℃の寒気があります。')], [False, False])
         self.assertEqual(self.found('ジェット気流の軸は280ktです。', reading=True), [])  # of a chart: nobody else has the value
 
+    def test_a_chart_of_an_airport_has_figures_of_its_own_but_not_for_the_scheduled_time(self):
+        sure = lambda text: [s for _, s in self.found(text, reading=True)]
+        self.assertEqual((sure('秋田の時系列予報では、風速55ktの時間帯があります。'), sure('秋田の時系列予報では、予定時刻の風速は55ktです。')), ([False], [True]))
+
     def test_a_text_about_one_airport_need_not_name_it(self):
         self.assertFalse(self.found('風は38ktの見込みです。')[0][1])
         self.assertTrue(self.found('風は38ktの見込みです。', role='arrival')[0][1])
@@ -132,7 +136,7 @@ class Document(unittest.TestCase):
         judged['temporary_changes'][0]['given'].update(wind={'dir': 300, 'speed_kt': 20, 'gust_kt': 35}, weather='TSRA')
         result = self.text(airports=[])
         done = grounding.mend(result, self.bundle, self.charts)
-        self.assertEqual([a['what'] for a in done['added']], ['秋田の突風', '秋田の雷・積乱雲', '秋田のIMCの時間帯'])
+        self.assertEqual([a['what'] for a in done['added']], ['秋田の予定時刻の予報', '秋田の突風', '秋田の雷・積乱雲', '秋田のIMCの時間帯'])
         told = result['airports'][0]
         self.assertEqual((told['role'], '35kt' in told['explanation'], '22日19:00〜23日03:00' in told['explanation']), ('arrival', True, True))
         self.assertEqual(grounding.mend(result, self.bundle, self.charts), {'cut': [], 'added': [], 'unsure': []})  # what was added is right itself
@@ -140,6 +144,14 @@ class Document(unittest.TestCase):
         result = written(storm, self.charts)
         self.assertEqual([a['what'] for a in grounding.mend(result, storm, self.charts)['added'] if '台風' in a['what']], ['台風の位置と気圧'])
         self.assertIn('965hPaの台風', result['study']['surface']['text'])
+
+    def test_the_forecast_for_the_scheduled_time_is_never_lost(self):
+        cut = [{'role': 'arrival', 'explanation': '観測はVMCです。予定時刻には風290°55ktの見込みです。', 'facts': []}]
+        result = self.text(airports=cut)
+        done = grounding.mend(result, self.bundle, self.charts)
+        self.assertEqual(len(done['cut']), 1)
+        told = next(a for a in result['airports'] if a['role'] == 'arrival')['explanation']
+        self.assertTrue('予定時刻の15:00に' in told and '8000m' in told and '55kt' not in told, told)
 
     def test_only_the_gust_itself_counts_as_told(self):
         judged = next(f for f in self.bundle['facts'] if f['id'] == 'judge:arrival')

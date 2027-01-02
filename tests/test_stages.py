@@ -66,6 +66,8 @@ class Stages(Document):
         self.assertEqual(([i['problem'] for i in found], model, lost, len(sent)), (['風速が違う', '移動の向きは北東ではなく南西です'], 'm', [], 10))
         facts = lambda parts: json.loads(next(p for p in parts if str(p).startswith('データ:\n'))[5:])['facts']
         self.assertEqual({f['type'] for f in facts(sent[0])} & {'METAR', 'NOTAM'}, set())
+        study = next(p for p in sent if '"study"' in p[-1])
+        self.assertIn('TAF判定', {f['type'] for f in facts(study)})  # its text speaks of the reports too
         self.assertIn('METAR', {f['type'] for f in facts(sent[-1])})
 
     def test_a_copied_rule_is_no_issue(self):

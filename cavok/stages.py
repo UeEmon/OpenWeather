@@ -27,7 +27,7 @@ READ_SYSTEM = """あなたは気象図の読み取り担当です。渡した図
 
 ONLY = """
 
-今回渡したのは資料の一部（{name}）と、それに関わる図とデータだけです。渡していない部分や図が足りないことは指摘しません。1文ずつ、データと図の値・場所・時刻・向きに照らしてください。"""
+今回渡したのは資料の一部（{name}）と、それに関わる図とデータだけです。資料を書いたAIは、ほかにも次の図を見ています: {others}。渡していない部分、図、データが足りないことや、それを根拠に挙げていることは指摘しません。1文ずつ、データと図の値・場所・時刻・向きに照らしてください。"""
 
 
 def obj(**fields):
@@ -72,7 +72,7 @@ def told(readings):
 
 UPPER = ('chart:upper-', 'chart:forecast-', 'chart:section', 'chart:elements', 'chart:sigwx', 'chart:low-')
 GENERAL = ('地上天気図の解析', '上空の気圧配置の計算', '衛星・レーダーと経路', 'SIGMET')
-ALOFT = (*GENERAL, '上空の予報', '空港の下層の計算', '推奨の巡航高度', '航空機からの報告')
+ALOFT = (*GENERAL, 'METAR', 'TAF', 'TAF判定', '上空の予報', '空港の下層の計算', '推奨の巡航高度', '航空機からの報告')
 
 
 def sections(result, charts):
@@ -115,7 +115,7 @@ def check(checker, bundle, charts, library_passages, result, folder, work, drawn
         done = 0
         for _ in range(RUNS):
             try:
-                answer, model = generate(checker, analysis.CHECK_SYSTEM + ONLY.format(name=name), parts, analysis.CHECK_SCHEMA, 'fact_check', **providers.checking(checker))
+                answer, model = generate(checker, analysis.CHECK_SYSTEM + ONLY.format(name=name, others='、'.join(c['id'] for c in charts if c['available'] and c not in shown) or 'なし'), parts, analysis.CHECK_SCHEMA, 'fact_check', **providers.checking(checker))
             except Exception as exc:
                 logging.warning('%s not checked: %s', name, type(exc).__name__)
                 continue

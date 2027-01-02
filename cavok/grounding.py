@@ -361,9 +361,10 @@ def examine(text, data, role=None, reading=False):
         if GENERAL.search(s):
             continue
         said = list(of_airport(s, data, role))
-        wrong = [p for check in (lambda: [] if reading else said, lambda: of_centres(s, data), lambda: of_typhoon(s, data), lambda: of_wind(s, data), lambda: of_jet(s, data), lambda: of_freezing(s, data), lambda: of_flight(s, data)) for p in check()]
+        own = reading and '予定時刻' not in s  # a chart of one airport has figures of its own, but not for the time the TAF was judged for
+        wrong = [p for check in (lambda: [] if own else said, lambda: of_centres(s, data), lambda: of_typhoon(s, data), lambda: of_wind(s, data), lambda: of_jet(s, data), lambda: of_freezing(s, data), lambda: of_flight(s, data)) for p in check()]
         out += [{'sentence': s.strip(), 'problem': p, 'sure': True} for p in dict.fromkeys(wrong)]
-        if reading and said:  # a chart of one airport has figures of its own
+        if own:
             out += [{'sentence': s.strip(), 'problem': p, 'sure': False} for p in dict.fromkeys(said)]
         if not wrong and not reading:
             out += [{'sentence': s.strip(), 'problem': p, 'sure': False} for p in dict.fromkeys(unsure(s, data))]
@@ -407,6 +408,9 @@ def left_out(result, bundle):
     out = []
     for f in bundle['facts']:
         if f['type'] == 'TAF判定' and (a := bundle['airports'].get(f['role'])):
+            when = (f.get('time_jst') or ' ').split(' ')[1]
+            if f.get('available') and f.get('at_time') and not re.search(f"予定|{when or '予定'}", told.get(f['role'], '')):
+                out.append({'role': f['role'], 'what': f"{a['name']}の予定時刻の予報", 'text': f"TAFでは、予定時刻の{when}に、" + '、または'.join(dict.fromkeys(s['text'].strip() for s in f['at_time'])) + 'の見込みです。'})
             said = ' '.join([told.get(f['role'], ''), *(t for t in whole if a['name'] in t or a['icao'] in t or SPOKEN.get(f['role'], '\0') in t)])
             out += [{'role': f['role'], 'what': f"{a['name']}の{what}", 'text': sentence} for what, there, sentence in owed(f) if not there.search(said)]
     fact = next((f for f in bundle['facts'] if f['id'] == 'pressure' and f.get('available')), None)
