@@ -26,7 +26,7 @@ WEB = Path(__file__).resolve().parent.parent / 'web'
 HOOK_LIMIT = 1024 * 1024
 JSON_LIMIT = 32768  # two ways of 60 points each
 PAGES = {'/': 'index.html', '/settings': 'settings.html', '/library': 'library.html', '/manage': 'manage.html', '/charts': 'charts.html', '/feedback': 'feedback.html', '/usage': 'usage.html', '/welcome': 'welcome.html', '/login': 'login.html', '/setup': 'login.html'}
-ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|cases(?:/.+)?|practice(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
+ADMIN = re.compile(r'/api/(ai(?:/try)?|directory(?:/try|/sso|/sso/try)?|users|library|sources/.+|users/.+|library/.+|spots(?:/.+)?|readings(?:/.+)?|cases(?:/.+)?|practice(?:/.+)?|measure(?:/.+)?|feedback/.+/state|sponsors/rate)')  # changes that touch everybody
 ACCOUNT = ('/setup', '/api/login', '/api/sso', '/api/logout', '/api/password', '/api/register', '/api/reset', '/api/finish')
 HEADERS = {'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"}
@@ -135,7 +135,9 @@ def handler(app):
                 return self.json(200, app.cases.overview())
             if path == '/api/practice' and self.user['role'] == 'admin':
                 with providers.paid_by(self.user['id']):
-                    return self.json(200, practice.overview(app.documents.list()))
+                    return self.json(200, practice.overview(app.documents.list(), {p['id'] for p in app.documents.measure.problems()}))
+            if path == '/api/measure' and self.user['role'] == 'admin':
+                return self.json(200, app.documents.measure.overview())
             if (m := re.fullmatch(r'/api/documents/([^/]+)/weather', path)) and self.user['role'] == 'admin' and self.mine(m[1]):
                 return self.json(200, {'weather': cases.weather((app.documents.read(m[1]) or {}).get('document') or {})})
             if path == '/api/feedback':
@@ -224,6 +226,20 @@ def handler(app):
                     if self.user['role'] != 'admin':
                         return self.refuse()
                     return self.json(202, app.documents.submit_trial(m[1], self.user['id']))
+                if path == '/api/measure':
+                    app.documents.measure.begin(self.user['name'], isinstance(body, dict) and body.get('cases') is True)
+                    return self.json(202, app.documents.measure.overview())
+                if m := re.fullmatch(r'/api/measure/([0-9a-f]{12})/(stop|delete)', path):
+                    app.documents.measure.act(m[1], m[2])
+                    return self.json(200, app.documents.measure.overview())
+                if m := re.fullmatch(r'/api/measure/problem/([^/]+)(/delete)?', path):
+                    if m[2]:
+                        app.documents.measure.drop(m[1])
+                    elif self.mine(m[1]):
+                        app.documents.measure.keep(app.documents.status(m[1]), app.documents.folder(m[1]))
+                    else:
+                        return self.missing()
+                    return self.json(200, app.documents.measure.overview())
                 if path == '/api/practice':
                     return self.json(202, app.documents.submit_practice(self.user['id']))
                 if (m := re.fullmatch(r'/api/practice/([^/]+)/(review|\d{1,3})', path)) and self.mine(m[1]):

@@ -165,6 +165,8 @@ class Documents:
         self.book = book or spending.Spending(Path(root).parent / 'spending.sqlite3')
         self.waiting = {}  # {document id: batches.Patience} of those that wait for a cheaper answer
         self.cases = cases
+        from .measure import Measure  # here, because it builds on this module
+        self.measure = Measure(Path(root).parent / 'problems', cases)
         self.root, self.store, self.library, self.spots = Path(root), store, library, names or spots.Spots(library)
         self.readings = said or readings.Readings(library)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -585,6 +587,10 @@ class Documents:
             try:
                 kind, did, wanted = self.jobs.get(timeout=1)
             except queue.Empty:
+                try:
+                    self.measure.step(lambda: stop.is_set() or not self.jobs.empty())
+                except Exception:
+                    logging.exception('measuring failed')
                 continue
             try:
                 status = self.status(did)
