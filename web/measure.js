@@ -18,7 +18,7 @@ const flight = id => names[id] ? `${names[id].names.departure} → ${names[id].n
 
 function lines(r) {
   return el('li', {}, el('b', {}, flight(r.id)), `　${r.seconds}秒`, !r.ok ? el('p', {}, `解説を作れませんでした。${r.error}`) : [
-    el('p', {}, `誤って書いた文 ${r.cut.length}　書き漏らし ${r.added.length}　わざと入れた誤りの発見 ${r.found}/${r.planted}`),
+    el('p', {}, `解説のない図と項目 ${r.bare?.length || 0}　誤って書いた文 ${r.cut.length}　書き漏らし ${r.added.length}　わざと入れた誤りの発見 ${r.found}/${r.planted}`),
     r.cut.length > 0 && el('ul', {}, r.cut.map(t => el('li', {}, t))), r.added.length > 0 && el('p', {class: 'muted'}, '書き漏らし: ' + r.added.join('、'))]);
 }
 
@@ -33,9 +33,9 @@ function run(r) {
 }
 
 // The runs under each other, so that they can be compared.
-const HEADS = ['試験', '解説を作れた', '誤って書いた文', '書き漏らし', '入れた誤りの発見', 'そのほかの指摘', '1件の時間'];
+const HEADS = ['試験', '解説を作れた', '解説のない図と項目', '誤って書いた文', '書き漏らし', '入れた誤りの発見', 'そのほかの指摘', '1件の時間'];
 function compared(runs) {
-  const cells = r => [`${clock(r.at)} ${r.settings.model}（事例${r.cases ? 'あり' : 'なし'}）`, `${r.sum.written}/${r.sum.of}件`, r.sum.cut, r.sum.added, `${r.sum.found}/${r.sum.planted}`, r.sum.other, `${r.sum.seconds}秒`];
+  const cells = r => [`${clock(r.at)} ${r.settings.model}（事例${r.cases ? 'あり' : 'なし'}）`, `${r.sum.written}/${r.sum.of}件`, r.sum.bare, r.sum.cut, r.sum.added, `${r.sum.found}/${r.sum.planted}`, r.sum.other, `${r.sum.seconds}秒`];
   return el('div', {class: 'scroll'}, el('table', {}, el('thead', {}, el('tr', {}, HEADS.map(h => el('th', {scope: 'col'}, h)))), el('tbody', {}, runs.map(r => el('tr', {}, cells(r).map(v => el('td', {}, String(v))))))));
 }
 

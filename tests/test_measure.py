@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cavok import analysis, cases, inhouse, measure, providers, stages, trial
+from cavok import analysis, cases, grounding, inhouse, measure, providers, stages, trial
 from cavok.documents import write_json
 from tests.test_practice import ONPREM, made
 from tests.test_users import ANN, Site
@@ -77,11 +77,13 @@ class Running(unittest.TestCase):
 
     def test_what_is_counted(self):
         values = {'cut': [{'sentence': '誤り', 'problem': '違う'}], 'added': [{'what': '突風', 'text': 'x'}], 'unsure': []}
+        text = {'by': {'values': values}, 'headline': 'x', 'summary': [], 'points': [], 'charts': [{'id': 'chart:a', 'finding': grounding.LACKS, 'impact': ''}], 'airports': [], 'study': {'overview': 'x'}, 'route': {'explanation': 'x'}}
         planted = [{'kind': '風速', 'where': '経路', 'right': 'x', 'wrong': 'x', 'values': ['20', '65']}, {'kind': '気圧', 'where': '経路', 'right': 'x', 'wrong': 'x', 'values': ['1000', '978']}]
-        with mock.patch.object(analysis, 'analyse', return_value=({'by': {'values': values}}, [{'issues': [{}]}])), mock.patch.object(trial, 'plant', return_value=({}, planted)), \
+        with mock.patch.object(analysis, 'analyse', return_value=(text, [{'issues': [{}]}])), mock.patch.object(trial, 'plant', return_value=({}, planted)), \
                 mock.patch.object(analysis, 'drawn_marks', return_value={}), mock.patch.object(measure.grounding, 'issues', return_value=[]), \
                 mock.patch.object(stages, 'check', return_value=([{'where': '経路', 'problem': '65ktは20ktの誤り'}, {'where': '経路', 'problem': '別のこと'}], 'm', [])):
             row = measure.solve(made(), None)
+        self.assertEqual(row['bare'], ['図の解説 chart:a'])
         self.assertEqual((row['ok'], row['cut'], row['added'], row['doubts'], row['planted'], row['found'], row['other']), (True, ['誤り（違う）'], ['突風'], 1, 2, 1, 1))
         with mock.patch.object(analysis, 'analyse', side_effect=analysis.AnalysisError('だめ')):
             self.assertFalse(measure.solve(made(), None)['ok'])

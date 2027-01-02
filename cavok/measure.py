@@ -26,9 +26,10 @@ class GaveWay(BaseException):
 
 
 def count(result):
-    """What the program found in one text: sentences it took out, and things it had to add."""
+    """What the program found in one text: parts left without an explanation, sentences it took out, and things it had to add."""
     values = result['by']['values']
-    return {'cut': [f"{v['sentence']}（{v['problem']}）" for v in values['cut']], 'added': [v['what'] for v in values['added']]}
+    bare = [name for name, held, key, *_ in grounding.parts(result) if held[key].startswith((grounding.LACKS, grounding.GONE))]
+    return {'bare': bare, 'cut': [f"{v['sentence']}（{v['problem']}）" for v in values['cut']], 'added': [v['what'] for v in values['added']]}
 
 
 def solve(document, folder, known=(), generate=providers.generate_json):
@@ -191,5 +192,5 @@ class Measure:
 
 def total(rows):
     good = [r for r in rows if r['ok']]
-    add = lambda key: sum(len(r[key]) if isinstance(r[key], list) else r[key] for r in good)
-    return {'written': len(good), 'of': len(rows), **{k: add(k) for k in ('cut', 'added', 'doubts', 'planted', 'found', 'other')}, 'seconds': round(sum(r['seconds'] for r in rows) / len(rows)) if rows else 0}
+    add = lambda key: sum(len(v) if isinstance(v := r.get(key, 0), list) else v for r in good)
+    return {'written': len(good), 'of': len(rows), **{k: add(k) for k in ('bare', 'cut', 'added', 'doubts', 'planted', 'found', 'other')}, 'seconds': round(sum(r['seconds'] for r in rows) / len(rows)) if rows else 0}

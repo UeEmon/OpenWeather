@@ -134,7 +134,7 @@ class Document(unittest.TestCase):
         done = grounding.mend(result, self.bundle, self.charts)
         self.assertEqual((result['summary'], len(done['cut'])), (['羽田はVMCです。'], 4))
         self.assertTrue(result['headline'] and '95kt' not in result['headline'])
-        self.assertIn('載せていません', result['study']['surface']['text'])
+        self.assertEqual(result['study']['surface']['text'], grounding.GONE)
         self.assertTrue(analysis.verify(result, self.bundle, self.charts))
 
     def test_what_a_reader_has_to_know_is_added(self):
