@@ -32,6 +32,16 @@ class Stages(Document):
         self.assertEqual(([s['value'] for s in found['sees']], [s['value'] for s in found['against']], len(found['unread'])), (['1004hPaの低気圧'], ['980hPaの低気圧'], 2))
         self.assertIn('1004hPa', found['against'][0]['data'])
 
+    def test_what_a_model_repeats_about_a_chart_is_taken_once(self):
+        sight = lambda value, place='': {'kind': 'その他', 'place': place, 'value': value, 'certain': 'はっきり'}
+
+        def generate(provider, system, parts, schema, name, **how):
+            ids = schema['properties']['charts']['items']['properties']['id']['enum']
+            return {'charts': [{'id': ids[0], 'sees': [sight('雲域'), sight(' ')]}] * 3 + [{'id': ids[0], 'sees': [sight(f'雲域{n}') for n in range(20)]}]}, 'm'
+        found = stages.read('inhouse', self.bundle, self.charts[:1], self.folder, self.folder, generate)
+        values = [s['value'] for s in found['sees']]
+        self.assertEqual((len(values), len(set(values))), (stages.MOST, stages.MOST))
+
     def test_every_text_is_in_one_part_of_the_check(self):
         result = self.text()
         parts = stages.sections(result, self.charts)
@@ -57,6 +67,11 @@ class Stages(Document):
         facts = lambda parts: json.loads(next(p for p in parts if str(p).startswith('データ:\n'))[5:])['facts']
         self.assertEqual({f['type'] for f in facts(sent[0])} & {'METAR', 'NOTAM'}, set())
         self.assertIn('METAR', {f['type'] for f in facts(sent[-1])})
+
+    def test_a_copied_rule_is_no_issue(self):
+        rule = {'where': '図 a', 'problem': 'データや図と食い違う（時刻と風速）'}
+        real = {'where': '図 a', 'problem': 'データや図と食い違う。風速は18ktです'}
+        self.assertEqual(stages.united([rule, real]), [real])
 
     def test_a_part_without_an_answer_is_not_called_checked(self):
         def generate(provider, system, *rest, **how):

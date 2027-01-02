@@ -236,6 +236,12 @@ def jst(iso):
     return taf.label(epoch(iso)) if iso else None
 
 
+def seen(item):
+    """The visibility in metres, because the provider gives statute miles: its 6+ is 10 km or more, not 6 km."""
+    found = taf.elements(item).get('visibility')
+    return {'visibility': f"{found['metres']:,}m" + ('以上' if found['or_more'] else '')} if found else {}
+
+
 def metar_fact(code, data):
     item = ((data or {}).get('latest') or {}).get(code)
     fact = {'id': f'metar:{code}', 'type': 'METAR', 'station': code}
@@ -243,7 +249,7 @@ def metar_fact(code, data):
         return {**fact, 'available': False, 'raw': None, 'note': '実況を取得できていません。' if data is None else '過去2時間の報告がありません（補完しません）。'}
     keys = ('wdir', 'wspd', 'wgst', 'visib', 'wxString', 'clouds', 'temp', 'dewp', 'altim')
     return {**fact, 'available': True, 'raw': item['rawOb'], 'time_jst': jst(item['obsTimeIso']), 'stale': data.get('stale', False),
-            'decoded': {**{k: item[k] for k in keys if item.get(k) not in (None, '')}, 'category': taf.observed(item)}}
+            'decoded': {**{k: item[k] for k in keys if item.get(k) not in (None, '')}, **seen(item), 'category': taf.observed(item)}}
 
 
 def taf_facts(role, code, when, data):

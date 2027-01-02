@@ -1,5 +1,6 @@
 """The figures of an AI's text against the data: what is wrong is found, what is right or cannot be judged is left alone."""
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,22 @@ class Comparing(unittest.TestCase):
         self.assertIn('向かい風', said('FL240では追い風となる見込みです。')[0])
         self.assertIn('90kt', said('向かい風の成分は90ktです。')[0])
 
+    def test_the_jet_and_the_freezing_level_as_the_model_has_them(self):
+        bundle = copy.deepcopy(self.bundle)
+        next(f for f in bundle['facts'] if f['id'] == 'pattern')['jet_to_route'] = {'time_jst': 'x', 'text': '300hPaのジェット気流の軸は、最大約190ktで、経路の南側、約110NMにある見込みです。'}
+        for p in next(f for f in bundle['facts'] if f['id'] == 'upper')['points']:
+            p['freezing_ft'] = 2000
+        data = grounding.Data(bundle)
+        said = lambda text: [i['problem'] for i in grounding.examine(text, data)]
+        for text in ('ジェット気流の軸は経路の南側にあります。', '経路はジェット軸の北側を通ります。', '0℃の高度は約2,000ftです。', '経路の0℃線は1,500ftから3,000ftです。'):
+            self.assertEqual(said(text), [], text)
+        for text in ('ジェット気流の軸は経路の北側に位置しています。', '飛行経路はジェット軸の南側を通ります。', '0℃線は10,000ft付近にあります。'):
+            self.assertEqual(len(said(text)), 1, text)
+
+    def test_ten_kilometres_are_not_given_to_the_ai_as_six(self):
+        decoded = json.loads(analysis.data_part(self.bundle, [], []))['facts'][0]['decoded']
+        self.assertEqual((decoded['visibility'], 'visib' in decoded), ('10,000m以上', False))
+
     def test_airports_as_seen_from_a_typhoon(self):
         bundle = flown(typhoon())
         centre = next(f for f in bundle['facts'] if f['id'] == 'pressure')['charts'][0]['systems'][0]
@@ -123,6 +140,13 @@ class Document(unittest.TestCase):
         result = written(storm, self.charts)
         self.assertEqual([a['what'] for a in grounding.mend(result, storm, self.charts)['added'] if '台風' in a['what']], ['台風の位置と気圧'])
         self.assertIn('965hPaの台風', result['study']['surface']['text'])
+
+    def test_only_the_gust_itself_counts_as_told(self):
+        judged = next(f for f in self.bundle['facts'] if f['id'] == 'judge:arrival')
+        judged['temporary_changes'][0]['given'].update(wind={'dir': 300, 'speed_kt': 20, 'gust_kt': 35})
+        for words, missing in (('一時的に最大35ktの風が吹く見込みです。', False), ('上空では最大110ktの西風が吹きます。', True)):
+            result = self.text(airports=[], summary=['秋田では、' + words])
+            self.assertEqual('秋田の突風' in [o['what'] for o in grounding.left_out(result, self.bundle)], missing, words)
 
     def analyse(self, texts, provider='claude', checker=None):
         calls, texts = [], iter(texts)

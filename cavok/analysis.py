@@ -54,6 +54,7 @@ SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象�
 - flightのspotsは、利用者が登録した地点の独自の呼称（name）と別の呼び方（aliases）、位置、経路からの距離（distance_nm、NM）。その地点を言うときは、別の呼び方ではなくnameをそのまま使う。codeがあるときは、初めて出たときに正式な名前かcodeを添える。noteは地点の説明で、今回の天気ではない。呼称がない場所に、呼称を作らない。
 - sourceに「利用者が手で入力した電文」とあるTAFとTAF判定を使うときは、手入力の予報であることを一度書く。
 - type「上空の気圧配置の計算」のtroughs・ridges・jetsは、数値予報の格子からコードが計算した位置（lineは[緯度, 経度]の並び、east_ktは東へ動く速さ、coldは寒気の南の縁を示す等温線（levelは気圧面、temp_cは温度。線の北側ほど冷たい）、strength_mは谷・尾根のはっきりさ）。
+  jet_to_routeは、ジェット気流の軸が経路のどちら側にあるかの計算である。軸が経路の南側なら、経路は軸の北側になる。図から判断せず、この値と同じ側を書く。
   alongは経路の気温と高度の12時間の変化。気象庁の解析ではないので、「数値予報の計算では」と書く。
 - type「地上天気図の解析」は、気象庁が地上天気図の元データとして発表した高気圧・低気圧・前線・等圧線の値と、その線からのコードの計算で、図から読み取った値より優先する。systemsのpressure_hpaは中心の気圧、towardは移動方向、speed_ktは速度、movingは移動の言葉、areaは海域・地域の名前、distance_nmは経路からの距離（NM）、whyは飛行に影響すると選んだ理由。
   地上天気図の解説で挙げる高気圧・低気圧・台風の中心は、このfactのsystemsとchangesにあるものだけにする。ほかの中心は飛行に影響しない遠方のものなので、図に見えても、短期予報解説資料などの文章にあっても、headline・summary・points・charts・routeなどのどこにも書かない。systemsが空なら「この飛行に影響する範囲に中心はない」と書き、前線・等圧線の間隔・変化を解説する。このfactがavailable=falseのときは、経路の近くの中心だけを書く。ただし、質問で遠方の中心を尋ねられたときは、図から分かる範囲で答えてよい。
@@ -280,7 +281,7 @@ def table(value):
 
 def data_part(bundle, library_passages, charts):
     # Left out: what is drawn on the screen only, and 'lines', which says the other fields of a judgement once more.
-    facts = [{**({'basis': kind} if (kind := basis.of_fact(f)) else {}), **{k: table(v) for k, v in f.items() if k not in ('coords', 'time', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')}} for f in bundle['facts']]
+    facts = [{**({'basis': kind} if (kind := basis.of_fact(f)) else {}), **{k: table(v if k != 'decoded' else {n: x for n, x in v.items() if n != 'visib'}) for k, v in f.items() if k not in ('coords', 'time', 'bars', 'bars_from', 'bars_to', 'groups', 'at', 'lines')}} for f in bundle['facts']]
     req = bundle['request']
     return json.dumps({
         'flight': {**{k: {'icao': a['icao'] if a['icao'].isalpha() else None, 'name': a['name'], 'kind': a.get('kind'), 'near': a.get('near', {}), 'words': ROLES[k], 'from': when_of(bundle, k), **({'until': a['until']} if 'until' in a else {})} for k, a in bundle['airports'].items()}, 'aircraft': req.get('aircraft', 'airplane'), 'etd': req['etd'], 'eta': req['eta'],
@@ -576,7 +577,8 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             return doubts
         if result:
             issues = compared(check() if checker else [])
-        for _ in range(providers.QUALITY[quality].get('revisions', 1)):
+        rounds = providers.QUALITY[quality].get('revisions', 1)
+        for _ in range(rounds + (small(provider) and not result)):  # a round for a broken rule must not use up the one for what the check finds
             if not issues:
                 break
             progress('revising')

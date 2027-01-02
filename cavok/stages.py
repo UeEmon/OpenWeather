@@ -6,10 +6,12 @@ chart never counts for more than the data: a reading that the data contradicts i
 import difflib
 import json
 import logging
+import re
 
 from . import analysis, grounding, providers, units
 
 AT_ONCE = 2  # charts in one reading
+MOST = 8  # of one chart
 GROUP = 3  # chart explanations in one part of the check
 RUNS = 2  # of the check of each part: what one run overlooks the other often finds
 ALIKE = .6  # two issues about the same place with words this similar are one
@@ -50,8 +52,11 @@ def read(provider, bundle, charts, folder, work, generate):
             logging.warning('charts not read: %s', type(exc).__name__)
             out['unread'] += [c['name'] for c in some]
             continue
-        for chart in found['charts']:
-            for s in units.house_style(chart['sees'])[:8]:
+        held = {}
+        for chart in found['charts']:  # some models name a chart once for every close-up of it, and repeat themselves
+            held.setdefault(chart['id'], []).extend(s for s in units.house_style(chart['sees']) if s not in held.get(chart['id'], []) and (s['value'].strip() or s['place'].strip()))
+        for chart in ({'id': k, 'sees': v} for k, v in held.items()):
+            for s in chart['sees'][:MOST]:
                 said = {'chart': chart['id'], **s}
                 named = s['value'] if grounding.CENTRE.search(s['value']) else f"{s['value']}の{'中心' if s['kind'] == SEEN[1] else s['kind']}"
                 wrong = [i for i in grounding.examine(f"{s['place']}に{named}があります。", data, reading=True) if i['sure']] if s['value'] else []
@@ -83,11 +88,16 @@ def sections(result, charts):
     return out
 
 
+def empty(problem):
+    """Nothing but the words of the instructions: some models copy the rule and name no place, value or reason."""
+    return not re.search(r'\d|「', problem) and problem.strip()[:8] in analysis.CHECK_SYSTEM
+
+
 def united(issues):
     """Every issue once, whichever run or part found it."""
     out = []
     for i in issues:
-        if i['problem'].strip() and not any(i['where'] == j['where'] and difflib.SequenceMatcher(None, i['problem'], j['problem']).ratio() > ALIKE for j in out):
+        if i['problem'].strip() and not empty(i['problem']) and not any(i['where'] == j['where'] and difflib.SequenceMatcher(None, i['problem'], j['problem']).ratio() > ALIKE for j in out):
             out.append(i)
     return out
 

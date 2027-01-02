@@ -130,6 +130,8 @@ class Data:
         self.surface = next((f for f in facts if f['id'] == 'pressure' and f.get('available')), None)
         self.centres = self.read_centres()
         self.winds = [f['wind_along'] for f in facts if f['type'] == '上空の予報' and f.get('wind_along')]
+        self.jets = [f['jet_to_route']['text'] for f in facts if f['type'] == '上空の気圧配置の計算' and f.get('jet_to_route')]
+        self.freezing = [p['freezing_ft'] for f in facts if f['type'] == '上空の予報' and f.get('available') for p in f['points'] if p.get('freezing_ft')]
         self.flight = [w for w in (bundle['request'], bundle['request'].get('return')) if w]
         written = ' '.join([heard, *(c.get('text') or '' for c in charts), *(f.get('raw') or '' for f in facts), *(str(f.get('note') or '') for f in facts), *(p['detail'] + p['title'] for p in bundle.get('attention', []))])
         self.told_hpa = {int(v.replace(',', '')) for v in HPA.findall(written)}
@@ -304,6 +306,26 @@ def of_wind(sentence, data):
             yield f"{said}の成分{m[1]}ktは、計算の値にありません（ある値: {shown(right, 'kt') or 'なし'}）"
 
 
+def of_jet(sentence, data):
+    """On which side of the route the axis of the jet stream lies."""
+    sides = {m[1] for text in data.jets if (m := re.search('経路の([南北])側', text))}
+    if len(sides) != 1 or len(data.jets) != len([t for t in data.jets if '側' in t]) or not re.search('ジェット(?:気流)?の?軸', sentence) or DENIED.search(sentence) or '寒帯前線' in sentence:
+        return
+    side = sides.pop()
+    other = '南' if side == '北' else '北'
+    if re.search(f'軸[^。]{{0,12}}経路(?:より|の|から見て){other}', sentence) or re.search(f'軸(?:より|の|から){side}側', sentence):
+        yield f'数値予報の計算では、ジェット気流の軸は経路の{side}側にあり、経路は軸の{other}側です'
+
+
+def of_freezing(sentence, data):
+    """The height of 0 degrees over the route."""
+    m = re.search(rf'0℃(?:付近)?の?(?:線|高度|層)?[^。、\d]{{0,14}}(?:約)?({NUM}) ?ft(?: ?(?:〜|から|～) ?(?:約)?({NUM}) ?ft)?', sentence)
+    if m and data.freezing and '-' not in sentence[max(0, m.start() - 1):m.start()]:
+        low, high = min(data.freezing), max(data.freezing)
+        if any(not low - 1500 <= number(v) <= high + 1500 for v in m.groups() if v):
+            yield f'経路の0℃の高度は、数値予報では約{round(low, -2):,}〜{round(high, -2):,}ftです'
+
+
 def of_flight(sentence, data):
     """The planned times of the flight itself."""
     for m in re.finditer(r'(出発|到着)(?:予定)?(?:時刻)?(?:の|は|（|\()?[^。、\d]{0,3}(\d{1,2}):(\d{2})', sentence):
@@ -338,8 +360,11 @@ def examine(text, data, role=None, reading=False):
     for s in sentences(text):
         if GENERAL.search(s):
             continue
-        wrong = [p for check in (lambda: of_airport(s, data, role), lambda: of_centres(s, data), lambda: of_typhoon(s, data), lambda: of_wind(s, data), lambda: of_flight(s, data)) for p in check()]
+        said = list(of_airport(s, data, role))
+        wrong = [p for check in (lambda: [] if reading else said, lambda: of_centres(s, data), lambda: of_typhoon(s, data), lambda: of_wind(s, data), lambda: of_jet(s, data), lambda: of_freezing(s, data), lambda: of_flight(s, data)) for p in check()]
         out += [{'sentence': s.strip(), 'problem': p, 'sure': True} for p in dict.fromkeys(wrong)]
+        if reading and said:  # a chart of one airport has figures of its own
+            out += [{'sentence': s.strip(), 'problem': p, 'sure': False} for p in dict.fromkeys(said)]
         if not wrong and not reading:
             out += [{'sentence': s.strip(), 'problem': p, 'sure': False} for p in dict.fromkeys(unsure(s, data))]
     return out
@@ -366,7 +391,8 @@ def owed(fact):
     low, out = [(when, text) for when, _, category, text in states if category == IMC], []
     if max(gusts, default=(0, ''))[0]:
         gust, when = max(gusts, key=lambda g: g[0])
-        out.append(('突風', GUST, f'TAFでは、{when}に、最大瞬間風速{gust}ktの突風を見込んでいます。'))
+        # "Up to 30 kt" says it too, but only with the gust's own figure: "up to 190 kt" is the jet stream.
+        out.append(('突風', re.compile(rf'{GUST.pattern}|最大(?:風速)? ?{gust} ?(?:kt|ノット)'), f'TAFでは、{when}に、最大瞬間風速{gust}ktの突風を見込んでいます。'))
     if storms:
         out.append(('雷・積乱雲', THUNDER, f"TAFでは、{'、'.join(dict.fromkeys(storms))}に、雷か積乱雲を見込んでいます。"))
     if low:
