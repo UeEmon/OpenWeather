@@ -111,6 +111,18 @@ class Reading(unittest.TestCase):
                       'SIGMETではFL260〜FL370に乱気流があり、国内悪天予想図でも確かめます。'):
             self.assertEqual(said(right), [], right)
 
+    def test_strengths_and_heights_in_feet(self):
+        from cavok import grounding
+        data = grounding.Data({**self.bundle, 'facts': [*self.bundle['facts'], self.fact]})
+        said = lambda text: [i['problem'] for i in grounding.examine(text, data, reading=True, hazard=True)]
+        self.assertEqual(self.fact['grades'], [[90, 170, '強'], [240, 300, '並']])
+        for wrong in ('到着地付近の9,000ft〜FL170に、並の乱気流の域があります。', 'FL240〜FL300に乱気流（並〜強）の域があります。', 'FL090〜FL170に乱気流（並から強）の域があります。'):
+            self.assertRegex(''.join(said(wrong)), '強さは「.」で', wrong)
+        self.assertRegex(said('12,000ft〜FL240に乱気流の域があります。')[0], '予想域はありません')
+        for right in ('9,000〜17,000ftに強の乱気流の域があります。', '9,000ft〜FL170に並以上の乱気流の域があります。', 'FL090〜FL170に乱気流（強）、FL240〜FL300に乱気流（並）の域があります。', '乱気流（並）の域があります。',
+                      '1500〜1700に、並の乱気流の域があります。'):
+            self.assertEqual(said(right), [], right)
+
     def test_an_area_no_sentence_tells_is_added(self):
         from cavok import grounding
         bundle = {**self.bundle, 'facts': [self.fact]}
