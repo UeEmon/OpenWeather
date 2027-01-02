@@ -34,20 +34,22 @@ def obj(**fields):
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
 
-def read(provider, bundle, charts, folder, work, generate):
+def read(provider, bundle, charts, folder, work, generate, cases=()):
     """{'sees': [{chart, kind, place, value, certain}], 'against': [those the data contradicts], 'unread': [names of charts without an answer]}"""
     shown, text, out = [c for c in charts if c['available']], {'type': 'string'}, {'sees': [], 'against': [], 'unread': []}
     if not shown:
         return out
+    from . import cases as known  # here, because it builds on this module
     data, req = grounding.Data(bundle, charts), bundle['request']
     flight = json.dumps({'route': bundle['corners'], 'altitude_ft': req.get('altitude_ft'), 'etd': req['etd'], 'eta': req['eta'], 'airports': {a['name']: [a['lat'], a['lon']] for a in bundle['airports'].values()},
                          **({'return': bundle['back']['corners']} if bundle.get('back') else {})}, ensure_ascii=False)
     for start in range(0, len(shown), AT_ONCE):
         some = shown[start:start + AT_ONCE]
+        warned = known.told([c for c in cases if c['chart_kind'] and c['chart_kind'] in {known.chart_kind(s['id']) for s in some}])
         sight = obj(kind={'type': 'string', 'enum': list(SEEN)}, place=text, value=text, certain={'type': 'string', 'enum': list(SURE)})
         form = obj(charts={'type': 'array', 'items': obj(id={'type': 'string', 'enum': [c['id'] for c in some]}, sees={'type': 'array', 'items': sight})})
         try:
-            found, _ = generate(provider, READ_SYSTEM, [*analysis.chart_parts(some, folder, work), '飛行（経路は[緯度, 経度]）:\n' + flight + '\n\n上の図を読み取ってください。'], form, 'chart_reading')
+            found, _ = generate(provider, READ_SYSTEM, [*analysis.chart_parts(some, folder, work), '飛行（経路は[緯度, 経度]）:\n' + flight + warned + '\n\n上の図を読み取ってください。'], form, 'chart_reading')
         except Exception as exc:  # the writer still gets the charts themselves
             logging.warning('charts not read: %s', type(exc).__name__)
             out['unread'] += [c['name'] for c in some]

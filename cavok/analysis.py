@@ -525,29 +525,31 @@ def parts_to_check(bundle, charts, library_passages, result, folder, work):
             '資料の文章（document）:\n' + json.dumps(result, ensure_ascii=False, separators=(',', ':'))]
 
 
-def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard', before=None):
-    """(result, checks). before: what carried() gave, when only the parts with news are to be written. When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
+def analyse(provider, checker, bundle, charts, library_passages, folder, progress=lambda *_: None, generate=providers.generate_json, quality='standard', before=None, cases=()):
+    """(result, checks). cases: mistakes of before, for the organisation's own AI as the writer only. before: what carried() gave, when only the parts with news are to be written. When the rules or the checking AI find a problem, the parts in question are written once more (twice for the quality 'high')."""
     how = providers.writing(provider, quality)
     form, checks, result, compact = schema(bundle, charts, library_passages), [], None, lambda x: json.dumps(x, ensure_ascii=False, separators=(',', ':'))
     with tempfile.TemporaryDirectory() as work:
         shown, data = chart_parts(charts, folder, Path(work)), 'データ:\n' + data_part(bundle, library_passages, charts)
         # Both AIs may get the same charts and data twice. Without a checker a second time is rare, and storing them would only cost.
         to_write = [*shown, providers.Repeated(data) if checker and not before else data]
-        from . import stages  # here, because it builds on this module
+        from . import cases as known, stages  # here, because it builds on this module
         small, readings = lambda name: name == inhouse.NAME and quality != 'light', None
         if small(provider):
             progress('reading')
-            readings = stages.read(provider, bundle, charts if not before else [c for c in charts if c['id'] in before[1]['changed_charts']], folder, Path(work), generate)
+            readings = stages.read(provider, bundle, charts if not before else [c for c in charts if c['id'] in before[1]['changed_charts']], folder, Path(work), generate, cases)
             data += '\n\n' + stages.told(readings)
             to_write = [*shown, data]
+        cases = cases if provider == inhouse.NAME else []
+        warned = known.told(cases)
         progress('analysing')
         if before:
             previous, news = before
             fresh = chart_parts([c for c in charts if c['id'] in news['changed_charts']], folder, Path(work))
-            change, model = generate(provider, SYSTEM, [*fresh, data, UPDATE + PATCH + '\n' + compact({'previous': previous, 'news': news})], form, 'briefing_document', **how)
+            change, model = generate(provider, SYSTEM, [*fresh, data, UPDATE + PATCH + warned + '\n' + compact({'previous': previous, 'news': news})], form, 'briefing_document', **how)
             text = merge(previous, change)
         else:
-            text, model = generate(provider, SYSTEM, [*to_write, TASK], form, 'briefing_document', **how)
+            text, model = generate(provider, SYSTEM, [*to_write, TASK + warned], form, 'briefing_document', **how)
         numbered(text['points'])
         try:
             result, issues = verify(text, bundle, charts), []
@@ -598,7 +600,7 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
                 result = verify(saved, bundle, charts)
             issues = compared(check() if checker else [])
         values = grounding.mend(result, bundle, charts)
-        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values, **({'readings': readings} if readings else {})}
+        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values, **({'readings': readings} if readings else {}), **({'cases': len(cases)} if cases else {})}
     return result, checks
 
 

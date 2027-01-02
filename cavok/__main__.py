@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import collector, edition, routes, server
 from .atlas import Atlas
+from .cases import Cases
 from .documents import Documents
 from .feedback import Feedback
 from .library import Library
@@ -28,9 +29,10 @@ class App:
         self.library = Library(data / 'library.sqlite3')
         self.spots = Spots(self.library)
         self.readings = Readings(self.library)
+        self.cases = Cases(data / 'cases.sqlite3')
         self.atlas = Atlas(data / 'atlas')
         self.sponsors = Sponsors(data / 'sponsors.sqlite3')
-        self.documents = Documents(data / 'documents', self.store, self.library, self.spots, sponsors=self.sponsors, said=self.readings)
+        self.documents = Documents(data / 'documents', self.store, self.library, self.spots, sponsors=self.sponsors, said=self.readings, cases=self.cases)
         self.voices = Voices(data / 'voices', self.documents)
         self.schedule = Schedule(data / 'plans.json', self.documents, may=self.users.may)
 

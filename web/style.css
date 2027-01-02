@@ -186,3 +186,4 @@ label.button{position:relative;font-size:1rem}label.button:focus-within{outline:
 .progress{display:flex;gap:6px;list-style:none;font-size:.8rem;color:var(--soft)}.progress li{flex:1;border-top:4px solid var(--line);padding-top:6px;line-height:1.5}.progress [aria-current]{border-color:var(--accent);color:var(--ink);font-weight:700}
 .ais{display:grid;gap:10px}.ais .route{color:inherit;text-decoration:none}.ais .route:hover{border-color:var(--accent)}.ais .route .level{margin:0 0 0 8px}.ais .route>span{font-size:.92rem}
 .how{padding-left:1.5em}.how li+li{margin-top:12px}.how li::marker{font-weight:700}
+.ticks{display:flex;flex-wrap:wrap;gap:0 18px;border:0;margin:0;padding:0}.ticks legend{font-size:.88rem;font-weight:600;padding:0}#cases form{scroll-margin-top:70px}
