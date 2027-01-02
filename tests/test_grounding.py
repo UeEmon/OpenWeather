@@ -65,6 +65,12 @@ class Comparing(unittest.TestCase):
         sure = lambda text: [s for _, s in self.found(text, reading=True)]
         self.assertEqual((sure('秋田の時系列予報では、風速55ktの時間帯があります。'), sure('秋田の時系列予報では、予定時刻の風速は55ktです。')), ([False], [True]))
 
+    def test_a_later_low_visibility_is_not_that_of_the_arrival(self):
+        for text in ('到着時に視程3,000mまで低下する可能性があります。', '到着時にIMCとなる可能性があります。', '秋田到着時刻の15:00に視程3,000mとなる見込みです。'):
+            self.assertTrue(any(s for _, s in self.found(text)), text)
+        for text in ('到着後に視程3,000mまで低下します。', '到着時は視程8,000mの見込みです。', '到着時にVMCの見込みです。', '到着が遅れて19:00の到着時には視程3,000mとなる見込みです。', '到着時にIMCとなる予報ではありません。'):
+            self.assertEqual(self.found(text), [], text)
+
     def test_a_text_about_one_airport_need_not_name_it(self):
         self.assertFalse(self.found('風は38ktの見込みです。')[0][1])
         self.assertTrue(self.found('風は38ktの見込みです。', role='arrival')[0][1])
@@ -91,7 +97,7 @@ class Comparing(unittest.TestCase):
             p['freezing_ft'] = 2000
         data = grounding.Data(bundle)
         said = lambda text: [i['problem'] for i in grounding.examine(text, data)]
-        for text in ('ジェット気流の軸は経路の南側にあります。', '経路はジェット軸の北側を通ります。', '0℃の高度は約2,000ftです。', '経路の0℃線は1,500ftから3,000ftです。'):
+        for text in ('ジェット気流の軸は経路の南側にあります。', '経路はジェット軸の北側を通ります。', '0℃の高度は約2,000ftです。', '経路の0℃線は1,500ftから3,000ftです。', '予想図では、ジェット軸の南側で並以上の乱気流が予想されています。'):
             self.assertEqual(said(text), [], text)
         for text in ('ジェット気流の軸は経路の北側に位置しています。', '飛行経路はジェット軸の南側を通ります。', '0℃線は10,000ft付近にあります。'):
             self.assertEqual(len(said(text)), 1, text)
