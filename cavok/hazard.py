@@ -233,7 +233,8 @@ def read(raw, bundle, path):
             ways.append([[5 * round(gone[i] / geo.KM_PER_NM / 5) for i in run] for run in sky.runs(inside, gone)])
         areas.append({'letter': letter, 'kind': area['kind'], 'name': area['name'], 'labels': area['labels'], 'ways': ways})
     heights = sorted({(l['base'], l['top']) for l in every if 'top' in l})
-    return {'areas': areas, 'heights': [list(h) for h in heights], 'all_read': bool(every) and all('top' in l for l in every)}, [close_up(raw, routes, found, path)]
+    grades = sorted({(l['base'], l['top'], l['strength']) for l in every if 'top' in l and l['what'] == '乱気流'})
+    return {'areas': areas, 'heights': [list(h) for h in heights], 'grades': [list(g) for g in grades], 'all_read': bool(every) and all('top' in l for l in every)}, [close_up(raw, routes, found, path)]
 
 
 def close_up(raw, routes, found, path):
@@ -264,7 +265,7 @@ def fact(bundle, charts):
     areas = chart['reading']['areas']
     met = crossed(areas, bundle, chart.get('valid_jst'))
     return {'id': 'hazard', 'type': '悪天予想図と経路', 'available': True, 'raw': None, 'valid_jst': chart.get('valid_jst'), 'areas': areas, 'texts': told(areas, bundle),
-            'met': met, 'heights': chart['reading']['heights'], 'all_read': chart['reading']['all_read'],
+            'met': met, 'heights': chart['reading']['heights'], 'grades': chart['reading'].get('grades', []), 'all_read': chart['reading']['all_read'],
             'note': '国内悪天予想図の色の線と、域に付く表示の数字を、コードが読み取った値です。距離は出発地から（復路は復路の出発地から）。A、B…の文字は、経路を重ねた切り抜き図のもの。線が途切れて読めなかった域や、図にない悪天は含みません。'}
 
 

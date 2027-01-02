@@ -22,9 +22,11 @@ function lines(r) {
     r.cut.length > 0 && el('ul', {}, r.cut.map(t => el('li', {}, t))), r.added.length > 0 && el('p', {class: 'muted'}, '書き漏らし: ' + r.added.join('、'))]);
 }
 
+const SET = [['effort', '考える長さ'], ['check_effort', '確認の考える長さ'], ['limit', '出力の上限'], ['temperature', 'ばらつき'], ['check_temperature', '読み取りと確認のばらつき']];
 function run(r) {
   const t = r.settings, going = r.state === 'running';
   return el('li', {class: 'told'}, el('p', {}, el('b', {}, `${clock(r.at)}　${t.model}`), t.check_model && t.check_model !== t.model && `　確認 ${t.check_model}`, `　訂正事例 ${r.cases ? 'あり' : 'なし'}`),
+    SET.some(([k]) => t[k]) && el('p', {class: 'muted'}, SET.filter(([k]) => t[k]).map(([k, name]) => `${name} ${t[k]}`).join('　')),
     going && el('p', {class: 'working', role: 'status'}, `${r.rows.length + r.todo.length}件中${r.rows.length}件が終わりました`), r.state === 'stopped' && el('p', {class: 'muted'}, r.why || '途中で止めました。'),
     r.rows.length > 0 && el('details', {}, el('summary', {}, '問題ごとの結果'), el('ul', {class: 'stack'}, r.rows.map(lines))),
     el('div', {class: 'row'}, going ? button('止める', go(`measure/${r.id}/stop`)) : button('結果を消す', event => confirm('この試験の結果を消しますか。元に戻せません。') && go(`measure/${r.id}/delete`)(event))));

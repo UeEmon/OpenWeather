@@ -369,6 +369,11 @@ def not_japanese(text):
     return len(text.strip()) > 40 and not re.search('[ぁ-んァ-ヶ]', text)
 
 
+def english(text):
+    """The sentences of a text that are English. A report in its own words has no small letters and is none."""
+    return [s.strip() for s in re.split(r'(?<=[。．！？\n])|(?<=[a-z][.!?])\s', text) if len(re.findall(r'\b[a-z]{2,}\b', s)) >= 5 and not re.search('[ぁ-んァ-ヶ]', s)]
+
+
 def strange_codes(text, bundle):
     """Airport codes in a text that are neither on this flight nor in any report."""
     known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
@@ -383,8 +388,8 @@ def verify(result, bundle, charts):
     for where, text in texts(result):
         if foreign := foreign_kanji(text):
             found.append(f'{where}に日本の字体ではない漢字があります: ' + '、'.join(foreign))
-        if not_japanese(text):
-            found.append(f'{where}が日本語で書かれていません: ' + text.strip()[:40])
+        if not_japanese(text) or english(text):
+            found.append(f'{where}が日本語で書かれていません: ' + (english(text) or [text.strip()])[0][:40])
         if strange := strange_codes(text, bundle):
             found.append(f'{where}に対象外の空港コードがあります: ' + ', '.join(sorted(strange)))
     if not result['headline'].strip() or not result['summary'] or not result['points'] and bundle['attention']:
@@ -417,7 +422,7 @@ def verify(result, bundle, charts):
 def salvage(text, bundle, charts):
     """A text that still breaks the rules after the last try, with only the broken parts replaced. None when half of it or more would have to go."""
     out, lost = json.loads(json.dumps(units.house_style(text))), 0
-    good = lambda s: not (foreign_kanji(s) or not_japanese(s) or strange_codes(s, bundle))
+    good = lambda s: not (foreign_kanji(s) or not_japanese(s) or english(s) or strange_codes(s, bundle))
     for _, holder, key, *_ in list(grounding.parts(out)):
         holder[key] = ''.join(s for s in grounding.sentences(holder[key]) if good(s)).strip()
     for p in out.get('places', []):

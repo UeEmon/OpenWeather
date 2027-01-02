@@ -84,7 +84,7 @@ class Switch(Case):
         self.assertEqual(inhouse.file().stat().st_mode & 0o777, 0o600)
         inhouse.save({'check_model': 'judge'})
         self.assertEqual((inhouse.settings()['key'], providers.checking('inhouse')), ('sk-inside-1234', {'model': 'judge'}))
-        for bad in ({'mode': 'x'}, {'url': 'ftp://x'}, {'url': 'http://a:b@x/v1'}, {'url': 'http://x/v1?a=1'}, {'url': 'http://x:99999/v1'}, {'url': ''}, {'model': ''}, {'effort': 'x'}, {'limit': '10'}, {'limit': 'many'}, {'other': 'x'}, {'model': 5}, []):
+        for bad in ({'mode': 'x'}, {'url': 'ftp://x'}, {'url': 'http://a:b@x/v1'}, {'url': 'http://x/v1?a=1'}, {'url': 'http://x:99999/v1'}, {'url': ''}, {'model': ''}, {'effort': 'x'}, {'temperature': '3'}, {'check_temperature': 'x'}, {'limit': '10'}, {'limit': 'many'}, {'other': 'x'}, {'model': 5}, []):
             with self.assertRaises(ValueError, msg=bad):
                 inhouse.save(bad)
 
@@ -112,7 +112,12 @@ class Asking(Case):
         self.assertIn('data:image/png;base64,iVBOR', str(body))
         for refused in ('provider', 'reasoning', 'reasoning_effort', 'cache_control'):
             self.assertNotIn(refused, body)
-        self.assertNotIn('max_tokens', body)
+        self.assertFalse({'max_tokens', 'temperature'} & set(body))
+        inhouse.save({'temperature': '1', 'check_temperature': '0.2'})
+        for name in ('briefing', 'chart_reading', 'fact_check'):
+            providers.generate_json('inhouse', '', ['x'], SCHEMA, name)
+        self.assertEqual([r[1]['temperature'] for r in self.fake.requests[-3:]], [1, .2, .2])
+        inhouse.save({'temperature': '', 'check_temperature': ''})
         inhouse.save({'effort': 'low', 'limit': '20000'})
         providers.generate_json('inhouse', '', ['x'], SCHEMA)
         self.assertEqual([self.fake.requests[-1][1][k] for k in ('reasoning_effort', 'max_tokens')], ['low', 20000])

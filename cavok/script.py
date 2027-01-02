@@ -9,7 +9,7 @@ import logging
 import re
 
 from . import basis, notam, overhead, point, pressure, sky, taf, providers, units
-from .analysis import foreign_kanji
+from .analysis import english, foreign_kanji
 from .flight import ROLES, feet, ways, when_of
 from .guides import CLOSINGS, GREETINGS, tone
 
@@ -372,6 +372,8 @@ def problems(texts, material):
             tell('文末に「ね」「よ」や感嘆符があります。「です」「ます」で言い切ってください。')
         if foreign_kanji(bare):
             tell('日本の字体ではない漢字があります: ' + '、'.join(foreign_kanji(bare)))
+        if english(bare):
+            tell('日本語で書かれていない文があります: ' + english(bare)[0][:40])
         if not unknown and len(fill(text, values)) > longest(chapter) * 1.4:
             tell(f'長すぎます。{longest(chapter)}字までにしてください。')
     return out

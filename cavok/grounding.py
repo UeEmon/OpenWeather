@@ -351,7 +351,9 @@ def of_freezing(sentence, data):
             yield f'経路の0℃の高度は、数値予報では約{round(low, -2):,}〜{round(high, -2):,}ftです'
 
 
-FLIGHT_LEVELS = re.compile(r'FL ?(\d{2,3}) ?(?:〜|～|から|-|~|/) ?(?:FL ?)?(\d{2,3})(?!\d)')
+FLIGHT_LEVELS = re.compile(r'(?:FL ?(\d{2,3})|(?<![\d,])(\d{1,2},?\d{3}) ?(?:ft)?) ?(?:〜|～|から|-|~|/) ?(?:(\d{1,2},?\d{3}) ?ft|(?:FL ?)?(\d{2,3})(?![\d,]))')  # low heights stand in feet
+GRADE = '並 ?(?:〜|～|から|または|・|、) ?強|[弱並強](?!以上|い|く)'
+GRADED = re.compile(f'乱気流[（(](?:強度)?({GRADE})[）)]|({GRADE})の(?:晴天)?乱気流')
 OTHER_SOURCE = re.compile('SIGMET|シグメット|下層悪天|狭域|断面|シアー|数値予報|計算|ジェット|軸|PIREP|報告|METAR|TAF|巡航|風')
 
 
@@ -360,10 +362,19 @@ def of_hazard(sentence, data, chart=False):
     if not data.hazard or not (chart or re.search('悪天予想図|FBJP', sentence)) or not re.search('乱気流|CAT|山岳波|着氷|CB|積乱雲', sentence) or OTHER_SOURCE.search(sentence) or DENIED.search(sentence):
         return
     heights = data.hazard['heights']
+    ranges, grades = {}, {re.sub('^並.+', '並〜強', m[1] or m[2]) for m in GRADED.finditer(sentence)}
     for m in FLIGHT_LEVELS.finditer(sentence):
-        low, high = sorted((int(m[1]), int(m[2])))
+        if m[2] and 'ft' not in m[0]:
+            continue
+        low, high = sorted((int(m[1] or number(m[2]) // 100), int(m[4] or number(m[3]) // 100)))
+        ranges[low, high] = m[0]
         if [low, high] not in heights and not any(base <= low and high <= top for base, top in heights):
             yield f"国内悪天予想図に{m[0]}の予想域はありません。図の域の高度は{'、'.join(f'FL{b:03d}〜FL{t:03d}' for b, t in heights)}です（ジェット軸の高度を乱気流の高度としない）"
+    if len(ranges) == len(grades) == 1:  # with more of them, which strength belongs to which heights would be a guess
+        (pair, words), (said,) = *ranges.items(), grades
+        held = {strength for base, top, strength in data.hazard.get('grades', []) if (base, top) == pair}
+        if held and '' not in held and said not in held:
+            yield f"国内悪天予想図の{words}の乱気流の強さは「{'」と「'.join(sorted(held))}」で、「{said}」ではありません"
 
 
 def of_flight(sentence, data):
