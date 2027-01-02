@@ -11,7 +11,7 @@ import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from . import geo, navwarn, notam, places, pressure, synoptic, taf, units, upper
+from . import geo, navwarn, notam, places, pressure, surface, synoptic, taf, units, upper
 from .places import PLACES
 from .taf import JST
 from .units import feet
@@ -21,6 +21,7 @@ NEAR_KM = 150
 REPORT_KM, REPORT_FT = 200, 5000
 ORDER = {'warning': 0, 'caution': 1, 'unknown': 2}
 SAMPLES = 9
+CALM_KT = 3  # less than this along the route is called neither head nor tail wind
 MAX_STOPS, MAX_HOLD_MIN, HOLD_SAMPLES = 5, 600, 4  # places on one way that the plan names: to pass, to stay over, or to land at
 MAX_STAY = dt.timedelta(days=3)  # between the arrival and the way back; no forecast here reaches much further
 # JMA's domestic SIGWX elements chart (FBJP112) marks 12 and 17 kt/1,000 ft. ICAO gives no number for vertical shear aloft.
@@ -314,6 +315,24 @@ def report_facts(data, route, altitude):
     return out or [{**empty, 'available': True, 'note': f'経路の約{units.miles(REPORT_KM, 10)}以内・{heights}の報告は、過去8時間にありません。現象がないことの保証ではありません。'}]
 
 
+def wind_along(points, corners):
+    """Head, tail and cross wind at the cruising altitude, for quarters of the way; None without an altitude. Worked out here, because an AI mixes up the signs."""
+    held, nm = [p for p in points if p.get('cruise') and 'hold' not in p], sum(geo.distance_km(a, b) for a, b in zip(corners, corners[1:])) / geo.KM_PER_NM
+    if len(held) < SAMPLES or not nm:
+        return None
+    parts = []
+    for p in held:
+        track = surface.bearing(geo.along(corners, max(0, p['fraction'] - .01)), geo.along(corners, min(1, p['fraction'] + .01)))
+        angle = math.radians(p['cruise']['wind_dir'] - track)
+        parts.append((-p['cruise']['wind_kt'] * math.cos(angle), p['cruise']['wind_kt'] * math.sin(angle)))
+    mean, sections = lambda values: sum(values) / len(values), []
+    for start in range(0, SAMPLES - 1, 2):
+        tail, cross = (mean([p[i] for p in parts[start:start + 3]]) for i in (0, 1))
+        sections.append({'from_nm': round(nm * held[start]['fraction']), 'to_nm': round(nm * held[start + 2]['fraction']), 'kind': '追い風' if tail >= CALM_KT else '向かい風' if tail <= -CALM_KT else '弱い',
+                         'kt': abs(round(tail)), 'cross_from': '右' if cross > 0 else '左', 'cross_kt': abs(round(cross))})
+    return {'mean_tailwind_kt': round(mean([tail for tail, _ in parts])), 'sections': sections}
+
+
 def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
     """Model profile at points along the route, each at the time a constant speed would pass it, and over the time of every stay (points with hold_min)."""
     fact = {'id': fid, 'type': '上空の予報', 'raw': None, 'note': 'Open-Meteoの数値予報の値で、観測値ではありません。高度の間隔が粗いため、薄い層の強いシアーは現れません。'}
@@ -334,7 +353,8 @@ def upper_fact(corners, etd, eta, altitude, get=None, stays=(), fid='upper'):
             return {**fact, 'available': False, 'note': '上空の風・気温の予報が、この時刻の値を持っていません。'}
         out.append({'fraction': f, **({'hold': over} if over else {}), 'lat': round(point[0], 2), 'lon': round(point[1], 2), 'time_jst': taf.label(when), 'levels': levels,
                     'layers': upper.layers(levels), 'freezing_ft': upper.freezing_ft(levels), **upper.indices(levels), 'cruise': upper.at_altitude(levels, altitude) if altitude else None})
-    return {**fact, 'available': True, 'points': out}
+    along = wind_along(out, corners)
+    return {**fact, 'available': True, 'points': out, **({'wind_along': along} if along else {})}
 
 
 def model_fact(role, place, get=None):
@@ -517,6 +537,14 @@ def severity(f):
     return (f.get('relation') == 'crosses' and f.get('in_time') and f.get('at_altitude') is not False, f.get('relation') == 'crosses', bool(f.get('in_time')))
 
 
+def from_typhoon(fact, airports):
+    """Where each airport lies as seen from the centre of a typhoon, written into the fact of the surface chart. On which side it lies decides the wind."""
+    for centre in (s for chart in fact.get('charts', []) for s in chart['systems'] if s['kind'] in ('台風', '熱帯低気圧')):
+        at = (centre['lat'], centre['lon'])
+        centre['airports'] = [{'name': a['name'], 'direction': surface.compass(surface.bearing(at, (a['lat'], a['lon']))), 'distance_nm': round(geo.distance_km(at, (a['lat'], a['lon'])) / geo.KM_PER_NM)}
+                              for a in {a['name']: a for a in airports.values()}.values()]
+
+
 def gather(read, req, get_upper=None):
     """read(kind) returns a stored dataset or None."""
     metar, forecast, sigmet, reports = (read(k) for k in ('metar', 'taf', 'sigmet', 'aireport'))
@@ -583,6 +611,7 @@ def gather(read, req, get_upper=None):
     wanted.append(lambda: pressure.fact([(w['route'], (w['etd'] + w['eta']) / 2) for w in flown], get_upper))
     with ThreadPoolExecutor(len(wanted)) as pool:
         facts += [f.result() for f in [pool.submit(w) for w in wanted]]
+    from_typhoon(facts[-1], airports)
     notams, listed, told = notam.brief(read('notam'), req, [p for w in flown for p in w['route']], stops={r: (a['icao'], ROLES[r]) for r, a in airports.items() if 'until' in a and a['kind'] != 'point'})
     facts += listed
     navwarns, listed, warned = navwarn.brief(read('navwarn'), [moments(w['words'], w['plan'], w['corners']) for w in flown], (read('notam') or {}).get('notams'))

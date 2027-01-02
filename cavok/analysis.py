@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import aloft, basis, charts as pictures, geo, point, providers, units
+from . import aloft, basis, charts as pictures, geo, grounding, inhouse, point, providers, units
 from .flight import ROLES, when_of
 
 SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象を解説する予報解説の補助者です。
@@ -75,6 +75,9 @@ SYSTEM = f"""あなたは航空機の乗員と運航支援者に、航空気象�
 - 海域と地域は、気象庁の予報用語の名前（日本海北部・中部・西部、三陸沖、関東の東、東海道沖、四国の南、九州の西、東シナ海、千島近海、日本の東、日本のはるか東、日本の南、沿海州、中国東北区、華北、華中など）で書く。
 - type「上空の予報」のshowalter（ショワルター安定指数）は0に近いか負のとき、k_index（K指数）は大きいほど、対流雲が発達しやすい。layersのri（リチャードソン数）は、小さいほど鉛直シアーで空気が乱れやすい。
   高度の間隔が粗いので、薄い層の値ではない。inversionsは気温の逆転層、cloud_base_ftは中層雲の雲底で乱気流が起こりやすい高さ。type「空港の下層の計算」のspread_cは気温と露点の差、lifted_indexは負のとき不安定、wind_925は約2,500ftの風、inversionsは[下端ft, 上端ft, 昇温℃]。
+  wind_alongは、巡航高度の風を、経路の向きに分けた計算である。mean_tailwind_ktは経路の平均（正が追い風、負が向かい風）、sectionsは出発地からの距離の区間ごとで、kindとktが追い風・向かい風の成分、cross_fromとcross_ktが進行方向から見た横風。追い風か向かい風かを風向から自分で判断せず、この値を使う。
+- 「地上天気図の解析」の台風・熱帯低気圧のairportsは、中心から見た各空港の方角（direction）と距離（distance_nm）である。空港が台風のどちら側にあるかは、図から判断せず、この値を使う。
+- 文章は、書いたあとに値をプログラムでデータと照合し、合わない文は載せない。空港・高気圧や低気圧・飛行の時刻の値は、渡したデータのとおりに書く。
 - 名前の後に「の切り抜き」とある高層天気図は、経路の周りの拡大図である。赤紫の線が経路、水色の細い線と数字が緯度・経度（5度ごと）で、どちらも元の図にはない。
 - nearは、その場所に電文がないときの最寄りの空港。距離と地形の違いで天気が変わることを述べ、その場所の値として書かない。"""
 
@@ -357,17 +360,28 @@ def foreign_kanji(text):
     return sorted({c for c in text if '\u3400' <= c <= '\u9fff' and (c in OLD_FORMS or not c.encode('cp932', 'ignore'))})
 
 
+def not_japanese(text):
+    """A whole sentence without any kana: the AI has slipped into English or Chinese."""
+    return len(text.strip()) > 40 and not re.search('[ぁ-んァ-ヶ]', text)
+
+
+def strange_codes(text, bundle):
+    """Airport codes in a text that are neither on this flight nor in any report."""
+    known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
+    raw = ' '.join([*(f.get('raw') or '' for f in bundle['facts']), *(' '.join((s['name'], s['code'] or '')) for s in bundle.get('spots', []))])
+    return {c for c in set(re.findall(r'(?<![A-Z0-9])R[JO][A-Z]{2}(?![A-Z0-9])', text)) - known if c not in raw}
+
+
 def verify(result, bundle, charts):
     """Rules that need no AI: known airports, every warning covered, every chart read, nothing empty."""
     result = units.house_style(result)
-    known = {a['icao'] for a in bundle['airports'].values()} | {n['icao'] for a in bundle['airports'].values() for n in a.get('near', {}).values()}
-    raw = ' '.join([*(f.get('raw') or '' for f in bundle['facts']), *(' '.join((s['name'], s['code'] or '')) for s in bundle.get('spots', []))])
     found = []  # all of them at once: only what is named here is written again
     for where, text in texts(result):
         if foreign := foreign_kanji(text):
             found.append(f'{where}に日本の字体ではない漢字があります: ' + '、'.join(foreign))
-        codes = set(re.findall(r'(?<![A-Z0-9])R[JO][A-Z]{2}(?![A-Z0-9])', text))
-        if strange := {c for c in codes - known if c not in raw}:
+        if not_japanese(text):
+            found.append(f'{where}が日本語で書かれていません: ' + text.strip()[:40])
+        if strange := strange_codes(text, bundle):
             found.append(f'{where}に対象外の空港コードがあります: ' + ', '.join(sorted(strange)))
     if not result['headline'].strip() or not result['summary'] or not result['points'] and bundle['attention']:
         found.append('要点か注意点がありません。')
@@ -394,6 +408,34 @@ def verify(result, bundle, charts):
     for p in result['points']:
         p['attention_ids'] = [i for i in p['attention_ids'] if 0 <= i < len(bundle['attention'])]
     return result
+
+
+def salvage(text, bundle, charts):
+    """A text that still breaks the rules after the last try, with only the broken parts replaced. None when half of it or more would have to go."""
+    out, lost = json.loads(json.dumps(units.house_style(text))), 0
+    good = lambda s: not (foreign_kanji(s) or not_japanese(s) or strange_codes(s, bundle))
+    for _, holder, key, *_ in list(grounding.parts(out)):
+        holder[key] = ''.join(s for s in grounding.sentences(holder[key]) if good(s)).strip()
+    for p in out.get('places', []):
+        p['overview'] = p['overview'] if good(p['overview']) else ''
+    for role, place in point.alone(bundle):
+        if not any(p['role'] == role for p in out.get('places', [])):
+            out.setdefault('places', []).append({'role': role, 'overview': '', **{k: {'text': '', 'charts': []} for k in point.ITEMS}})
+    for p in out.get('places', []):
+        for k in point.ITEMS:
+            if not good(p[k]['text']) or not p[k]['text'].strip():
+                p[k]['text'], lost = '図からは読み取れません。', lost + 1
+    out['study']['marks'] = [m for m in out['study']['marks'] if good(m['label'] + m['basis'])]
+    lost += sum(not (v['text'] if isinstance(v, dict) else v).strip() for k, v in out['study'].items() if k != 'marks')
+    shown, told = [c for c in charts if c['available']], {c['id'] for c in out['charts'] if c['finding'].strip()}
+    lost += sum(c['id'] not in told for c in shown)
+    out['charts'] += [{'id': c['id'], 'finding': '', 'impact': ''} for c in shown if c['id'] not in {t['id'] for t in out['charts']}]
+    if 2 * lost >= len(STUDY) + 1 + len(shown) + len(point.ITEMS) * len(out.get('places', [])):
+        return None
+    rules = [p for p in without_ai(bundle, charts)['points'] if p['level'] == 'warning' and not any(i in q['attention_ids'] for q in out['points'][:8] for i in p['attention_ids'])]
+    out['points'] = numbered([*rules, *out['points']] or without_ai(bundle, charts)['points'])
+    grounding.fill(out, bundle, charts)
+    return out
 
 
 def numbered(points):
@@ -503,6 +545,11 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             result, issues = verify(text, bundle, charts), []
         except AnalysisError as exc:
             issues = [{'where': '全体', 'problem': p} for p in exc.found]
+
+        def compared(doubts):
+            """The doubts of the check with what the data itself contradicts. What is only unsure is no reason of its own to pay for writing again."""
+            found = grounding.issues(result, bundle, charts) if result else []
+            return doubts + grounding.asked([i for i in found if i['sure'] or doubts or provider == inhouse.NAME or any(j['sure'] for j in found)][:20])
         to_check, drawn_on = None, None
 
         def check():
@@ -515,23 +562,29 @@ def analyse(provider, checker, bundle, charts, library_passages, folder, progres
             doubts = [i for i in found['issues'] if i['problem'].strip()][:20]
             checks.append({'label': providers.LABELS[checker], 'model': check_model, 'ok': not doubts, 'issues': doubts})
             return doubts
-        if result and checker:
-            issues = check()
+        if result:
+            issues = compared(check() if checker else [])
         for _ in range(providers.QUALITY[quality].get('revisions', 1)):
             if not issues:
                 break
             progress('revising')
-            previous = result or text
+            previous, joined = result or text, None
             change, model = generate(provider, SYSTEM, [*to_write, REVISE + PATCH + '\n' + compact({'previous': previous, 'issues': issues})], form, 'briefing_document', **how)
             try:
-                result = verify(merge(previous, change), bundle, charts)
+                joined = merge(previous, change)
+                result = verify(joined, bundle, charts)
             except AnalysisError as exc:
-                if not result:
+                if result:
+                    logging.warning('revision not used: %s', exc)  # the text before it kept the rules; its open doubts are shown
+                    break
+                saved = salvage(joined, bundle, charts)
+                if not saved:
                     raise
-                logging.warning('revision not used: %s', exc)  # the text before it kept the rules; its open doubts are shown
-                break
-            issues = check() if checker else []
-        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model}
+                logging.warning('only the parts that kept the rules are used: %s', exc)
+                result = verify(saved, bundle, charts)
+            issues = compared(check() if checker else [])
+        values = grounding.mend(result, bundle, charts)
+        result['by'] = {'provider': provider, 'label': providers.LABELS[provider], 'model': model, 'values': values}
     return result, checks
 
 

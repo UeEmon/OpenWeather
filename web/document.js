@@ -363,7 +363,16 @@ function checksNote() {
   const last = doc.checks.at(-1), by = doc.result.by;
   if (!by) return null;
   return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
-    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), valuesNote(by.values));
+}
+
+// What the program found when it compared the figures of the text with the data.
+function valuesNote(values) {
+  if (!values) return null;
+  const {cut, added, unsure} = values, list = (title, items) => items.length > 0 && el('details', {}, el('summary', {}, `${title} ${items.length}件`), el('ul', {class: 'summary'}, items.map(t => el('li', {}, t))));
+  return el('div', {}, el('p', {class: 'muted'}, '文章の中の空港・高気圧や低気圧・飛行時刻などの値は、プログラムがデータと照合しました。図だけから読める値は照合できません。'),
+    list('データと合わないため除いた文', cut.map(i => `${i.where}: 「${i.sentence}」 ${i.problem}`)), list('書き漏れていたため、データから加えた文', added.map(i => `${i.what}: ${i.text}`)),
+    list('数値のデータにない値（図の読み取りなど。原図で確認）', unsure.map(i => `${i.where}: 「${i.sentence}」 ${i.problem.split('。')[0]}`)));
 }
 
 // For administrators: several models check this document with known errors in it.
@@ -436,7 +445,7 @@ async function watch() {
 function answered(entry) {
   return el('article', {}, el('p', {class: 'q'}, entry.question), el('div', {class: 'a'}, signed(entry.who), changes(entry.changes), shots(entry.charts), prose(entry.answer, entry), used(entry), entry.error && failure(entry.error), by(entry), entry.answer && rate(id, 'answer-' + entry.at)));
 }
-const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model}）の回答です。別のAIによる確認はしていません。${clock(e.at)}`);
+const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model}）の回答です。別のAIによる確認はしていません。${e.values ? '空港・高気圧や低気圧・飛行時刻などの値は、プログラムがデータと照合しました。' : ''}${e.values?.cut.length ? `データと合わない文を${e.values.cut.length}つ除きました。` : ''}${clock(e.at)}`);
 const changes = list => list?.length > 0 && el('div', {class: 'level caution', style: 'display:block;padding:8px 12px;font-weight:500'}, el('b', {}, '資料を作ったあとに新しい発表がありました'), list.map(c => el('p', {class: 'raw'}, c.raw)));
 const shots = list => list?.some(c => c.available) && el('div', {class: 'shots'}, list.filter(c => c.available).map(c => el('button', {type: 'button', onclick: () => zoom(c)}, el('img', {src: base + c.file, alt: ''}), el('span', {}, el('b', {}, c.name), el('br'), shown(c)))));
 const used = entry => entry.docs?.length > 0 && el('details', {}, el('summary', {}, `調べた参考資料 ${entry.docs.length}件`), entry.docs.map(passage));

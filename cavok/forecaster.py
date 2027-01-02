@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import analysis, charts, flight, inhouse, providers, readings, spots, units
+from . import analysis, charts, flight, grounding, inhouse, providers, readings, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
 from .guides import GUIDES, tone
@@ -40,6 +40,28 @@ ANSWER_TASK = """あなたは、このブリーフィング画面で質問に答
 - 名前は、聞かれたときだけ名乗る。気象予報士や運航管理者などの有資格者、人間だとは言わない。
 - 見出し・表・太字などの記号は使わない。段落を空行で分ける。
 - 日本語の漢字は、日本の字体だけを使う。中国の簡体字や繁体字は使わない。"""
+
+
+CORRECT_TASK = """上の回答（previous）には、データと合わない所（issues）がありました。指摘された所を、データのとおりに直して、回答の全文を書き直してください。
+指摘のない所は変えない。根拠の付け方、長さ、書き方の決まりは同じ。指摘や直したことには触れず、回答だけを書く。"""
+
+
+def put_right(text, bundle, shown, heard, again):
+    """(the answer without the sentences that the data contradicts, what was done). again(issues) asks the AI for the whole answer once more."""
+    compare = lambda words: grounding.answer(words, bundle, shown, heard)
+    wrong = compare(text)
+    if not wrong:
+        return text, {'cut': [], 'rewritten': False}
+    try:
+        second = units.house_style(again(grounding.asked(wrong))).strip()
+    except Exception as exc:  # the first answer can still be told without what is wrong in it
+        logging.warning('answer not written again: %s', type(exc).__name__)
+        second = ''
+    rewritten = len(second) > len(text) / 3
+    if rewritten:
+        text, wrong = second, compare(second)
+    kept = grounding.without(text, {i['sentence'] for i in wrong})
+    return kept or 'データと合う回答を作れませんでした。データと原図で確かめてください。', {'cut': [{k: i[k] for k in ('sentence', 'problem')} for i in wrong], 'rewritten': rewritten}
 
 
 def picture_catalogue(bundle, now, extra=(), get=charts.http_get):
@@ -163,8 +185,14 @@ def _answer(documents, folder, document, chat, question, who, generate, stream, 
                      '資料の内容と、これまでの会話:\n' + json.dumps(context, ensure_ascii=False), ANSWER_TASK.format(name=GUIDES[who]) + '\n\n' + tone(who) + '\n\n質問: ' + question]
             try:
                 for piece in stream(writer, analysis.SYSTEM, parts):
+                    if not entry['answer']:
+                        yield {'type': 'step', 'text': '回答を書いています。値の確認はまだです'}
                     entry['answer'] += piece
                     yield {'type': 'text', 'text': piece}
+                yield {'type': 'step', 'text': '回答の値をデータと照合しています'}
+                again = lambda issues: ''.join(stream(writer, analysis.SYSTEM, [*parts, json.dumps({'previous': entry['answer'], 'issues': issues}, ensure_ascii=False) + '\n\n' + CORRECT_TASK]))
+                heard = ' '.join([question, *(h['question'] for h in history)])
+                entry['answer'], entry['values'] = put_right(units.house_style(entry['answer']), bundle, entry['charts'], heard, again)
             except Exception as exc:
                 logging.warning('answer failed: %s', type(exc).__name__)
                 entry['error'] = providers.explain(exc) or f'AIの応答が途中で止まりました（{type(exc).__name__}）。'

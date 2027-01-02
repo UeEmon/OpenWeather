@@ -70,7 +70,7 @@ class Analysis(unittest.TestCase):
 
     def test_text_that_breaks_the_rules_twice_is_not_used(self):
         with self.assertRaises(analysis.AnalysisError):
-            analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, []), 'm'))
+            analysis.analyse('claude', None, self.bundle, self.charts, [], self.folder, generate=lambda *a: (written(self.bundle, [], study=study(' ')), 'm'))
 
 
     def test_the_quality_decides_the_model_the_effort_and_the_revisions(self):
