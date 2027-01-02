@@ -22,10 +22,10 @@ class Stages(Document):
 
         def generate(provider, system, parts, schema, name, **how):
             asked.append((name, sum(isinstance(p, Path) for p in parts)))
-            ids = schema['properties']['charts']['items']['properties']['id']['enum']
+            ids = list(schema['properties'])
             if 'chart:upper-300' in ids:
                 raise OSError
-            return {'charts': [{'id': ids[0], 'sees': [sight('1004hPaの低気圧'), sight('980hPaの低気圧')]}]}, 'm'
+            return {**{i: [] for i in ids}, ids[0]: [sight('1004hPaの低気圧'), sight('980hPaの低気圧')]}, 'm'
         with self.assertLogs(level='WARNING'):
             found = stages.read('inhouse', self.bundle, self.charts, self.folder, self.folder, generate)
         self.assertEqual(asked, [('chart_reading', 2)] * 2)
@@ -36,8 +36,8 @@ class Stages(Document):
         sight = lambda value, place='': {'kind': 'その他', 'place': place, 'value': value, 'certain': 'はっきり'}
 
         def generate(provider, system, parts, schema, name, **how):
-            ids = schema['properties']['charts']['items']['properties']['id']['enum']
-            return {'charts': [{'id': ids[0], 'sees': [sight('雲域'), sight(' ')]}] * 3 + [{'id': ids[0], 'sees': [sight(f'雲域{n}') for n in range(20)]}]}, 'm'
+            ids = list(schema['properties'])
+            return {**{i: [] for i in ids}, ids[0]: [sight('雲域'), sight(' ')] * 3 + [sight(f'雲域{n}') for n in range(20)]}, 'm'
         found = stages.read('inhouse', self.bundle, self.charts[:1], self.folder, self.folder, generate)
         values = [s['value'] for s in found['sees']]
         self.assertEqual((len(values), len(set(values))), (stages.MOST, stages.MOST))
@@ -69,6 +69,16 @@ class Stages(Document):
         study = next(p for p in sent if '"study"' in p[-1])
         self.assertIn('TAF判定', {f['type'] for f in facts(study)})  # its text speaks of the reports too
         self.assertIn('METAR', {f['type'] for f in facts(sent[-1])})
+
+    def test_an_objection_to_the_notation_alone_is_none(self):
+        for problem in ('「2,000ft〜13,000ft」と書いているが、FL020〜FL130と表記すべきである。', '2,000ftと書いているが、FL020は2,000ftであるため正しい。', '高度の表記ルールに反し、9,000ft〜FL170と混在して書かれている。',
+                        '13,000ftと記載しているが、14,000ft未満はフィートで書くので、FL130の換算は13,000ftである。'):
+            self.assertTrue(stages.no_error(problem), problem)
+        for problem in ('着氷の高度を「2,000ft-FL160」と書いているが、域FはFL020-FL130である。', '「5,000ft〜13,000ft」と書いているが、図ではFL020〜FL130である。', '風速は30ktではなく20ktが正しい値です。', '13,000ftの乱気流域（FL130）の強さを強と書いているが、並である。'):
+            self.assertFalse(stages.no_error(problem), problem)
+        fact = {'id': 'hazard', 'type': '悪天予想図と経路', 'available': True, 'texts': ['CBの予想域はFL020〜FL130です。'], 'areas': [{}]}
+        self.assertEqual(stages.in_words(fact)['texts'], ['CBの予想域は2,000ft〜13,000ftです。'])
+        self.assertNotIn('areas', stages.in_words(fact))
 
     def test_a_copied_rule_is_no_issue(self):
         rule = {'where': '図 a', 'problem': 'データや図と食い違う（時刻と風速）'}
