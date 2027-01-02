@@ -11,6 +11,8 @@ CAVOK_INHOUSE_CHECK_MODEL  another one for the fact check; empty means the same
 CAVOK_INHOUSE_KEY          only when the server asks for one
 CAVOK_INHOUSE_EFFORT       low, medium or high for a model that thinks; empty leaves it to the server, and some servers refuse anything else
 CAVOK_INHOUSE_CHECK_EFFORT the same for the fact check, which some models do better with more thought
+CAVOK_INHOUSE_TEMPERATURE  0 to 2, how much the answers vary; empty leaves it to the server
+CAVOK_INHOUSE_CHECK_TEMPERATURE  the same for reading the charts and for the fact check
 CAVOK_INHOUSE_LIMIT        the most tokens in one answer, with the thinking; empty leaves it to the server
 
 What is made with this AI goes to no company: not for the check, not for the voice, and not when this AI fails.
@@ -34,10 +36,13 @@ from . import edition
 NAME, LABEL = 'inhouse', '部内AI'
 MODES = {'inhouse': '部内の生成AIだけを使う', 'both': '資料ごとに選ぶ', 'external': '外部の生成AIだけを使う'}
 FIELDS = {'mode': 'CAVOK_AI_MODE', 'url': 'CAVOK_INHOUSE_URL', 'model': 'CAVOK_INHOUSE_MODEL', 'check_model': 'CAVOK_INHOUSE_CHECK_MODEL', 'key': 'CAVOK_INHOUSE_KEY',
-          'effort': 'CAVOK_INHOUSE_EFFORT', 'check_effort': 'CAVOK_INHOUSE_CHECK_EFFORT', 'limit': 'CAVOK_INHOUSE_LIMIT'}
+          'effort': 'CAVOK_INHOUSE_EFFORT', 'check_effort': 'CAVOK_INHOUSE_CHECK_EFFORT', 'limit': 'CAVOK_INHOUSE_LIMIT',
+          'temperature': 'CAVOK_INHOUSE_TEMPERATURE', 'check_temperature': 'CAVOK_INHOUSE_CHECK_TEMPERATURE'}
 EFFORTS = {'': 'サーバーに任せる', 'low': '短い', 'medium': 'ふつう', 'high': '長い'}
 SILENCE = 1800  # seconds without a word: a small server reads the charts for long before it begins to write
 CHECKS = ('fact_check', 'video_check', 'checker_trial')  # the steps that judge a text
+EXACT = (*CHECKS, 'chart_reading')  # the steps that only tell what is there
+VARIES = re.compile(r'[01](\.\d{1,2})?|2(\.0{1,2})?')
 # Many servers hold the model to the schema without showing it. A model that believes an object is complete then finds only spaces allowed, and writes them for ever.
 SHAPE = '\n\n答えは、次の形のJSONだけにする。項目は1つも省かず、この名前と順で書く。該当するものがない項目は、空の文字列""か空の配列[]にする。\n'
 LOOP = 800  # letters at the end of an answer in which a circle is looked for
@@ -122,6 +127,8 @@ def save(data):
             raise ValueError('使う生成AIの指定が不正です。')
         if now['effort'] not in EFFORTS or now['check_effort'] not in EFFORTS or now['limit'] and not re.fullmatch(r'[1-9]\d{3,5}', now['limit']):
             raise ValueError('考える長さと、出力の上限（1,000〜999,999トークン）を確かめてください。')
+        if any(now[k] and not VARIES.fullmatch(now[k]) for k in ('temperature', 'check_temperature')):
+            raise ValueError('答えのばらつき（temperature）は、0〜2の数で入れてください。')
         if now['url']:
             try:
                 parts = urllib.parse.urlsplit(now['url'])
@@ -177,9 +184,9 @@ def outline(schema):
 def request_of(now, model, system, parts, schema=None, name='answer', penalty=0):
     """parts: text, or the path of a PNG."""
     listed = [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.standard_b64encode(p.read_bytes()).decode()}} if isinstance(p, Path) else {'type': 'text', 'text': str(p)} for p in parts]
-    effort = now['check_effort' if name in CHECKS else 'effort']
+    effort, varies = now['check_effort' if name in CHECKS else 'effort'], now.get('check_temperature' if name in EXACT else 'temperature') or ''
     return {'model': model, 'messages': [{'role': 'system', 'content': system + (SHAPE + outline(schema) if schema else '')}, {'role': 'user', 'content': listed}], 'stream': True, 'stream_options': {'include_usage': True},
-            **({'reasoning_effort': effort} if effort else {}), **({'presence_penalty': penalty} if penalty else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
+            **({'reasoning_effort': effort} if effort else {}), **({'temperature': float(varies)} if VARIES.fullmatch(varies) else {}), **({'presence_penalty': penalty} if penalty else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
             **({'response_format': {'type': 'json_schema', 'json_schema': {'name': name, 'schema': schema, 'strict': True}}} if schema else {})}
 
 

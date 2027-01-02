@@ -18,7 +18,7 @@ from . import analysis, cases, grounding, inhouse, providers, stages, trial
 
 PROBLEM = re.compile(r'[0-9]{8}T[0-9]{6}-[0-9a-f]{6}')
 MOST, RUNS = 30, 20
-SETTINGS = ('model', 'check_model', 'effort', 'check_effort', 'limit')
+SETTINGS = ('model', 'check_model', 'effort', 'check_effort', 'limit', 'temperature', 'check_temperature')
 
 
 class GaveWay(BaseException):
@@ -157,7 +157,7 @@ class Measure:
         if not run:
             return False
         now = inhouse.settings()
-        if {k: now[k] for k in SETTINGS} != run['settings'] or not providers.configured(inhouse.NAME):
+        if {k: now[k] for k in SETTINGS} != {k: run['settings'].get(k, '') for k in SETTINGS} or not providers.configured(inhouse.NAME):
             self.change(run['id'], state='stopped', why='途中で部内の生成AIの設定が変わったため、止めました。')
             return True
         pid, folder = run['todo'][0], self.root / run['todo'][0]

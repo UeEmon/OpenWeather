@@ -87,6 +87,13 @@ class Running(unittest.TestCase):
             self.assertFalse(measure.solve(made(), None)['ok'])
 
 
+class English(unittest.TestCase):
+    def test_a_sentence_in_the_middle(self):
+        self.assertEqual(analysis.english('風が強い。The low moves to the east and the wind is strong. 雨です。'), ['The low moves to the east and the wind is strong.'])
+        for fine in ('TAF RJTT 020500Z 0206/0312 34016KT 9999 FEW030 BECMG 0209/0212', 'Open-Meteoの予想です。', ''):
+            self.assertEqual(analysis.english(fine), [])
+
+
 class Asking(Site):
     def test_only_an_administrator_measures(self):
         admin = self.start()
