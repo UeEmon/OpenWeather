@@ -7,7 +7,7 @@ import subprocess
 import wave
 
 from . import providers, spots, voicevox
-from .guides import MANNERS, VOICES
+from .guides import GUIDES, MANNERS, TRAINEE, VOICES
 from .places import NAME_READINGS
 
 RATE = 24000
@@ -237,7 +237,7 @@ def synthesize(engine, text, guide='hiyori'):
         seconds = max(3.0, len(text) / SILENT_CHARS_PER_SECOND)
         return b'\0\0' * int(seconds * RATE)
     if engine == voicevox.NAME:
-        return to_pcm(voicevox.speak(spoken(text)))
+        return to_pcm(voicevox.speak(spoken(text), *([voicevox.TRAINEE_SPEED] if guide == TRAINEE else [])))
     return to_pcm(providers.speak(engine, spoken(text), guide))
 
 
@@ -264,9 +264,10 @@ def forget(folder):
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def credit(engine, name):
+def credit(engine, guide):
+    name = GUIDES[guide]
     if engine == voicevox.NAME:
-        return f'音声: {voicevox.CREDIT}（予備のBOT音声）'
+        return f'音声: {voicevox.CREDIT}' + (f'によるAI合成音声（担当 {name}）' if guide == TRAINEE else '（予備のBOT音声）')
     if engine in providers.LABELS:
         return f'音声: {providers.LABELS[engine]}によるAI合成音声（担当 {name}）'
     return '音声なし（字幕のみ）'

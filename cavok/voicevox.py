@@ -1,6 +1,7 @@
 """The spare voice: a VOICEVOX engine beside CAVOK, which reads a video when no AI service can speak.
 
-It is nobody of the six who brief (guides.py): it says that it is a BOT, so that its voice is not taken for one of theirs.
+It is nobody of those who brief (guides.py): it says that it is a BOT, so that its voice is not taken for one of theirs.
+Only the trainee, who briefs for the organisation's own AI and has no other voice, speaks with it under her own name.
 VOICEVOX asks for the name of the voice wherever its sound is used (CREDIT).
 """
 import io
@@ -18,7 +19,7 @@ from . import providers
 NAME = 'voicevox'
 CREDIT, STYLE = 'VOICEVOX:四国めたん', 2  # the voice and the number the engine knows it by; both change together
 GREETING = 'ブリーフィングを、予備のBOT音声でお伝えします。'
-SPEED = 1.0
+SPEED, TRAINEE_SPEED = 1.0, 1.02
 SECONDS = 180  # for one piece, on a slow processor
 LONGEST = 80  # letters in one piece
 RATE = 24000
@@ -83,7 +84,7 @@ def pieces(text):
     return [p for p in out if p.strip(' 。、')]
 
 
-def speak(text):
+def speak(text, speed=SPEED):
     """WAV bytes. The words go along every time, because the engine forgets them when it starts again."""
     listed = {str(uuid.uuid5(uuid.NAMESPACE_URL, 'cavok:' + w)): entry(w, *said) for w, said in words(text).items()}
     if listed:
@@ -91,6 +92,6 @@ def speak(text):
     sound = b''
     for piece in pieces(text):
         query = json.loads(ask('audio_query', text=piece, speaker=STYLE))
-        with wave.open(io.BytesIO(ask('synthesis', {**query, 'speedScale': SPEED, 'outputSamplingRate': RATE, 'outputStereo': False}, speaker=STYLE))) as w:
+        with wave.open(io.BytesIO(ask('synthesis', {**query, 'speedScale': speed, 'outputSamplingRate': RATE, 'outputStereo': False}, speaker=STYLE))) as w:
             sound += (PAUSE if sound else b'') + w.readframes(w.getnframes())
     return providers.wav_bytes(sound, RATE)

@@ -81,9 +81,16 @@ class Engine(unittest.TestCase):
         self.assertEqual(chapters[0]['text'], voicevox.GREETING + '風は20ktです。')
         self.assertIn('Gemini', note)
         self.assertIn('上限です。', note)
-        self.assertIn('VOICEVOX:', speech.credit(spoke, 'あおと'))
-        self.assertNotIn('あおと', speech.credit(spoke, 'あおと') + chapters[0]['text'])
+        self.assertIn('VOICEVOX:', speech.credit(spoke, 'aoto'))
+        self.assertNotIn('あおと', speech.credit(spoke, 'aoto') + chapters[0]['text'])
         self.assertTrue(LISTED[0]['text'].startswith(guides.GREETINGS['aoto']))  # another try has the guide's own words again
+
+    def test_the_trainee_speaks_with_it_under_her_own_name(self):
+        listed = [{'title': 'はじめ', 'text': guides.GREETINGS['harune'] + '風は20ktです。'}]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(voicevox, 'speak', return_value=b'') as speak, mock.patch.object(speech, 'to_pcm', return_value=b'\1\0' * 24000):
+            spoke, chapters, _, _ = video.told('voicevox', listed, Path(folder) / 'a.wav', Path(folder) / 'kept', None, 'harune', lambda *_: None)
+        self.assertEqual((spoke, chapters, speak.call_args.args[1]), ('voicevox', listed, 1.02))
+        self.assertIn('担当 はるね', speech.credit(spoke, 'harune'))
 
     def test_when_nothing_can_speak(self):
         with self.assertLogs(level='WARNING'), self.assertRaisesRegex(providers.ProviderError, '上限'):

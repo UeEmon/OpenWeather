@@ -15,7 +15,7 @@ from pathlib import Path
 from . import analysis, charts, flight, grounding, inhouse, providers, readings, spots, units
 from .documents import now_jst, options, read_json, write_json
 from .flight import RequestError
-from .guides import GUIDES, tone
+from .guides import GUIDES, TRAINEE, tone
 from .library import tokens
 from .places import STATIONS
 
@@ -124,6 +124,8 @@ def _answer(documents, folder, document, chat, question, who, generate, stream, 
         writer, now = options()['writer']['default'], time.time()
         if documents.status(folder.name)['ai']['writer'] == inhouse.NAME and inhouse.allowed(inhouse.NAME):  # what was made inside is not sent out with a question
             writer = inhouse.NAME
+        if writer == inhouse.NAME:
+            who = TRAINEE
         known = documents.spots.active()
         history = [{'question': c['question'], 'answer': c['answer'][:800]} for c in chat[-4:]]
         entry = {'question': question, 'who': who, 'answer': '', 'charts': [], 'docs': [], 'changes': [], 'at': now_jst(), 'by': None, 'error': None}
