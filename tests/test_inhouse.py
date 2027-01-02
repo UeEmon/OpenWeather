@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from cavok import documents, edition, forecaster, inhouse, providers, schedule, spending, trial, voicevox
+from cavok import documents, edition, forecaster, guides, inhouse, providers, schedule, spending, trial, voicevox
 from cavok.flight import RequestError
 from tests.fake_ai import FakeAI
 from tests.samples import PLAN, at, iso
@@ -327,7 +327,27 @@ class Premises(Site):
                 mock.patch.object(forecaster.analysis, 'data_part', return_value=''), providers.paid_by(1):
             forecaster.busy.acquire()
             events = list(forecaster._answer(self.app.documents, self.app.documents.folder(did), document, [], '質問', 'hiyori', generate, stream, None))
-        self.assertEqual((asked, events[-1]['entry']['by']['label']), (['inhouse', 'inhouse'], '部内AI'))
+        entry = events[-1]['entry']
+        self.assertEqual((asked, entry['by']['label'], entry['who']), (['inhouse', 'inhouse'], '部内AI', 'harune'))
+
+    def test_the_trainee_briefs_what_the_own_ai_writes_and_nothing_else(self):
+        admin = self.start()
+        self.turn(admin, 'both')
+        self.call('/api/keys', {'claude': 'sk-company-1111'}, admin)
+        own = {'ai': {'writer': 'inhouse'}}
+        who = lambda **more: self.call('/api/documents', {**PLAN, **more}, admin)[1]['guide']
+        self.assertEqual([who(**own), who(**own, guide='akane'), who(guide='akane')], ['harune', 'harune', 'akane'])
+        self.assertIn(guides.assign(False, 'harune'), guides.SIX)
+        self.assertEqual(self.call('/api/documents', {**PLAN, **own, 'guide': 'nobody'}, admin)[0], 400)
+        plan = self.app.schedule
+        with mock.patch('cavok.schedule.time.time', return_value=at(20, 0)):
+            ids = [plan.add({**PLAN, 'brief_at': iso(22, 4), **more}, 1, now=at(20, 0))['id'] for more in ({'guide': 'aoto'}, own)]
+            seen = lambda: [{p['id']: p['guide'] for p in plan.list()}[i] for i in ids]
+            self.assertEqual(seen(), ['aoto', 'harune'])
+            self.turn(admin, 'inhouse')
+            self.assertEqual(seen(), ['harune'] * 2)
+            self.turn(admin, 'external')
+            self.assertEqual(seen(), ['aoto', None])
 
     def test_a_plan_after_the_switch_was_turned(self):
         admin = self.start()

@@ -27,7 +27,7 @@ class Voices(Running):
     def test_made_once_and_then_heard_by_everybody(self):
         with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'x' * 12}):
             before = self.told()[1]
-            self.assertEqual((before['can'], set(before['voices']), {v['url'] for v in before['voices'].values()}), (True, set(guides.GUIDES), {None}))
+            self.assertEqual((before['can'], set(before['voices']), {v['url'] for v in before['voices'].values()}), (True, set(guides.SIX), {None}))
             code, made = self.told('/api/voices/nagisa', {})
             self.assertEqual((code, made['by'], made['text']), (200, 'Gemini', voices.words('nagisa')), made)
             self.assertEqual(self.told('/api/voices/nagisa', {})[1], made)
@@ -73,7 +73,8 @@ class Voices(Running):
         self.assertIn('穏やかに晴れた日を表す「ひより」', voices.aloud('hiyori'))
 
     def test_only_for_those_who_are_in_and_only_these_files(self):
-        self.assertEqual(self.call('/api/voices/nobody', {})[0], 404)
+        for who in ('nobody', guides.TRAINEE):  # the trainee's words are not sent out to be read
+            self.assertEqual(self.call('/api/voices/' + who, {})[0], 404)
         for name in ('x.mp3', '..%2Fusers.sqlite3', 'a' * 32 + '.mp3'):
             self.assertEqual(self.call('/api/voices/' + name)[0], 404)
         self.cookie = ''

@@ -11,7 +11,7 @@ import re
 from . import basis, notam, overhead, point, pressure, sky, taf, providers, units
 from .analysis import foreign_kanji
 from .flight import ROLES, feet, ways, when_of
-from .guides import GREETINGS, tone
+from .guides import CLOSINGS, GREETINGS, tone
 
 LENGTHS = {'short': '短い（2分以内）', 'standard': '標準（4〜5分）'}
 CHARS_PER_SECOND = 6.5
@@ -391,6 +391,7 @@ def write(document, length, writer='none', checker='none', generate=providers.ge
     """(chapters with 'text', {'by', 'checked', 'note'}). The guide says a greeting first and, when an AI words the script, speaks in their own way."""
     listed, about = _write(document, length, writer, checker, generate, guide)
     listed[0]['text'] = GREETINGS[guide] + listed[0]['text']
+    listed[-1]['text'] += CLOSINGS.get(guide, '')
     return listed, about
 
 
@@ -419,7 +420,7 @@ def _write(document, length, writer, checker, generate, guide):
             # A cheaper model may write the first draft when another AI checks it; the usual one puts right what they find.
             draft = providers.SCRIPT_MODELS.get(writer) if attempt == 0 and checker != 'none' else None
             parts = ['材料:\n' + task] + (['前回の原稿と指摘です。指摘に当たる所を直し、全ての章を書き直してください。\n' + json.dumps(feedback, ensure_ascii=False)] if feedback else []) + ['章ごとの読み原稿を書いてください。']
-            texts, model = generate(writer, SYSTEM + '\n\n' + tone(guide), parts, form, 'video_script', **({'model': draft} if draft else {}))
+            texts, model = generate(writer, SYSTEM + '\n\n' + tone(guide, script=True), parts, form, 'video_script', **({'model': draft} if draft else {}))
             found, checked = problems(texts, material), None
             wrong = {i['chapter'] for i in found}
             # On the last try the chapters that are sound are kept, so they are compared even when another one is not.

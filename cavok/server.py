@@ -326,7 +326,7 @@ def handler(app):
                         status = providers.save_keys({router.NAME: key})
                     logging.info('API keys changed by %s: %s', self.user['id'], router.NAME)
                     return self.json(200, {'keys': status, 'unpaid': router.unpaid(key)})
-                if (m := re.fullmatch(r'/api/voices/([a-z]+)', path)) and m[1] in guides.GUIDES:
+                if (m := re.fullmatch(r'/api/voices/([a-z]+)', path)) and m[1] in guides.SIX:
                     app.users.limits.take([(('voice', self.user['id']), 20, 600)], '声を頼んだ回数が多いため、止めています。10分ほど待ってから、もう一度お試しください。')
                     try:
                         return self.json(200, app.voices.make(self.user['id'], m[1]))

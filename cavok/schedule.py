@@ -107,7 +107,7 @@ class Schedule:
             if sum(p.get('owner') == owner for p in self.plans.values()) >= MAX_PLANS:
                 raise RequestError(f'飛行予定は1人{MAX_PLANS}件までです。終わったものを消してください。')
             pid = secrets.token_hex(6)
-            self.plans[pid] = {'id': pid, 'body': {**plan, 'ai': ai, 'guide': guide or guides.assign(), **({'video': film} if film else {})}, 'cheap': cheap, 'request': req, 'brief_at': brief_at, 'created_at': iso(now),
+            self.plans[pid] = {'id': pid, 'body': {**plan, 'ai': ai, 'guide': guides.assign(inhouse.inside(ai['writer']), guide), **({'video': film} if film else {})}, 'cheap': cheap, 'request': req, 'brief_at': brief_at, 'created_at': iso(now),
                                **({} if owner is None else {'owner': owner}), **self.blank()}
             self.save()
             return self.view(self.plans[pid], self.starts())
@@ -153,6 +153,12 @@ class Schedule:
             return 'none'
         return inhouse.NAME if writer != 'none' and not inhouse.allowed(writer) else inhouse.side(writer)
 
+    @staticmethod
+    def guide(plan):
+        """Who will brief, as the switch stands now (documents._submit), or None while that is still to be drawn."""
+        who = plan['body'].get('guide')
+        return guides.TRAINEE if inhouse.inside(plan['body']['ai']['writer']) else who if who in guides.SIX else None
+
     def cheap(self, plan):
         """Whether it still waits for the companies' cheaper service: the switch may have been turned since it was planned."""
         return plan.get('cheap') and self.side(plan) == 'external'
@@ -183,7 +189,7 @@ class Schedule:
         """The plan for the screen, with the state of its document."""
         status = self.documents.status(plan['building']) if plan['building'] else {}
         return {**{k: plan.get(k) for k in ('id', 'request', 'brief_at', 'started', 'building', 'document', 'news', 'error', 'owner', 'cheap')},
-                'wishes': {k: plan['body'][k] for k in ('ai', 'video') if k in plan['body']}, 'guide': plan['body'].get('guide'),
+                'wishes': {k: plan['body'][k] for k in ('ai', 'video') if k in plan['body']}, 'guide': self.guide(plan),
                 'starts_at': iso(starts[plan['id']]) if plan['id'] in starts else None,
                 'making': {k: status.get(k) for k in ('step', 'label', 'progress', 'early', 'cheap')} if status else None}
 

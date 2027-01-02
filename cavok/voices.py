@@ -46,7 +46,7 @@ def mp3(pcm):
 class Voices:
     def __init__(self, folder, documents):
         self.folder, self.documents = folder, documents  # the documents know the book and the allowances
-        self.locks = {who: threading.Lock() for who in guides.GUIDES}
+        self.locks = {who: threading.Lock() for who in guides.SIX}
 
     def told(self, who):
         kept = (self.folder / file_name(who)).exists()
@@ -54,7 +54,7 @@ class Voices:
 
     def overview(self, person):
         with providers.paid_by(person, self.documents.usual_fund(person)):
-            return {'can': ENGINE in providers.speakers(), 'voices': {who: self.told(who) for who in guides.GUIDES}}
+            return {'can': ENGINE in providers.speakers(), 'voices': {who: self.told(who) for who in guides.SIX}}
 
     def make(self, person, who):
         """The introduction of this one, made now unless it is kept already."""

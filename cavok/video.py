@@ -14,7 +14,7 @@ from xml.sax.saxutils import escape
 
 from . import OUTSIDE, charts, overhead, providers, script, speech, voicevox
 from .flight import ROLES, feet, jst, ways, when_of
-from .guides import GREETINGS, GUIDES
+from .guides import GREETINGS, GUIDES, TRAINEE
 from .mapsvg import FONT
 from .taf import JST
 
@@ -493,7 +493,7 @@ def told(voice, listed, wav, kept, readings, guide, progress):
     failure = None
     for engine in dict.fromkeys((voice, 'none' if voice == voicevox.NAME else voicevox.NAME if voicevox.configured() and voice != 'none' else voice)):
         chapters = [dict(c) for c in listed]
-        if engine == voicevox.NAME:  # it does not give itself out for the one who briefs
+        if engine == voicevox.NAME and guide != TRAINEE:  # it does not give itself out for one of the six; the trainee has no other voice
             chapters[0]['text'] = voicevox.GREETING + chapters[0]['text'].removeprefix(GREETINGS[guide])
         try:
             progress('speaking', 0, len(chapters))
@@ -524,7 +524,7 @@ def make(document, folder, voice, length='standard', writer='none', checker='non
     wav, made = folder / 'narration.wav', []
     try:
         spoke, listed, timeline, spare = told(voice, listed, wav, kept, [*(document.get('readings') or []), *(document.get('spots') or [])], guide, progress)
-        document = {**document, 'voice_credit': speech.credit(spoke, GUIDES[guide]), 'script_credit': credit}
+        document = {**document, 'voice_credit': speech.credit(spoke, guide), 'script_credit': credit}
         seconds, entries = timeline[-1]['end'], []
         for i, t in enumerate(timeline):
             svg, png = folder / f'slide{i:02d}.svg', folder / f'slide{i:02d}.png'
