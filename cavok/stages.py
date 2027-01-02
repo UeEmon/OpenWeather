@@ -73,7 +73,7 @@ def told(readings):
 
 
 UPPER = ('chart:upper-', 'chart:forecast-', 'chart:section', 'chart:elements', 'chart:sigwx', 'chart:low-')
-GENERAL = ('地上天気図の解析', '上空の気圧配置の計算', '衛星・レーダーと経路', 'SIGMET')
+GENERAL = ('地上天気図の解析', '上空の気圧配置の計算', '衛星・レーダーと経路', '悪天予想図と経路', 'SIGMET')
 ALOFT = (*GENERAL, 'METAR', 'TAF', 'TAF判定', '上空の予報', '空港の下層の計算', '推奨の巡航高度', '航空機からの報告')
 
 

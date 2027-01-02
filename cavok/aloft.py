@@ -141,7 +141,7 @@ def close_ups(raw, url, ahead, bundle, path, cid):
 
 def usable(marks, charts):
     """The marks that can be drawn: a known close-up and kind, and enough places in that picture. The others are left out."""
-    held, out = {n['id']: n for c in charts for n in c.get('near') or []}, []
+    held, out = {n['id']: n for c in charts for n in c.get('near') or [] if not n.get('lettered')}, []  # the code has read the lettered one already
     for m in marks[:MOST_MARKS]:
         near, kind = held.get(m['chart']), KINDS.get(m['kind'])
         places = [p for p in m['points'] if near and shown(near, p['lat'], p['lon'])]

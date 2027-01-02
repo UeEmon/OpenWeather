@@ -6,7 +6,7 @@ import re
 
 OBSERVED, ANALYSED, FORECAST = '観測', '実況', '予想'
 FACTS = {'METAR': OBSERVED, '航空機からの報告': OBSERVED, 'TAF': FORECAST, 'TAF判定': FORECAST, '上空の予報': FORECAST, '地点の数値予報': FORECAST,
-         '空港の下層の計算': FORECAST, '上空の気圧配置の計算': FORECAST, '地上天気図の解析': 'chartsはforecastがfalseなら実況、trueなら予想。changesは予想',
+         '空港の下層の計算': FORECAST, '上空の気圧配置の計算': FORECAST, '悪天予想図と経路': FORECAST, '地上天気図の解析': 'chartsはforecastがfalseなら実況、trueなら予想。changesは予想',
          '衛星・レーダーと経路': 'whenに「実況」とあるものは観測、「1時間後の予想」は予想', '滞空地点の解析': '今のレーダーと衛星画像は観測、予想図と数値予報は予想'}
 MIXED = {'chart:discussion': '実況と予想の両方。本文の書き方で見分ける'}
 ANALYSED_CHARTS = ('chart:surface-now', 'chart:upper-300', 'chart:upper-850')

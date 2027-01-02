@@ -22,7 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import aloft, mapsvg, point, sky, taf
+from . import aloft, hazard, mapsvg, point, sky, taf
 from .collector import USER_AGENT
 from .flight import BACK, ROLES, epoch, ways, when_of
 from .places import PLACES, nearest, with_jma
@@ -392,6 +392,8 @@ def fetch_one(chart, bundle, folder, name, get):
                         entry['credit'] = f"気象庁ホームページ（{chart['page']}）の図を地点の周りで切り抜き、印を重ねて作成"
                     else:
                         to_png(raw, folder / name)
+                    if chart['id'] == 'chart:sigwx':
+                        entry.update(areas_on(raw, bundle, folder / name))
                     if chart['group'] == 'upper':
                         entry['near'] = near_route(url, raw, valid - base, bundle, folder / name, chart['id'])
                     entry['available'] = True
@@ -410,6 +412,16 @@ def fetch_one(chart, bundle, folder, name, get):
     else:
         entry['note'] = '取得できませんでした。提供元のページで確認してください。'
     return entry
+
+
+def areas_on(raw, bundle, path):
+    """What the code reads on the significant weather chart, or nothing when it looks other than expected: the whole chart is still good."""
+    try:
+        reading, near = hazard.read(raw, bundle, path)
+        return {'reading': reading, 'near': near}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        logging.warning('areas not read: %s', exc)
+        return {}
 
 
 def near_route(url, raw, ahead, bundle, path, cid):
