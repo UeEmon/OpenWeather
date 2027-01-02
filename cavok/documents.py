@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import aloft, analysis, batches, charts, collector, detour, flight, guides, inhouse, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
+from . import aloft, analysis, batches, charts, collector, detour, flight, guides, hazard, inhouse, mapsvg, point, providers, readings, routes, script, sky, spending, spots, timing, trial, typed, video, voicevox
 from .flight import RequestError
 from .taf import JST
 
@@ -394,8 +394,9 @@ class Documents:
         self.status(did, step='charts', progress=[0, 0])
         planned = charts.plan(bundle, time.time())
         found = charts.collect(planned, bundle, folder, progress=lambda n, total: self.status(did, progress=[n, total]))
-        points = point.facts(bundle, found)
-        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in [sky.fact(bundle, found)] if f]
+        points, areas = point.facts(bundle, found), hazard.fact(bundle, found)
+        bundle['attention'], bundle['facts'] = point.points(bundle, points, found), bundle['facts'] + points + [f for f in (sky.fact(bundle, found), areas) if f]
+        bundle['attention'] = sorted([*bundle['attention'], *hazard.points(areas)], key=lambda p: flight.ORDER[p['level']])
         bundle['spots'] = spots.of_flight(self.spots.active(), bundle)
         svg, used = mapsvg.route_map(bundle, 1200, 900, [('image/png', mapsvg.GSI)], lambda url: charts.http_get(url)[0], (4, 10), offers=detour.lines(bundle), warnings=bundle['navwarns'])
         mapsvg.to_png(svg, folder / 'route.png')

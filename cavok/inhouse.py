@@ -38,6 +38,10 @@ FIELDS = {'mode': 'CAVOK_AI_MODE', 'url': 'CAVOK_INHOUSE_URL', 'model': 'CAVOK_I
 EFFORTS = {'': 'サーバーに任せる', 'low': '短い', 'medium': 'ふつう', 'high': '長い'}
 SILENCE = 1800  # seconds without a word: a small server reads the charts for long before it begins to write
 CHECKS = ('fact_check', 'video_check', 'checker_trial')  # the steps that judge a text
+# Many servers hold the model to the schema without showing it. A model that believes an object is complete then finds only spaces allowed, and writes them for ever.
+SHAPE = '\n\n答えは、次の形のJSONだけにする。項目は1つも省かず、この名前と順で書く。該当するものがない項目は、空の文字列""か空の配列[]にする。\n'
+LOOP = 800  # letters at the end of an answer in which a circle is looked for
+PENALTIES = .3, .6  # presence_penalty of the further tries: it does not grow with the length, as frequency_penalty does, and leaves long texts readable
 LONGEST = 2 * 3600  # for one answer; a model that repeats itself would otherwise never end
 _lock = threading.Lock()
 
@@ -47,7 +51,11 @@ class Failed(RuntimeError):
 
 
 class Endless(Failed):
-    """The answer reached the limit. Now and then a model does not stop; asked once more, it usually does."""
+    """The answer reached the limit, or went in circles. Now and then a model does not stop; asked once more, it usually does."""
+
+    def __init__(self, text, circled=False):
+        super().__init__(text)
+        self.circled = circled
 
 
 # ---- the switch ----
@@ -153,12 +161,20 @@ def failed(exc):
     return Failed(f'{LABEL}: {why}（{code}）')
 
 
-def request_of(now, model, system, parts, schema=None, name='answer'):
+def outline(schema):
+    """The names and the order of a schema, without the long lists of allowed ids."""
+    kind = schema['type']
+    if kind == 'object':
+        return '{' + ', '.join(f'"{k}": {outline(v)}' for k, v in schema['properties'].items()) + '}'
+    return f"[{outline(schema['items'])}, …]" if kind == 'array' else {'string': '"…"', 'boolean': 'true/false'}.get(kind, '0')
+
+
+def request_of(now, model, system, parts, schema=None, name='answer', penalty=0):
     """parts: text, or the path of a PNG."""
     listed = [{'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.standard_b64encode(p.read_bytes()).decode()}} if isinstance(p, Path) else {'type': 'text', 'text': str(p)} for p in parts]
     effort = now['check_effort' if name in CHECKS else 'effort']
-    return {'model': model, 'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': listed}], 'stream': True, 'stream_options': {'include_usage': True},
-            **({'reasoning_effort': effort} if effort else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
+    return {'model': model, 'messages': [{'role': 'system', 'content': system + (SHAPE + outline(schema) if schema else '')}, {'role': 'user', 'content': listed}], 'stream': True, 'stream_options': {'include_usage': True},
+            **({'reasoning_effort': effort} if effort else {}), **({'presence_penalty': penalty} if penalty else {}), **({'max_tokens': int(now['limit'])} if now['limit'].isdigit() else {}),
             **({'response_format': {'type': 'json_schema', 'json_schema': {'name': name, 'schema': schema, 'strict': True}}} if schema else {})}
 
 
@@ -184,16 +200,25 @@ def thoughtless(pieces):
         yield held
 
 
-def stream(system, parts, done, model=None, schema=None, name='answer', now=None, silence=SILENCE):
+def circles(text):
+    """Does the end of the text only repeat itself, or hold nothing but spaces? Such an answer never ends."""
+    end = text[-LOOP:]
+    if len(end) < LOOP:
+        return False
+    return not end[-LOOP // 2:].strip() or any(end[step:] == end[:-step] for step in range(1, LOOP // 4 + 1))
+
+
+def stream(system, parts, done, model=None, schema=None, name='answer', now=None, silence=SILENCE, penalty=0):
     """Yield the answer piece by piece, then done(usage). An answer that did not finish raises at the end."""
     import openai
     now = now or settings()
     ended = usage = None
+    tail, fresh = '', 0
     until = time.time() + LONGEST
 
     def pieces():
-        nonlocal ended, usage
-        with client(now, silence) as link, link.chat.completions.create(**request_of(now, model or now['model'], system, parts, schema, name)) as chunks:
+        nonlocal ended, usage, tail, fresh
+        with client(now, silence) as link, link.chat.completions.create(**request_of(now, model or now['model'], system, parts, schema, name, penalty)) as chunks:
             for chunk in chunks:
                 if time.time() > until:
                     raise Failed(f'{LABEL}: 答えが終わらないため、止めました。')
@@ -202,6 +227,12 @@ def stream(system, parts, done, model=None, schema=None, name='answer', now=None
                     ended = choice.finish_reason or ended
                     if choice.delta.content:
                         yield choice.delta.content
+                        tail, fresh = (tail + choice.delta.content)[-LOOP:], fresh + len(choice.delta.content)
+                        if fresh >= LOOP // 4:
+                            fresh = 0
+                            if circles(tail):
+                                ended = 'loop'
+                                return
     some = False
     try:
         for piece in thoughtless(pieces()):
@@ -217,6 +248,8 @@ def stream(system, parts, done, model=None, schema=None, name='answer', now=None
         raise
     done(usage)
     if ended != 'stop' or not some:
+        if ended == 'loop':
+            raise Endless(f'{LABEL}: 同じ言葉を繰り返して終わらないため、途中で止めました。もう一度作るか、別のモデルで試してください。', circled=True)
         raise (Endless if ended == 'length' else Failed)(f'{LABEL}: ' + ('答えが長さの上限で切れました。設定画面の出力の上限か、サーバーで一度に扱える長さを増やすか、考える長さを短くしてください。' if ended == 'length' else '応答が完了しませんでした。'))
 
 
@@ -234,10 +267,15 @@ def fits(value, schema):
 
 
 def ask(system, parts, schema, name, done, **more):
-    try:
-        text = ''.join(stream(system, parts, done, schema=schema, name=name, **more))
-    except Endless:
-        text = ''.join(stream(system, parts, done, schema=schema, name=name, **more))
+    """An answer that does not end is asked for again, with a light penalty on words said before. A circle is noticed early and may be
+    tried twice more; one that filled the whole limit only once more, as that takes long."""
+    for penalty in (0, *PENALTIES):
+        try:
+            text = ''.join(stream(system, parts, done, schema=schema, name=name, penalty=penalty, **more))
+            break
+        except Endless as exc:
+            if penalty == PENALTIES[-1] or penalty and not exc.circled:
+                raise
     try:
         answer = json.loads(text)
     except ValueError:

@@ -127,6 +127,7 @@ class Data:
             for place in (f.get('airports') or [] if f['type'] == '空港の下層の計算' else []):
                 for code in self.roles.get(place['role'], []):
                     self.stations[code].model(place)
+        self.hazard = next((f for f in facts if f['id'] == 'hazard' and f.get('heights')), None)
         self.surface = next((f for f in facts if f['id'] == 'pressure' and f.get('available')), None)
         self.centres = self.read_centres()
         self.winds = [f['wind_along'] for f in facts if f['type'] == '上空の予報' and f.get('wind_along')]
@@ -350,6 +351,21 @@ def of_freezing(sentence, data):
             yield f'経路の0℃の高度は、数値予報では約{round(low, -2):,}〜{round(high, -2):,}ftです'
 
 
+FLIGHT_LEVELS = re.compile(r'FL ?(\d{2,3}) ?(?:〜|～|から|-|~|/) ?(?:FL ?)?(\d{2,3})(?!\d)')
+OTHER_SOURCE = re.compile('SIGMET|シグメット|下層悪天|狭域|断面|シアー|数値予報|計算|ジェット|軸|PIREP|報告|METAR|TAF|巡航|風')
+
+
+def of_hazard(sentence, data, chart=False):
+    """The heights of turbulence and the like on the significant weather chart. chart: the text is about that chart, so the sentence need not name it."""
+    if not data.hazard or not (chart or re.search('悪天予想図|FBJP', sentence)) or not re.search('乱気流|CAT|山岳波|着氷|CB|積乱雲', sentence) or OTHER_SOURCE.search(sentence) or DENIED.search(sentence):
+        return
+    heights = data.hazard['heights']
+    for m in FLIGHT_LEVELS.finditer(sentence):
+        low, high = sorted((int(m[1]), int(m[2])))
+        if [low, high] not in heights and not any(base <= low and high <= top for base, top in heights):
+            yield f"国内悪天予想図に{m[0]}の予想域はありません。図の域の高度は{'、'.join(f'FL{b:03d}〜FL{t:03d}' for b, t in heights)}です（ジェット軸の高度を乱気流の高度としない）"
+
+
 def of_flight(sentence, data):
     """The planned times of the flight itself."""
     for m in re.finditer(r'(出発|到着)(?:予定)?(?:時刻)?(?:の|は|（|\()?[^。、\d]{0,3}(\d{1,2}):(\d{2})', sentence):
@@ -378,8 +394,8 @@ def unsure(sentence, data):
             yield f'{h}:{m}は、どのデータの時刻にもありません'
 
 
-def examine(text, data, role=None, reading=False):
-    """[{'sentence', 'problem', 'sure'}]. role: the airport a text is about. reading: a text about what a chart shows, whose values nobody else has."""
+def examine(text, data, role=None, reading=False, hazard=False):
+    """[{'sentence', 'problem', 'sure'}]. role: the airport a text is about. reading: a text about what a chart shows, whose values nobody else has. hazard: that chart is the significant weather chart."""
     out = []
     for s in sentences(text):
         if GENERAL.search(s):
@@ -388,6 +404,9 @@ def examine(text, data, role=None, reading=False):
         own = reading and '予定時刻' not in s  # a chart of one airport has figures of its own, but not for the time the TAF was judged for
         wrong = [p for check in (lambda: [] if own else said, lambda: of_schedule(s, data, role), lambda: of_centres(s, data), lambda: of_typhoon(s, data), lambda: of_wind(s, data), lambda: of_jet(s, data), lambda: of_freezing(s, data), lambda: of_flight(s, data)) for p in check()]
         out += [{'sentence': s.strip(), 'problem': p, 'sure': True} for p in dict.fromkeys(wrong)]
+        levels = [] if wrong else list(of_hazard(s, data, hazard))
+        out += [{'sentence': s.strip(), 'problem': p, 'sure': data.hazard['all_read']} for p in levels]
+        wrong += levels
         if own:
             out += [{'sentence': s.strip(), 'problem': p, 'sure': False} for p in dict.fromkeys(said)]
         if not wrong and not reading:
@@ -444,7 +463,16 @@ def left_out(result, bundle):
             if s['kind'] in ('台風', '熱帯低気圧') and not (re.search('台風|熱帯低気圧', said) and (not s['pressure_hpa'] or re.search(f"{s['pressure_hpa']} ?hPa", said))):
                 text = f"{chart['time_jst'].removesuffix(' JST')}の実況図では、{s['area'] or s['where']}に" + (f"{s['pressure_hpa']}hPaの" if s['pressure_hpa'] else '') + f"{s['kind']}があります。" + (f"移動は{s['moving']}です。" if s['moving'] else '')
                 out.append({'role': None, 'what': s['kind'] + 'の位置と気圧', 'text': text})
-    return out
+    return out + unmet(result, bundle, whole)
+
+
+def unmet(result, bundle, whole):
+    """The areas of the significant weather chart that the flight passes and no sentence gives the heights of."""
+    texts = [*whole, (result['route'] or {}).get('explanation', ''), *(v['text'] for v in result['study'].values() if isinstance(v, dict)), *(c[k] for c in result['charts'] for k in ('finding', 'impact'))]
+    there = lambda level: rf'(?:(?:FL ?|(?:[〜～/-]|から) ?)0*{level}(?!\d)|(?<![\d,]){level * 100:,} ?(?:ft|〜|～|から))'
+    said = lambda m: any(re.search(there(m['base']), s) and re.search(there(m['top']), s) for t in texts for s in sentences(t))
+    fact = next((f for f in bundle['facts'] if f['id'] == 'hazard'), {})
+    return [{'role': None, 'study': 'convection' if m['kind'] == 'cb' else 'turbulence', 'what': f"{m['way']}経路の{m['what']}の予想域", 'text': m['text']} for m in fact.get('met', []) if not said(m)]
 
 
 # ---- the document ----
@@ -466,7 +494,7 @@ def parts(result):
 def issues(result, bundle, charts):
     """What is wrong or unsure in a document, for the AI that puts it right."""
     data = Data(bundle, charts)
-    return [{'where': name, **found} for name, holder, key, role, reading in parts(result) for found in examine(holder[key], data, role, reading)]
+    return [{'where': name, **found} for name, holder, key, role, reading in parts(result) for found in examine(holder[key], data, role, reading, name.endswith('chart:sigwx'))]
 
 
 def asked(found):
@@ -487,7 +515,7 @@ def mend(result, bundle, charts):
     fill(result, bundle, charts)
     told = {a['role']: a for a in result['airports']}
     for gap in left_out(result, bundle):
-        holder, key = (told[gap['role']], 'explanation') if gap['role'] in told else (result['study']['surface'], 'text')
+        holder, key = (told[gap['role']], 'explanation') if gap['role'] in told else (result['study'][gap.get('study', 'surface')], 'text')
         if gap['role'] and gap['role'] not in told:
             told[gap['role']] = holder = {'role': gap['role'], 'explanation': '', 'facts': [f['id'] for f in bundle['facts'] if f.get('role') == gap['role']]}
             result['airports'].append(holder)

@@ -49,7 +49,7 @@ function cite(ref, extra = {}) {
   return other && other[2] in stations ? el('span', {class: 'cite'}, `${{metar: 'METAR', taf: 'TAF', judge: 'TAF判定'}[other[1]]} ${other[2]}`) : null;
 }
 const miles = km => Math.round(km / 1.852);
-const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : f.id === 'pressure' || f.id === 'sky' ? f.id : /^(upper|sigmet|aireport|detour|cruise)/.test(f.id) ? 'route' : /^(pattern|ground)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
+const anchor = f => /^(point|model):/.test(f.id) ? 'airport-' + doc.airports[f.role].icao : f.station ? 'airport-' + f.station : f.id === 'pressure' || f.id === 'sky' ? f.id : /^(upper|sigmet|aireport|detour|cruise)/.test(f.id) ? 'route' : /^(pattern|ground|hazard)/.test(f.id) ? 'study' : f.type === 'NOTAM' ? 'notam' : 'confirm';
 const cites = refs => { const found = [...new Set(refs)].map(r => cite(r)).filter(Boolean); return found.length ? el('div', {class: 'cites'}, found) : null; };
 
 function point(p, i) {
@@ -292,14 +292,15 @@ function study() {
   const s = doc.result.study, close = doc.charts.flatMap(c => (c.near || []).map(near => ({...c, ...near, chart: c}))), ground = facts.get('ground'), upper = facts.get('upper');
   if (!s && !close.length) return null;
   const marks = n => s ? s.marks.filter(m => m.chart === n.id && m.basis) : [], some = n => n === null || n === undefined ? '—' : n;
-  const drawn = close.filter(n => n.marked), plain = close.filter(n => !n.marked);
+  const drawn = close.filter(n => n.marked), plain = close.filter(n => !n.marked && !n.lettered), lettered = close.filter(n => n.lettered), hazard = facts.get('hazard');
   const figure = n => el('figure', {class: 'chart'}, el('button', {type: 'button', onclick: () => zoom({...n.chart, file: n.marked || n.file, name: n.name}), 'aria-label': n.name + 'を大きく見る'}, el('img', {src: base + (n.marked || n.file), alt: '', loading: 'lazy'})),
     el('figcaption', {}, el('h4', {}, n.name + (n.chart.id.endsWith('-return') ? '（復路）' : '')), el('p', {class: 'time'}, shown(n.chart), el('em', {}, gap(n.chart))), marks(n).length > 0 && el('ul', {}, marks(n).map(m => el('li', {}, el('b', {}, m.label), `　${m.basis}`))),
-      el('p', {class: 'credit'}, link(n.page, '提供元で見る'), '　気象庁ホームページの図を経路の周りで切り抜き、経路・緯線・経線' + (n.marked ? '・解析した線' : '') + 'を重ねて作成')));
+      el('p', {class: 'credit'}, link(n.page, '提供元で見る'), n.lettered ? '　気象庁の国内悪天予想図から地図の部分を切り抜き、経路と域の文字を重ねて作成' : '　気象庁ホームページの図を経路の周りで切り抜き、経路・緯線・経線' + (n.marked ? '・解析した線' : '') + 'を重ねて作成')));
   const profile = upper?.available ? upper.points.filter(p => p.showalter !== undefined) : [], lowest = profile.map(p => p.showalter).filter(v => v !== null), highest = profile.map(p => p.k_index).filter(v => v !== null);
   return el('section', {class: 'sheet stack', id: 'study'}, el('h2', {}, '上空と悪天の解析'), s && [text(s.overview), judge('study')],
     drawn.length > 0 && el('div', {}, el('h3', {}, '天気図に重ねた解析'), el('p', {class: 'muted'}, (s ? '実線・色の付いた範囲・丸は、AIが図から読み取った位置です。' : '') + '「計算」とある破線は、数値予報の格子からコードが計算した谷・尾根・ジェット気流の軸・寒気の等温線です。どちらも目安で、気象庁の解析ではありません。赤紫の線が経路です。'), el('div', {class: 'charts'}, drawn.map(figure))),
     s && STUDY.filter(([key]) => s[key]).map(([key, title]) => el('div', {}, el('h3', {}, title), text(s[key].text), cites(s[key].charts))),
+    hazard && el('div', {}, el('h3', {}, '国内悪天予想図の域と経路'), el('div', {class: 'charts'}, lettered.map(figure)), el('ul', {}, hazard.texts.map(t => el('li', {}, t))), el('p', {class: 'muted'}, hazard.note)),
     plain.length > 0 && el('details', {}, el('summary', {}, `線を重ねていない拡大図（${plain.length}枚）`), el('div', {class: 'charts'}, plain.map(figure))),
     (ground?.available || lowest.length > 0) && el('details', {}, el('summary', {}, '解析に使った数値'),
       lowest.length > 0 && el('p', {}, `経路の上空　ショワルター安定指数の最低 ${Math.min(...lowest)}（0に近いか負で、対流雲が発達しやすい）　K指数の最高 ${Math.max(...highest)}（大きいほど発達しやすい）`),
