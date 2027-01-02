@@ -363,7 +363,31 @@ function checksNote() {
   const last = doc.checks.at(-1), by = doc.result.by;
   if (!by) return null;
   return el('div', {class: 'stack'}, el('p', {class: 'muted'}, `解析・解説は${by.label}（${by.model}）が作りました。`, !last ? '別のAIによる事実確認はしていません。' : last.ok ? `${last.label}（${last.model}）が、データと図に合うことを確認しました。AIの確認は完全ではありません。` : `${last.label}（${last.model}）が、次の点に疑問を残しています。`),
-    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))));
+    last && !last.ok && el('ul', {class: 'error summary'}, last.issues.map(i => el('li', {}, `${i.where}: ${i.problem}`))), valuesNote(by.values));
+}
+
+// What the program found when it compared the figures of the text with the data.
+function valuesNote(values) {
+  if (!values) return null;
+  const {cut, added, unsure} = values, list = (title, items) => items.length > 0 && el('details', {}, el('summary', {}, `${title} ${items.length}件`), el('ul', {class: 'summary'}, items.map(t => el('li', {}, t))));
+  return el('div', {}, el('p', {class: 'muted'}, '文章の中の空港・高気圧や低気圧・飛行時刻などの値は、プログラムがデータと照合しました。図だけから読める値は照合できません。'),
+    list('データと合わないため除いた文', cut.map(i => `${i.where}: 「${i.sentence}」 ${i.problem}`)), list('書き漏れていたため、データから加えた文', added.map(i => `${i.what}: ${i.text}`)),
+    list('数値のデータにない値（図の読み取りなど。原図で確認）', unsure.map(i => `${i.where}: 「${i.sentence}」 ${i.problem.split('。')[0]}`)));
+}
+
+// Areas on a chart can only be confirmed by a person. Who looked, and when, stays with the document.
+function originals(items) {
+  const box = el('div', {class: 'stack', id: 'originals'});
+  if (!items?.length) return box;
+  box.replaceChildren(el('h3', {}, `原図で確認　${items.filter(i => i.done).length}/${items.length}`), el('p', {class: 'muted'}, 'AIは、図の中の範囲や高度を読み間違えることがあり、プログラムでは見つけられません。原図を見た人が印を付けてください。'),
+    ...items.map(item => {
+      const tick = el('input', {type: 'checkbox', checked: Boolean(item.done), onchange: async () => {
+        tick.disabled = true;
+        try { box.replaceWith(originals((await api(`documents/${id}/originals`, {key: item.key, done: tick.checked})).originals)); } catch (error) { tick.checked = !tick.checked; tick.disabled = false; tick.closest('div').append(failure(error)); }
+      }});
+      return el('div', {}, el('label', {}, tick, ' ', el('b', {}, item.title), `　${item.look}`), item.charts.map(c => charts.get(c)?.available && cite(c)), item.done && el('p', {class: 'muted'}, `${item.done.by} が ${clock(item.done.at)} に確認`));
+    }));
+  return box;
 }
 
 // For administrators: several models check this document with known errors in it.
@@ -436,7 +460,7 @@ async function watch() {
 function answered(entry) {
   return el('article', {}, el('p', {class: 'q'}, entry.question), el('div', {class: 'a'}, signed(entry.who), changes(entry.changes), shots(entry.charts), prose(entry.answer, entry), used(entry), entry.error && failure(entry.error), by(entry), entry.answer && rate(id, 'answer-' + entry.at)));
 }
-const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model}）の回答です。別のAIによる確認はしていません。${clock(e.at)}`);
+const by = e => e.by && el('p', {class: 'credit'}, `${e.by.label}（${e.by.model}）の回答です。別のAIによる確認はしていません。${e.values ? '空港・高気圧や低気圧・飛行時刻などの値は、プログラムがデータと照合しました。' : ''}${e.values?.cut.length ? `データと合わない文を${e.values.cut.length}つ除きました。` : ''}${clock(e.at)}`);
 const changes = list => list?.length > 0 && el('div', {class: 'level caution', style: 'display:block;padding:8px 12px;font-weight:500'}, el('b', {}, '資料を作ったあとに新しい発表がありました'), list.map(c => el('p', {class: 'raw'}, c.raw)));
 const shots = list => list?.some(c => c.available) && el('div', {class: 'shots'}, list.filter(c => c.available).map(c => el('button', {type: 'button', onclick: () => zoom(c)}, el('img', {src: base + c.file, alt: ''}), el('span', {}, el('b', {}, c.name), el('br'), shown(c)))));
 const used = entry => entry.docs?.length > 0 && el('details', {}, el('summary', {}, `調べた参考資料 ${entry.docs.length}件`), entry.docs.map(passage));
@@ -566,7 +590,7 @@ function render(status) {
     el('nav', {class: 'jump', 'aria-label': '資料の中'}, nav.map(([to, name]) => el('a', {href: '#' + to}, name))),
     el('section', {class: 'sheet stack', id: 'points'}, el('p', {class: 'headline'}, doc.result.headline), doc.result.by && el('ul', {class: 'summary'}, doc.result.summary.map(s => el('li', {}, s))),
       doc.notices.map(n => el('p', {class: 'muted'}, n)), el('div', {}, doc.result.points.map((p, i) => point(p, i))),
-      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), trialBox(status.trial), spent(usage)),
+      left.length > 0 && el('div', {}, el('h3', {}, 'データがない・判定できない・そのほかの点'), left.map(p => el('p', {class: 'muted', style: 'margin-top:8px'}, el('span', {class: 'level ' + p.level}, LEVELS[p.level]), `${p.place} ${p.title}。${p.detail}`))), checksNote(), status.step === 'done' && originals(status.originals), trialBox(status.trial), spent(usage)),
     status.step === 'done' && el('section', {class: 'sheet stack no-print', id: 'feedback'}, el('h2', {}, 'この資料の評価'), el('p', {class: 'muted'}, '資料全体の評価です。注意点・空港・経路・図・質問への回答は、それぞれの下で評価できます。評価とコメントは管理者が読みます。'), judge('overall')),
     status.step === 'done' && el('section', {class: 'sheet stack no-print'}, el('h2', {}, '動画・保存・印刷・削除'), outside(), film(status.video), packer(id, page),
       el('div', {class: 'row'}, el('button', {class: 'button plain', onclick: () => print()}, '印刷・PDFで保存'), remover())),
