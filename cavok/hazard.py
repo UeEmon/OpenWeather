@@ -15,6 +15,7 @@ FRAME = (346, 42, 1478, 1087)  # the map in the sheet: left, top, right, bottom
 FIT = (complex(3909), complex(1184.4, -1508))  # scale, and the place of the North Pole, fitted to the lines of latitude
 AREAS = {'cat': ((153, 0, 51), '乱気流域', 7), 'wave': ((124, 96, 53), '山岳波の域', 7), 'cb': ((60, 60, 60), '積乱雲などの囲み', 3)}  # colour, name, half the gap between two dashes
 COVER = [(dx, dy) for dx in range(-8, 9, 2) for dy in range(-8, 9, 2)]
+THUNDER = '雷電'
 LEAST = 1000  # pixels; the eye of a letter is no area
 LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
 ENDS_NM = 100  # climb and descent
@@ -161,6 +162,30 @@ def labels(data, kind, colour):
     return out
 
 
+def thunder(data):
+    """[(x, y)], the middles of the red signs of a thunderstorm: an upright on the left, a stroke along the top, and no stroke at the bottom."""
+    left, top, right, bottom = FRAME
+    red = {(x, y) for y in range(top, bottom) for x in range(left, right) for r, g, b in [data[(y * SIZE[0] + x) * 3:(y * SIZE[0] + x) * 3 + 3]] if 195 <= r <= 230 and g < 80 and abs(g - b) < 6}
+    out = []
+    while red:
+        todo, held = [red.pop()], set()
+        while todo:
+            x, y = todo.pop()
+            held.add((x, y))
+            for p in [(x + a, y + b) for a in range(-2, 3) for b in range(-2, 3)]:
+                if p in red:
+                    red.remove(p)
+                    todo.append(p)
+        xs, ys = [x for x, _ in held], [y for _, y in held]
+        wide, high = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        if 12 <= wide <= 26 and 10 <= high <= 26:
+            upright = sum((min(xs), y) in held for y in range(min(ys), max(ys) + 1)) / high
+            over, under = (sum((x, y) in held for x in range(min(xs), max(xs) + 1)) / wide for y in (min(ys), max(ys)))
+            if upright > .8 and over > .6 > under:
+                out.append((min(xs) + wide // 2, min(ys) + high // 2))
+    return out
+
+
 def arrows(data, kind, colour):
     """[(end, other end)] of the thin lines of this colour that are long enough to lead from a label to an area."""
     left, top, right, bottom = FRAME
@@ -192,8 +217,11 @@ def reach(area, spot):
     return next((n for n in range(0, 25) for a in range(-n, n + 1) for b in ((-n, n) if abs(a) < n else range(-n, n + 1)) if (y + b) * w + x + a in area['inside']), 99)
 
 
-def belong(data, kind, colour, areas):
-    """Give each area the labels whose arrow ends at it, and return every label. An area that two labels or none point at keeps none."""
+def belong(data, kind, colour, areas, storms=()):
+    """Give each area the labels whose arrow ends at it, and return every label. An area that two labels or none point at keeps none.
+
+    storms: the signs of thunderstorms. One inside an area, or in the box that belongs to it, holds for the area, up to the height of its clouds.
+    """
     told = labels(data, kind, colour)
     groups = []
     for label in told:  # the lines of one box stand under each other
@@ -212,6 +240,11 @@ def belong(data, kind, colour, areas):
         mine = {g for g, a in ends if a == n}
         alone = len(mine) == 1 and len({a for g, a in ends if g in mine}) == 1
         area['labels'] = [{k: v for k, v in l.items() if k not in 'xy'} for l in groups[min(mine)] if 'top' in l] if alone else []
+        if kind == 'cb' and any(reach(area, s) == 0 or alone and edge(groups[min(mine)], s) == 0 for s in storms):
+            area['thunder'] = True
+            cloud = next((i for i, l in enumerate(area['labels']) if l['what'] == 'CB'), None)
+            if cloud is not None:
+                area['labels'].insert(cloud + 1, {**area['labels'][cloud], 'what': THUNDER})
     return told
 
 
@@ -222,7 +255,8 @@ def read(raw, bundle, path):
         raise ValueError('地図の位置が変わりました')
     left, top, right, bottom = FRAME
     found = [{'kind': k, 'name': name, **o} for k, (colour, name, gap) in AREAS.items() for o in outlined(data, colour, gap)][:len(LETTERS)]
-    every = [label for kind, (colour, _, _) in AREAS.items() for label in belong(data, kind, colour, [f for f in found if f['kind'] == kind])]
+    storms = thunder(data)
+    every = [label for kind, (colour, _, _) in AREAS.items() for label in belong(data, kind, colour, [f for f in found if f['kind'] == kind], storms)]
     routes, areas = aloft.ways(bundle), []
     for letter, area in zip(LETTERS, found):
         ways = []
@@ -231,7 +265,7 @@ def read(raw, bundle, path):
             gone, here = sky.distances(line), [point.spot(FIT, *p) for p in line]
             inside = [left <= x < right and top <= y < bottom and (int(y) - top) * (right - left) + int(x) - left in area['inside'] for x, y in here]
             ways.append([[5 * round(gone[i] / geo.KM_PER_NM / 5) for i in run] for run in sky.runs(inside, gone)])
-        areas.append({'letter': letter, 'kind': area['kind'], 'name': area['name'], 'labels': area['labels'], 'ways': ways})
+        areas.append({'letter': letter, 'kind': area['kind'], 'name': area['name'], 'labels': area['labels'], 'ways': ways, **({'thunder': True} if area.get('thunder') else {})})
     heights = sorted({(l['base'], l['top']) for l in every if 'top' in l})
     grades = sorted({(l['base'], l['top'], l['strength']) for l in every if 'top' in l and l['what'] == '乱気流'})
     return {'areas': areas, 'heights': [list(h) for h in heights], 'grades': [list(g) for g in grades], 'all_read': bool(every) and all('top' in l for l in every)}, [close_up(raw, routes, found, path)]
@@ -266,7 +300,7 @@ def fact(bundle, charts):
     met = crossed(areas, bundle, chart.get('valid_jst'))
     return {'id': 'hazard', 'type': '悪天予想図と経路', 'available': True, 'raw': None, 'valid_jst': chart.get('valid_jst'), 'areas': areas, 'texts': told(areas, bundle),
             'met': met, 'heights': chart['reading']['heights'], 'grades': chart['reading'].get('grades', []), 'all_read': chart['reading']['all_read'],
-            'note': '国内悪天予想図の色の線と、域に付く表示の数字を、コードが読み取った値です。距離は出発地から（復路は復路の出発地から）。A、B…の文字は、経路を重ねた切り抜き図のもの。線が途切れて読めなかった域や、図にない悪天は含みません。'}
+            'note': '国内悪天予想図の色の線と、域に付く表示の数字、雷電の記号を、コードが読み取った値です。距離は出発地から（復路は復路の出発地から）。A、B…の文字は、経路を重ねた切り抜き図のもの。線が途切れて読めなかった域や、図にない悪天は含みません。'}
 
 
 WITHIN, OUTSIDE = '巡航高度がこの範囲に入ります', '巡航高度はこの範囲に入りません'
@@ -335,6 +369,6 @@ def told(areas, bundle):
             for first, last in area['ways'][n]:
                 stretch = part(first, last, total)
                 heights = [f"{named(mine)}の予想域は{levels(mine[0])}" + (f'で、{passes(mine[0], (first, last), altitude, total)}' if altitude else 'です') for mine in layers(area)]
-                said.append(f"{way}経路{stretch}は、{area['name']}{area['letter']}の内側です。" + ('。'.join(heights) + '。' if heights else '高度は、図の表示で確かめてください。'))
+                said.append(f"{way}経路{stretch}は、{area['name']}{area['letter']}の内側です。" + ('。'.join(heights) + '。' if heights else f"{THUNDER}の記号があります。" * bool(area.get('thunder')) + '高度は、図の表示で確かめてください。'))
         texts += said or [f'{way}経路は、線を読み取れた乱気流域・山岳波の域・積乱雲などの囲みの内側を通りません。']
     return texts

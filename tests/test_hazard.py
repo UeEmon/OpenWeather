@@ -49,6 +49,24 @@ class Sheet:
             self.line((x - 34, y + 6 - 12 * n), (x - 22, y - 6 - 12 * n), colour, 2)
             self.line((x - 22, y - 6 - 12 * n), (x - 10, y + 6 - 12 * n), colour, 2)
 
+    def grey_label(self, x, y, top, base, sign=False):
+        """One line of a box of cumulonimbus: the letters CB (here two dark blocks), the numbers, and the stroke."""
+        for n in range(41):
+            self.dot(x + n, y, GREY)
+        for value, row in ((top, y - 17), (base, y + 3)):
+            for place, digit in enumerate(f'{value:03d}'):
+                for n, v in enumerate(hazard.DIGITS[int(digit)]):
+                    self.dot(x + 6 + round(10.3 * place) + n % 9, row + n // 9, [round(255 - int(v) / 9 * (255 - c)) for c in GREY])
+        for n in range(12):
+            self.line((x - 32 + n, y - 7), (x - 32 + n, y + 6), GREY)
+
+    def storm(self, x, y, colour=(212, 38, 38)):
+        """The sign of a thunderstorm as the chart draws it, with its upper left corner here."""
+        self.line((x, y), (x, y + 15), colour)
+        self.line((x, y), (x + 17, y), colour)
+        self.line((x + 17, y), (x + 7, y + 8), colour, 2)
+        self.line((x + 7, y + 8), (x + 15, y + 15), colour, 2)
+
     def png(self):
         chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
         return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(b''.join(b'\0' + self.data[y * W * 3:(y + 1) * W * 3] for y in range(H)), 1)) + chunk(b'IEND', b'')
@@ -93,6 +111,35 @@ class Reading(unittest.TestCase):
         none = {**self.bundle, 'request': {**self.bundle['request'], 'altitude_ft': None}}
         self.assertEqual(hazard.fact(none, [self.chart])['met'], [])
         self.assertIn('FL090〜FL170', hazard.fact(none, [self.chart])['texts'][0])
+
+    def clouds(self, *signs):
+        """The reading of cumulonimbus over Haneda with these signs, each (x, y) from Haneda, and a colour."""
+        sheet, (x, y) = Sheet(), HANEDA
+        at = lambda n: (x + 60 * math.cos(n * math.pi / 90), y + 35 * math.sin(n * math.pi / 90))
+        for n in range(180):
+            sheet.line(at(n), at(n + 1), GREY, 3)
+        sheet.grey_label(int(x) + 150, int(y) + 90, 160, 20)
+        sheet.line((x + 108, y + 75), (x + 52, y + 30), GREY)
+        for dx, dy, *colour in signs:
+            sheet.storm(int(x) + dx, int(y) + dy, *colour)
+        reading, near = hazard.read(sheet.png(), self.bundle, Path(self.folder.name) / 'storm.png')
+        return hazard.fact(self.bundle, [{**self.chart, 'reading': reading, 'near': near}])
+
+    def test_thunderstorms_of_an_area(self):
+        from cavok import grounding
+        box, inside = (120, 118), (-25, 5)
+        for signs in ([box], [inside], [box, inside]):
+            fact = self.clouds(*signs)
+            self.assertEqual([(l['what'], l['base'], l['top']) for l in fact['areas'][0]['labels']], [('CB', 20, 160), ('雷電', 20, 160)], signs)
+            self.assertIn('CB・雷電の予想域（FL020〜FL160）', fact['met'][0]['text'])
+        self.assertIn('雷電', hazard.points(fact)[0]['title'])
+        self.assertEqual(fact['heights'], [[20, 160]])
+        bundle = {**self.bundle, 'facts': [fact]}
+        result = lambda text: {'points': [], 'summary': [], 'headline': '', 'route': {'explanation': ''}, 'charts': [], 'study': {'convection': {'text': text}, 'low': {'text': '到着地は落雷に注意します。'}}}
+        self.assertEqual([g['study'] for g in grounding.unmet(result('経路にCBの域（FL020〜FL160）があります。'), bundle, [])], ['convection'])
+        self.assertEqual(grounding.unmet(result('経路にCBの域（FL020〜FL160）があります。この域には雷の予想もあります。'), bundle, []), [])
+        for signs in ([], [(-200, 60)], [(*inside, (255, 0, 0))], [(*inside, (153, 0, 51))]):  # none, one elsewhere, and the red of a low or the purple of turbulence
+            self.assertEqual([l['what'] for l in self.clouds(*signs)['areas'][0]['labels']], ['CB'], signs)
 
     def test_a_chart_that_looks_different_is_not_read(self):
         empty = Sheet()
